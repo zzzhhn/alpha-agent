@@ -79,16 +79,28 @@ export default function PaperScreen() {
   </TmScreen>;
   return <PaperUserScope.Provider key={userId} value={{ userId }}>
     {kind === "bot" ? <PaperBotScreen userId={userId} accountTabs={accountTabs} /> : (
-      <HumanPaperScreen key={`${pickQuery.mode}:${query}`} userId={userId} accountTabs={accountTabs} pickQuery={pickQuery} returnUrl={returnUrl} />
+      <HumanPaperAccount userId={userId} accountTabs={accountTabs} pickQuery={pickQuery} returnUrl={returnUrl} />
     )}
   </PaperUserScope.Provider>;
 }
 
-function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl }: {
+type OrderReceipt = { id: number; ticker: string };
+interface HumanPaperProps {
   readonly userId: string;
   readonly accountTabs: ReactNode;
   readonly pickQuery: ReturnType<typeof readPaperPickQuery>;
   readonly returnUrl: string;
+}
+
+function HumanPaperAccount(props: HumanPaperProps) {
+  const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
+  return <HumanPaperScreen key={`${props.pickQuery.mode}:${props.returnUrl}`} {...props}
+    receipt={receipt} onOrderCommitted={setReceipt} />;
+}
+
+function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl, receipt, onOrderCommitted }: HumanPaperProps & {
+  receipt: OrderReceipt | null;
+  onOrderCommitted: (receipt: OrderReceipt | null) => void;
 }) {
   const { locale } = useLocale();
   const { ticker, mode, side } = pickQuery;
@@ -184,6 +196,12 @@ function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl }: {
     };
   }, [loadAll]);
 
+  const lastReceipt = useRef(receipt);
+  useEffect(() => {
+    if (lastReceipt.current !== receipt && receipt) void loadAll(false);
+    lastReceipt.current = receipt;
+  }, [receipt, loadAll]);
+
   const picksRun = snapshot?.run;
   const board = snapshot ? resolvePaperPick(snapshot, pickQuery, null) : null;
   const picksFrozen = board?.status === "frozen" || board?.status === "mode_unavailable";
@@ -208,6 +226,7 @@ function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl }: {
   async function handleReset() {
     await resetAccount(userId);
     if (!orderTicket.current) return;
+    onOrderCommitted(null);
     setCancelledOrder(null);
     await loadAll(false);
   }
@@ -279,6 +298,9 @@ function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl }: {
         </TmPane>
         <TmPane className="min-w-0" title={t(locale, "sim.workspace.order_title")} meta={selectedPick ? <TmButton variant="ghost" onClick={() => setSelection(null)}>{t(locale, "sim.workspace.clear")}</TmButton> : undefined}>
           <div ref={orderTicket} role="region" tabIndex={-1} aria-label={zh ? "模拟下单区" : "Paper order ticket"} className="px-4 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-tm-accent">
+            {receipt && !authRequired && <p role="status" className="mb-3 border-l-2 border-tm-pos pl-2 text-sm text-tm-fg">
+              {zh ? `${receipt.ticker} 模拟单 #${receipt.id} 已提交，可在订单列表查看状态。` : `${receipt.ticker} paper order #${receipt.id} submitted. See the orders list for its status.`}
+            </p>}
             {loading ? <Loading />
               : authRequired ? <AuthPrompt hint={t(locale, "sim.workspace.order_auth")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
               : selectedPick && selectedSource && account ? <>
@@ -289,7 +311,7 @@ function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl }: {
                   disabled={refreshing || !!orderReadError}
                   fixedTicker={selectedPick.ticker}
                   locale={locale}
-                  onPlaced={() => { void loadAll(false); }}
+                  onOrderCommitted={onOrderCommitted}
                   pickSource={selectedSource}
                   latestPrice={selectedPick.latest_price}
                   priceDate={selectedPick.price_date}

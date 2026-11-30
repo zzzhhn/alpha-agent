@@ -29,9 +29,9 @@ interface Props {
   /** When provided the ticker input is hidden and this value is used. */
   readonly fixedTicker?: string;
   readonly locale: Locale;
-  readonly onPlaced: () => void;
+  readonly onPlaced?: () => void;
   /** Reports an accepted order to the owning page even after this form closes. */
-  readonly onOrderCommitted?: () => void;
+  readonly onOrderCommitted?: (receipt: { id: number; ticker: string }) => void;
   /** Attribution (V038): set together by SimOrderDrawer when the order
    *  originates from a picks-row quick action. Omitted from the /paper trade
    *  tab, where orders are manual by definition. */
@@ -154,8 +154,9 @@ export default function SimOrderForm({
       setError(t(locale, "sim.form.limit_error")); return;
     }
     setSubmitting(true);
+    let order;
     try {
-      await placeOrder(userId, {
+      order = await placeOrder(userId, {
         ticker: effectiveTicker, side, order_type: orderType, qty: qtyNum,
         ...(orderType === "limit" ? { limit_price: limitNum } : {}),
         ...(pickSource ? {
@@ -172,13 +173,13 @@ export default function SimOrderForm({
     } finally {
       if (formRef.current) setSubmitting(false);
     }
-    onOrderCommitted?.();
+    onOrderCommitted?.({ id: order.order_id, ticker: effectiveTicker });
     if (!formRef.current) return;
-    setPlaced(true);
+    setPlaced(!onOrderCommitted);
     if (availableCash === undefined) {
       fetchPaperAccount(userId).then((a) => { if (formRef.current) setCash(a.available_cash); }).catch(() => {});
     }
-    onPlaced();
+    onPlaced?.();
   }
 
   return (
