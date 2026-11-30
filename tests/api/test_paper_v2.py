@@ -229,7 +229,9 @@ def test_pick_attribution_round_trips_through_order_and_list(client_with_db, app
     import alpha_agent.storage.postgres as _pg
 
     user_id, _ = asyncio.run(_seed_user_and_account(applied_db))
-    pick_d = date.today() - timedelta(days=1)
+    # Market-order admission needs the latest completed exchange close, even
+    # when yesterday was a weekend, a holiday, or an unfinished session.
+    pick_d = latest_completed_xnys_session()
     run_id = asyncio.run(_seed_pick_run(applied_db, "AAPL", pick_d))
     asyncio.run(_seed_close(applied_db, "AAPL", 200.0, pick_d))
 
@@ -242,7 +244,7 @@ def test_pick_attribution_round_trips_through_order_and_list(client_with_db, app
             "pick_run_id": run_id,
         },
     )
-    assert r.status_code == 201
+    assert r.status_code == 201, r.text
 
     _pg._pool = None
     _pg._pool_dsn = None
