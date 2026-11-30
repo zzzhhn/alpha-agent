@@ -112,8 +112,18 @@ function PicksBrowserView({
   paginationRef.current = pagination;
   const restoreRef = useRef<SavedView | null>(null);
   const editedView = useRef(false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const [viewReady, setViewReady] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  // The server-rendered field can already contain text when React attaches.
+  useLayoutEffect(() => {
+    const typed = searchInput.current?.value;
+    if (typed) {
+      editedView.current = true;
+      setViewReady(true);
+      setSearch(typed);
+    }
+  }, []);
+  const rootRef = useRef<HTMLDivElement>(null);
   const entry = picksEntryHref(initialMode, initialSide);
   const stockHref = (ticker: string) => picksStockHref(ticker, initialMode, initialSide);
   const { timeZone, preference, localZone, ready: zoneReady } = useTimezonePreference();
@@ -150,6 +160,7 @@ function PicksBrowserView({
   const dismissOrder = useRef<(() => void) | null>(null);
   useLayoutEffect(() => () => { dismissOrder.current?.(); }, []);
   const notifyOrder = (ticker: string) => {
+    if (!userId || !rootRef.current) return;
     dismissOrder.current?.();
     const id = toast.success(locale === "zh" ? `${ticker} 模拟单已提交，请在模拟仓查看订单状态。` : `${ticker} paper order submitted. Check Paper Trading for its status.`);
     dismissOrder.current = () => toast.dismiss(id);
@@ -265,12 +276,14 @@ function PicksBrowserView({
 
   const onModeToggle = useCallback(() => {
     editedView.current = true;
+    setViewReady(true);
     setLinkedMode(undefined);
     setFactorMode(factorMode === "short" ? "long" : "short");
   }, [factorMode, setFactorMode]);
 
   const onSideToggle = useCallback(() => {
     editedView.current = true;
+    setViewReady(true);
     setSide((s) => (s === "long" ? "short" : "long"));
   }, []);
 
@@ -620,9 +633,14 @@ function PicksBrowserView({
             <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
             <div className="flex flex-wrap items-center gap-3">
               <TmInput
+                ref={searchInput}
                 aria-label={copy.placeholder}
                 value={search}
-                onChange={(value) => { editedView.current = true; setSearch(value); }}
+                onChange={(value) => {
+                  editedView.current = true;
+                  setSearch(value);
+                  setViewReady(true);
+                }}
                 placeholder={copy.placeholder}
                 maxLength={12}
                 fieldSize="sm"

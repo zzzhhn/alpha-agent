@@ -11,6 +11,7 @@ import {
   PAPER_SHORTLIST_SIZE,
   RECOMMENDATION_BOARD_SIZE,
   pickOrderSource,
+  paperOrderKey,
   readPaperPickQuery,
   resolvePaperPick,
 } from "../paper-order-source";
@@ -283,7 +284,7 @@ function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl }: {
               : selectedPick && selectedSource && account ? <>
                 {orderReadError ? <SectionError detail={orderReadError} onRetry={() => void loadAll(false)} /> : null}
                 <SimOrderForm
-                  key={selectedSource.ticker}
+                  key={paperOrderKey(selectedSource)}
                   layout="ticket"
                   disabled={refreshing || !!orderReadError}
                   fixedTicker={selectedPick.ticker}

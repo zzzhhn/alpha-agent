@@ -161,11 +161,13 @@ async function checkDelayedSession(page) {
   try {
     await open(page, "/picks");
     const input = page.getByRole("textbox", { name: /Search.*NVDA/ });
-    await input.fill("NVDA");
     const filtered = page.waitForResponse((r) =>
       new URL(r.url()).pathname === "/api/picks/lean" && r.url().includes("NVDA"));
-    release();
+    await input.fill("NVDA");
     await filtered;
+    const session = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/session");
+    release();
+    await session;
     assert.equal(await input.inputValue(), "NVDA", "Session resolution preserves an active search");
   } finally {
     release();

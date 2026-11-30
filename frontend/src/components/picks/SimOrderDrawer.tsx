@@ -41,11 +41,11 @@ export default function SimOrderDrawer({ open, source, card, cash, onClose, onOr
       <SimOrderForm
         fixedTicker={source.ticker}
         locale={locale}
-        onPlaced={() => {
+        onOrderCommitted={() => {
           notifyOrder?.(source.ticker);
           onOrderPlaced();
-          onClose();
         }}
+        onPlaced={onClose}
         pickSource={source}
         initialSide={card.rating === "SELL" || card.rating === "UW" ? "sell" : "buy"}
         latestPrice={card.latest_price}

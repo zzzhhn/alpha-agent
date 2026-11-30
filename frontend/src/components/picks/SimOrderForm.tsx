@@ -30,6 +30,8 @@ interface Props {
   readonly fixedTicker?: string;
   readonly locale: Locale;
   readonly onPlaced: () => void;
+  /** Reports an accepted order to the owning page even after this form closes. */
+  readonly onOrderCommitted?: () => void;
   /** Attribution (V038): set together by SimOrderDrawer when the order
    *  originates from a picks-row quick action. Omitted from the /paper trade
    *  tab, where orders are manual by definition. */
@@ -87,6 +89,7 @@ export default function SimOrderForm({
   fixedTicker,
   locale,
   onPlaced,
+  onOrderCommitted,
   pickSource,
   latestPrice,
   priceDate,
@@ -163,17 +166,19 @@ export default function SimOrderForm({
           pick_side: pickSource.side,
         } : {}),
       });
-      if (!formRef.current) return;
-      setPlaced(true);
-      if (availableCash === undefined) {
-        fetchPaperAccount(userId).then((a) => { if (formRef.current) setCash(a.available_cash); }).catch(() => {});
-      }
-      onPlaced();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (formRef.current) setError(err instanceof Error ? err.message : String(err));
+      return;
     } finally {
-      setSubmitting(false);
+      if (formRef.current) setSubmitting(false);
     }
+    onOrderCommitted?.();
+    if (!formRef.current) return;
+    setPlaced(true);
+    if (availableCash === undefined) {
+      fetchPaperAccount(userId).then((a) => { if (formRef.current) setCash(a.available_cash); }).catch(() => {});
+    }
+    onPlaced();
   }
 
   return (

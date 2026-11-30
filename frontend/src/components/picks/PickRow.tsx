@@ -108,7 +108,7 @@ export default function PickRow({
     .slice(0, 3)
     .map((s) => getSignalDisplayLabel(s, locale));
 
-  const [drawerOpen, setDrawerOpen] = useState<boolean | null>(null);
+  const [drawer, setDrawer] = useState<{ id: number; open: boolean } | null>(null);
   const heldQty = simPositions?.get(card.ticker) ?? 0;
 
   return (
@@ -250,7 +250,7 @@ export default function PickRow({
           type="button"
           variant="secondary"
           size="xs"
-          onClick={() => setDrawerOpen(true)}
+          onClick={() => setDrawer(current => ({ id: (current?.id ?? 0) + 1, open: true }))}
           disabled={!source}
           title={ordersDisabled ? t(locale, "picks.stale_order_disabled") : !source ? (
             locale === "zh" ? "当前快照中该标的缺少可用于下单的收盘价或来源。" : "The ticker has no usable close or source in this snapshot."
@@ -268,17 +268,15 @@ export default function PickRow({
             ? t(locale, "sim.held_btn")
             : t(locale, "sim.order_btn")}
         </TmButton>
-        {drawerOpen !== null && source && (
+        {drawer && source && (
           <SimOrderDrawer
-            open={drawerOpen}
+            key={drawer.id}
+            open={drawer.open}
             source={source}
             card={card}
             cash={cash}
-            onClose={() => setDrawerOpen(false)}
-            onOrderPlaced={() => {
-              setDrawerOpen(false);
-              onOrderPlaced?.();
-            }}
+            onClose={() => setDrawer(current => current?.id === drawer.id && current.open ? { ...current, open: false } : current)}
+            onOrderPlaced={() => onOrderPlaced?.()}
           />
         )}
       </TmTableCell>

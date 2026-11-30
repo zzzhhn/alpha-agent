@@ -152,7 +152,7 @@ export default function PicksTable({
       <TmTableBody key={pageKey} className={styles.pageEnter}>
         {visiblePicks.map((card, i) => (
           <PickRow
-            key={`${card.ticker}:${card.run_id}:${card.sleeve}:${side}`}
+            key={JSON.stringify([card.ticker, card.sleeve, side, card.run_id, card.market_date])}
             rank={ranked ? offset + i + 1 : null}
             card={card}
             gradeMethod={gradeMethod}
