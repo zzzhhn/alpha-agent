@@ -60,7 +60,7 @@ export default function PicksTable({
   const pageSizeRef = useRef(pageSize);
   pageSizeRef.current = pageSize;
   const [paging, setPaging] = useState({ source: picks, page: 1 });
-  const [evidence, setEvidence] = useState<{ source: RatingCard[]; card: RatingCard } | null>(null);
+  const [evidence, setEvidence] = useState<{ source: RatingCard[]; card: RatingCard; open: boolean } | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   // A new result set starts on page one immediately, including search recovery.
   const pageCount = Math.max(1, Math.ceil(picks.length / pageSize));
@@ -102,7 +102,7 @@ export default function PicksTable({
     <div className="border-b border-tm-rule px-3 py-2 text-xs text-tm-muted">
       {zh ? "点击方向一致度数值，查看样本与统计说明" : "Select direction-hit values for sample details and definitions"}
     </div>
-    {compact ? <div key={pageKey} className={styles.pageEnter}><PicksCards onResearchOpen={onResearchOpen} stockHref={stockHref} picks={visiblePicks} rankOffset={offset} ranked={ranked} ordersDisabled={ordersDisabled} side={side} onEvidenceOpen={card => setEvidence({ source: picks, card })} /></div> : <TmTableFrame data-picks-scroll role="region" aria-label={zh ? "候选表滚动区" : "Candidate table scroll area"} tabIndex={0} className="max-h-[min(68vh,44rem)] overflow-y-auto overscroll-contain">
+    {compact ? <div key={pageKey} className={styles.pageEnter}><PicksCards onResearchOpen={onResearchOpen} stockHref={stockHref} picks={visiblePicks} rankOffset={offset} ranked={ranked} ordersDisabled={ordersDisabled} side={side} onEvidenceOpen={card => setEvidence({ source: picks, card, open: true })} /></div> : <TmTableFrame data-picks-scroll role="region" aria-label={zh ? "候选表滚动区" : "Candidate table scroll area"} tabIndex={0} className="max-h-[min(68vh,44rem)] overflow-y-auto overscroll-contain">
     <TmTable density="standard" caption={locale === "zh" ? "今日推荐明细" : "Today's recommendations"} className="w-full">
       <TmTableHead className="sticky top-0 z-10 shadow-[0_1px_0_var(--tm-rule)]">
         <TmTableRow>
@@ -165,7 +165,7 @@ export default function PicksTable({
             simPositions={simPositions}
             cash={cash}
             onOrderPlaced={onOrderPlaced}
-            onEvidenceOpen={card => setEvidence({ source: picks, card })}
+            onEvidenceOpen={card => setEvidence({ source: picks, card, open: true })}
             ordersDisabled={ordersDisabled}
             side={side}
           />
@@ -184,7 +184,7 @@ export default function PicksTable({
         pageSize: zh ? "每页" : "Per page",
         total: total => zh ? `第 ${offset + 1} 至 ${Math.min(offset + pageSize, total)} 条，共 ${total} 条` : `${offset + 1} to ${Math.min(offset + pageSize, total)} of ${total}`,
       }} />
-    {evidence?.source === picks ? <PicksEvidenceDialog key={evidence.card.ticker} card={evidence.card} locale={locale} onClose={() => setEvidence(null)} /> : null}
+    {evidence?.source === picks ? <PicksEvidenceDialog key={evidence.card.ticker} card={evidence.card} open={evidence.open} locale={locale} onClose={() => setEvidence({ ...evidence, open: false })} /> : null}
     </div>
   );
 }

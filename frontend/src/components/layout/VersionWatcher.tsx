@@ -62,37 +62,36 @@ export default function VersionWatcher() {
   };
 
   return (
-    <div className="tm-notice pointer-events-auto ml-auto max-w-sm">
-      <div className="flex items-start gap-3 rounded-[2px] border border-tm-rule-2 bg-tm-bg-2 px-4 py-3 shadow-[var(--tm-shadow-floating)]">
+    <div data-version-notice className="tm-notice pointer-events-auto ml-auto max-w-[min(100%,24rem)]">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-[2px] border border-tm-rule-2 bg-tm-bg-2 px-3 py-2 shadow-[var(--tm-shadow-floating)] md:px-4 md:py-3">
         <RefreshCw
-          className="mt-0.5 h-4 w-4 shrink-0 text-tm-accent"
+          aria-hidden
+          className="col-start-1 row-start-1 mt-0.5 h-4 w-4 text-tm-accent"
           strokeWidth={1.75}
         />
-        <div className="flex flex-col gap-2">
-          <div role="status" className="font-tm-mono text-[12px] text-tm-fg">
-            {t(locale, "version.new_available")}
-          </div>
-          <div className="font-tm-mono text-xs text-tm-muted">
-            {t(locale, "version.refresh_hint")}
-          </div>
-          <div className="mt-0.5 flex items-center gap-2">
-            <TmButton
-              variant="secondary"
-              size="xs"
-              onClick={() => window.location.reload()}
-              className="rounded"
-            >
-              {t(locale, "version.refresh_now")}
-            </TmButton>
-            <TmButton
-              variant="secondary"
-              size="xs"
-              onClick={dismiss}
-              className="rounded"
-            >
-              {t(locale, "version.later")}
-            </TmButton>
-          </div>
+        <div role="status" className="col-start-2 row-start-1 font-tm-mono text-[12px] text-tm-fg">
+          {t(locale, "version.new_available")}
+        </div>
+        <div className="col-span-2 font-tm-mono text-xs text-tm-muted md:col-span-1 md:col-start-2">
+          {t(locale, "version.refresh_hint")}
+        </div>
+        <div className="col-span-2 mt-0.5 flex flex-wrap items-center gap-2 md:col-span-1 md:col-start-2">
+          <TmButton
+            variant="secondary"
+            size="xs"
+            onClick={() => window.location.reload()}
+            className="!h-auto min-h-6 max-w-full !whitespace-normal rounded [overflow-wrap:anywhere]"
+          >
+            {t(locale, "version.refresh_now")}
+          </TmButton>
+          <TmButton
+            variant="secondary"
+            size="xs"
+            onClick={dismiss}
+            className="!h-auto min-h-6 max-w-full !whitespace-normal rounded [overflow-wrap:anywhere]"
+          >
+            {t(locale, "version.later")}
+          </TmButton>
         </div>
       </div>
     </div>

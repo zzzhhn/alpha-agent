@@ -5,7 +5,7 @@
 // re-queries /api/picks/lean. A search widens the limit to 600 so a match
 // anywhere in the full ~557-ticker universe (including slow-only "partial"
 // rows) is reachable, not just the top of the default board.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   fetchPicks,
   type FactorMode,
@@ -44,6 +44,9 @@ import { useWatchlist } from "@/hooks/useWatchlist";
 // Shared hook so a flip on Stock detail's AttributionTable / Radar
 // propagates back here via the storage event broadcast inside the hook.
 import { useFactorMode } from "@/hooks/useFactorMode";
+import { useWorkflowUser } from "@/hooks/useWorkflowUser";
+import { PaperUserScope } from "./PaperUserScope";
+import { useToast } from "@/components/ui/toast";
 import { picksSnapshotStatus } from "@/lib/picks-freshness";
 import {
   DISPATCH_EVENT,
@@ -60,20 +63,24 @@ import { picksEntryHref, picksStockHref } from "@/components/stock/stock-navigat
 type PicksData = PicksResponse;
 type PicksQuery = { search: string; mode: FactorMode; side: PicksSide };
 type SavedView = PicksViewState & { entry?: string; resultQuery?: PicksQuery; tableScrollLeft?: number };
+type PicksBrowserProps = { initialData: PicksData; initialMode?: FactorMode; initialSide?: PicksSide };
 
 function sameQuery(a: PicksQuery, b: PicksQuery) {
   return a.search === b.search && a.mode === b.mode && a.side === b.side;
 }
 
-export default function PicksBrowser({
+export default function PicksBrowser(props: PicksBrowserProps) {
+  const { userId, pending } = useWorkflowUser();
+  return <PicksBrowserView key={userId === null ? String(pending) : `user:${userId}`} {...props} userId={userId} pending={pending} />;
+}
+
+function PicksBrowserView({
   initialData,
   initialMode,
   initialSide = "long",
-}: {
-  initialData: PicksData;
-  initialMode?: FactorMode;
-  initialSide?: PicksSide;
-}) {
+  userId,
+  pending,
+}: PicksBrowserProps & { userId: string | null; pending: boolean }) {
   const [data, setData] = useState<PicksData>(initialData);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
@@ -112,21 +119,32 @@ export default function PicksBrowser({
   // SimOrderDrawer quick-entry so the badge stays live without reopening
   // anything.
   const loadSimPositions = useCallback(async () => {
+    if (!userId || !rootRef.current) return;
     try {
-      const acct = await fetchPaperAccount();
+      const acct = await fetchPaperAccount(userId);
+      if (!rootRef.current) return;
       setSimPositions(new Map(acct.positions.map((p) => [p.ticker, p.qty])));
       setPaperCash(acct.available_cash);
     } catch {
-      // non-fatal — badge just stays at its last known state
+      if (!rootRef.current) return;
+      setSimPositions(new Map());
       setPaperCash(undefined);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void loadSimPositions();
   }, [loadSimPositions]);
 
   const { locale } = useLocale();
+  const { toast } = useToast();
+  const dismissOrder = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => { dismissOrder.current?.(); }, []);
+  const notifyOrder = (ticker: string) => {
+    dismissOrder.current?.();
+    const id = toast.success(locale === "zh" ? `${ticker} 模拟单已提交，请在模拟仓查看订单状态。` : `${ticker} paper order submitted. Check Paper Trading for its status.`);
+    dismissOrder.current = () => toast.dismiss(id);
+  };
   // Called once here, threaded down as a prop, so the localStorage read +
   // storage listener happen per-table rather than per-row.
   const { isWatched } = useWatchlist();
@@ -177,7 +195,8 @@ export default function PicksBrowser({
   );
 
   useEffect(() => {
-    const saved: SavedView | null = restoreRef.current ?? loadPicksView();
+    if (pending) return;
+    const saved: SavedView | null = restoreRef.current ?? loadPicksView(userId);
     if (saved && (saved.entry ?? "/picks") === entry) {
       clearPicksView();
       restoreRef.current = saved;
@@ -190,7 +209,7 @@ export default function PicksBrowser({
       setPagination({ page: saved.page, pageSize: saved.pageSize });
     }
     setViewReady(true);
-  }, [entry, initialMode, setFactorMode]);
+  }, [entry, initialMode, pending, setFactorMode, userId]);
 
   useEffect(() => {
     const saved = restoreRef.current;
@@ -320,11 +339,12 @@ export default function PicksBrowser({
     : preference === "America/New_York" ? (locale === "zh" ? "纽约交易所" : "New York exchange") : "UTC";
   const asOf = `${formatZonedDateTime(data.as_of, timeZone)} · ${zoneLabel}`;
   const rememberView = (event: React.MouseEvent) => {
+    if (pending) return;
     const anchor = (event.target as HTMLElement).closest<HTMLAnchorElement>("a[href^='/stock/']");
     if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const scrollHost = rootRef.current?.closest("main") ?? document.scrollingElement;
     const table = rootRef.current?.querySelector<HTMLElement>("[data-picks-scroll]");
-    const saved: SavedView = { version: 1, ticker: decodeURIComponent(anchor.pathname.split("/").at(-1) ?? ""),
+    const saved: SavedView = { version: 1, userId, ticker: decodeURIComponent(anchor.pathname.split("/").at(-1) ?? ""),
       search, mode: factorMode, side, ...pagination, data, entry, resultQuery,
       scroll: scrollHost?.scrollTop ?? window.scrollY,
       tableScroll: table?.scrollTop ?? 0,
@@ -400,6 +420,7 @@ export default function PicksBrowser({
   ).length;
 
   return (
+    <PaperUserScope.Provider value={{ userId, notifyOrder }}>
     <div ref={rootRef} onClickCapture={rememberView}>
       <WorkbenchHeader
         eyebrow={`01 · ${locale === "zh" ? "理解变化" : "UNDERSTAND CHANGES"}`}
@@ -625,7 +646,7 @@ export default function PicksBrowser({
                 onOrderPlaced={loadSimPositions}
                 ranked={data.ranked && !resultQuery.search}
                 side={resultQuery.side}
-                ordersDisabled={snapshotStale || !data.tradable || searching || queryPending || !!requestError || !viewReady}
+                ordersDisabled={!userId || snapshotStale || !data.tradable || searching || queryPending || !!requestError || !viewReady}
               />
             )}
           </TmPane>
@@ -635,6 +656,7 @@ export default function PicksBrowser({
         </>
       <ResearchRecords open={records !== null} onClose={() => setRecords(null)} card={records?.card} run={data.run} zh={locale === "zh"} />
     </div>
+    </PaperUserScope.Provider>
   );
 }
 

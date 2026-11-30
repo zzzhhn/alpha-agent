@@ -5,6 +5,8 @@ import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchPicks, type PicksResponse } from "@/lib/api/picks";
 import { useFactorMode } from "@/hooks/useFactorMode";
+import { useWorkflowUser } from "@/hooks/useWorkflowUser";
+import { PaperUserScope } from "../PaperUserScope";
 import {
   PAPER_SHORTLIST_SIZE,
   RECOMMENDATION_BOARD_SIZE,
@@ -56,6 +58,7 @@ export default function PaperScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const [preferredMode] = useFactorMode();
+  const { userId, pending } = useWorkflowUser();
   const pickQuery = readPaperPickQuery(searchParams, preferredMode);
   const kind = searchParams.get("account") === "bot" ? "bot" : "human";
   const accountTabs = <SegmentedTabs<"human" | "bot"> className="paper-account-tabs shrink-0" active={kind} ariaLabel={t(locale, "sim.accounts.label")} items={[{key:"human",label:t(locale,"sim.accounts.human")},{key:"bot",label:t(locale,"sim.accounts.bot")}]} onChange={next => {
@@ -67,17 +70,21 @@ export default function PaperScreen() {
     router.replace(`${pathname}?${query}`, { scroll: false });
   }} />;
   const query = searchParams.toString();
-  return kind === "bot" ? <PaperBotScreen accountTabs={accountTabs} /> : (
-    <HumanPaperScreen
-      key={`${pickQuery.mode}:${query}`}
-      accountTabs={accountTabs}
-      pickQuery={pickQuery}
-      returnUrl={query ? `${pathname}?${query}` : pathname}
-    />
-  );
+  const returnUrl = query ? `${pathname}?${query}` : pathname;
+  if (!userId) return <TmScreen>
+    <WorkbenchHeader title={t(locale, "sim.page_title")} subtitle={locale === "zh" ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns."} />
+    {accountTabs}
+    {pending ? <Loading /> : <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />}
+  </TmScreen>;
+  return <PaperUserScope.Provider key={userId} value={{ userId }}>
+    {kind === "bot" ? <PaperBotScreen userId={userId} accountTabs={accountTabs} /> : (
+      <HumanPaperScreen key={`${pickQuery.mode}:${query}`} userId={userId} accountTabs={accountTabs} pickQuery={pickQuery} returnUrl={returnUrl} />
+    )}
+  </PaperUserScope.Provider>;
 }
 
-function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
+function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl }: {
+  readonly userId: string;
   readonly accountTabs: ReactNode;
   readonly pickQuery: ReturnType<typeof readPaperPickQuery>;
   readonly returnUrl: string;
@@ -114,19 +121,36 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
     setRefreshing(true);
     const [picksResult, accountResult, ordersResult, curveResult, attributionResult, l2Result] = await Promise.allSettled([
       fetchPicks(ticker ? RECOMMENDATION_BOARD_SIZE : PAPER_SHORTLIST_SIZE, undefined, mode, side),
-      fetchPaperAccount(),
-      fetchOrders({ limit: 20 }),
-      fetchEquityCurve(),
-      fetchAttribution(),
+      fetchPaperAccount(userId),
+      fetchOrders(userId, { limit: 20 }),
+      fetchEquityCurve(userId),
+      fetchAttribution(userId),
       fetchL2Summary(),
     ]);
-    if (generation !== loadGeneration.current) return;
+    if (!orderTicket.current || generation !== loadGeneration.current) return;
 
     const nextErrors: typeof resourceErrors = {};
     const reason = (value: unknown) => value instanceof Error ? value.message : String(value);
 
     if (picksResult.status === "fulfilled") setSnapshot(picksResult.value);
     else nextErrors.picks = reason(picksResult.reason);
+    const accountConflict = [accountResult, ordersResult, curveResult, attributionResult].find(result =>
+      result.status === "rejected" && result.reason instanceof PaperApiError && result.reason.status === 409);
+    if (accountConflict?.status === "rejected") {
+      setAccount(null);
+      setOrders([]);
+      setCurve(null);
+      setAttribution([]);
+      setSelection(undefined);
+      setGuideOpen(false);
+      setCancelledOrder(null);
+      setAuthRequired(false);
+      const detail = reason(accountConflict.reason);
+      setResourceErrors({ ...nextErrors, account: detail, orders: detail, curve: detail, attribution: detail });
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     if (accountResult.status === "fulfilled") {
       setAccount(accountResult.value);
       setAuthRequired(false);
@@ -148,7 +172,7 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
     setResourceErrors(nextErrors);
     setLoading(false);
     setRefreshing(false);
-  }, [mode, side, ticker]);
+  }, [mode, side, ticker, userId]);
 
   useEffect(() => {
     mounted.current = true;
@@ -171,7 +195,8 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
   async function handleCancel(orderId: number) {
     const trigger = document.activeElement;
     setCancelledOrder(null);
-    await cancelOrder(orderId);
+    await cancelOrder(userId, orderId);
+    if (!ordersSection.current) return;
     if (document.activeElement === trigger || document.activeElement === document.body) {
       ordersSection.current?.focus({ preventScroll: true });
     }
@@ -180,7 +205,8 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
   }
 
   async function handleReset() {
-    await resetAccount();
+    await resetAccount(userId);
+    if (!orderTicket.current) return;
     setCancelledOrder(null);
     await loadAll(false);
   }
@@ -188,6 +214,7 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
   const totalReturn = account?.total_return_pct;
   const zh = locale === "zh";
   const paperError = resourceErrors.account;
+  const orderReadError = paperError ?? resourceErrors.picks;
   const equityError = resourceErrors.curve ?? paperError;
   const accountUnavailable = authRequired || !!resourceErrors.account || !account;
   const modeLabel = mode === "long" ? (zh ? "战略" : "Strategic") : (zh ? "战术" : "Tactical");
@@ -252,29 +279,28 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
         <TmPane className="min-w-0" title={t(locale, "sim.workspace.order_title")} meta={selectedPick ? <TmButton variant="ghost" onClick={() => setSelection(null)}>{t(locale, "sim.workspace.clear")}</TmButton> : undefined}>
           <div ref={orderTicket} role="region" tabIndex={-1} aria-label={zh ? "模拟下单区" : "Paper order ticket"} className="px-4 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-tm-accent">
             {loading ? <Loading />
-              : resourceErrors.picks ? <p className="py-6 text-sm text-tm-muted">{zh ? "请先重试读取来源推荐。" : "Retry the recommendation panel to load the source snapshot."}</p>
-              : ticket?.status === "frozen" ? <OrderingPaused market={picksRun?.market_date ?? null} picksHref={picksHref} />
-              : ticket && ticket.status !== "ready" && ticket.status !== "unselected" ? (
-                <PickTicketStatus status={ticket.status} ticker={ticker} />
-              ) : authRequired ? <AuthPrompt hint={t(locale, "sim.workspace.order_auth")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
-              : paperError ? <SectionError detail={paperError} onRetry={() => void loadAll(false)} />
-              : selectedPick && selectedSource && account ? (
+              : authRequired ? <AuthPrompt hint={t(locale, "sim.workspace.order_auth")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
+              : selectedPick && selectedSource && account ? <>
+                {orderReadError ? <SectionError detail={orderReadError} onRetry={() => void loadAll(false)} /> : null}
                 <SimOrderForm
-                  key={`${selectedSource.runId}:${selectedSource.ticker}`}
+                  key={selectedSource.ticker}
                   layout="ticket"
-                  disabled={refreshing}
+                  disabled={refreshing || !!orderReadError}
                   fixedTicker={selectedPick.ticker}
                   locale={locale}
                   onPlaced={() => { void loadAll(false); }}
                   pickSource={selectedSource}
                   latestPrice={selectedPick.latest_price}
                   priceDate={selectedPick.price_date}
-                  availableCash={account.available_cash}
-                  portfolioValue={account.portfolio_value ?? undefined}
+                  availableCash={paperError ? null : account.available_cash}
+                  portfolioValue={paperError ? null : account.portfolio_value}
                   targetWeight={0.02}
                   initialSide={selectedPick.rating === "SELL" || selectedPick.rating === "UW" ? "sell" : "buy"}
                 />
-              ) : <p className="py-6 text-sm leading-6 text-tm-muted">{zh ? "从推荐列表选择一个标的，核对数量后再提交模拟单。" : "Choose a ticker from the recommendations, then review the quantity before submitting."}</p>}
+              </> : orderReadError ? <SectionError detail={orderReadError} onRetry={() => void loadAll(false)} />
+              : ticket?.status === "frozen" ? <OrderingPaused market={picksRun?.market_date ?? null} picksHref={picksHref} />
+              : ticket && ticket.status !== "ready" && ticket.status !== "unselected" ? <PickTicketStatus status={ticket.status} ticker={ticker} />
+              : <p className="py-6 text-sm leading-6 text-tm-muted">{zh ? "从推荐列表选择一个标的，核对数量后再提交模拟单。" : "Choose a ticker from the recommendations, then review the quantity before submitting."}</p>}
           </div>
         </TmPane>
       </div>

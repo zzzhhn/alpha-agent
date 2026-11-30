@@ -1,5 +1,6 @@
 // frontend/src/lib/api/paper.ts
 import type { FactorMode, PicksSide } from "./picks";
+import { expectedUserHeaders } from "./expected-user";
 
 // All calls go through same-origin /api/* so the Next.js middleware injects
 // the Authorization Bearer header automatically (see middleware.ts).
@@ -207,34 +208,47 @@ export class PaperApiError extends Error {
   }
 }
 
-export async function paperFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export function paperFetch<T>(userId: string, path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  for (const [name, value] of Object.entries(expectedUserHeaders(userId))) headers.set(name, value);
+  return fetchPaperJSON<T>(path, { ...init, headers });
+}
+
+async function fetchPaperJSON<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  headers.set("content-type", "application/json");
   const r = await fetch(path, {
     ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    headers,
     cache: "no-store",
     // A hung read must not pin the UI in an old "running" state indefinitely.
     // Writes retain their existing semantics; a read timeout never replays them.
     signal: init?.signal ?? (!init?.method || init.method === "GET" ? AbortSignal.timeout(20000) : undefined),
   });
   if (!r.ok) {
-    const body = await r.json().catch(() => ({})) as { detail?: unknown };
-    throw new PaperApiError(typeof body.detail === "string" ? body.detail : `HTTP ${r.status}`, r.status);
+    throw await readPaperError(r);
   }
   return r.json() as Promise<T>;
 }
 
-export async function fetchPaperAccount(): Promise<AccountResponse> {
-  return paperFetch<AccountResponse>("/api/paper/account");
+async function readPaperError(response: Response) {
+  const body = await response.json().catch(() => ({})) as { detail?: unknown; message?: unknown };
+  const message = body.message ?? body.detail;
+  return new PaperApiError(typeof message === "string" ? message : `HTTP ${response.status}`, response.status);
 }
 
-export async function placeOrder(req: PlaceOrderRequest): Promise<OrderResponse> {
-  return paperFetch<OrderResponse>("/api/paper/order", {
+export async function fetchPaperAccount(userId: string): Promise<AccountResponse> {
+  return paperFetch<AccountResponse>(userId, "/api/paper/account");
+}
+
+export async function placeOrder(userId: string, req: PlaceOrderRequest): Promise<OrderResponse> {
+  return paperFetch<OrderResponse>(userId, "/api/paper/order", {
     method: "POST",
     body: JSON.stringify(req),
   });
 }
 
-export async function fetchOrders(params?: {
+export async function fetchOrders(userId: string, params?: {
   status?: string;
   limit?: number;
   offset?: number;
@@ -244,32 +258,32 @@ export async function fetchOrders(params?: {
   if (params?.limit !== undefined) qs.set("limit", String(params.limit));
   if (params?.offset !== undefined) qs.set("offset", String(params.offset));
   const query = qs.toString() ? `?${qs}` : "";
-  return paperFetch<OrderListResponse>(`/api/paper/orders${query}`);
+  return paperFetch<OrderListResponse>(userId, `/api/paper/orders${query}`);
 }
 
-export async function cancelOrder(orderId: number): Promise<void> {
+export async function cancelOrder(userId: string, orderId: number): Promise<void> {
   const r = await fetch(`/api/paper/order/${orderId}`, {
     method: "DELETE",
+    headers: expectedUserHeaders(userId),
     cache: "no-store",
   });
   if (!r.ok && r.status !== 204) {
-    const body = await r.json().catch(() => ({})) as { detail?: string };
-    throw new Error(body.detail ?? `HTTP ${r.status}`);
+    throw await readPaperError(r);
   }
 }
 
-export async function fetchEquityCurve(): Promise<EquityCurveResponse> {
-  return paperFetch<EquityCurveResponse>("/api/paper/equity-curve");
+export async function fetchEquityCurve(userId: string): Promise<EquityCurveResponse> {
+  return paperFetch<EquityCurveResponse>(userId, "/api/paper/equity-curve");
 }
 
-export async function resetAccount(): Promise<ResetResponse> {
-  return paperFetch<ResetResponse>("/api/paper/reset", { method: "POST" });
+export async function resetAccount(userId: string): Promise<ResetResponse> {
+  return paperFetch<ResetResponse>(userId, "/api/paper/reset", { method: "POST" });
 }
 
-export async function fetchAttribution(): Promise<AttributionResponse> {
-  return paperFetch<AttributionResponse>("/api/paper/attribution");
+export async function fetchAttribution(userId: string): Promise<AttributionResponse> {
+  return paperFetch<AttributionResponse>(userId, "/api/paper/attribution");
 }
 
 export async function fetchL2Summary(): Promise<L2Summary> {
-  return paperFetch<L2Summary>("/api/l2/summary");
+  return fetchPaperJSON<L2Summary>("/api/l2/summary");
 }

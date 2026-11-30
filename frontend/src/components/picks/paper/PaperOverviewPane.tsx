@@ -28,10 +28,12 @@ const POS_HEADERS: Record<Locale, string[]> = {
 };
 
 export default function PaperOverviewPane({
+  userId,
   account,
   onReset,
   onGoToTrade,
 }: {
+  readonly userId: string;
   readonly account: AccountResponse;
   readonly onReset: () => Promise<void>;
   readonly onGoToTrade: () => void;
@@ -39,7 +41,7 @@ export default function PaperOverviewPane({
   const { locale } = useLocale();
 
   async function handleReset() {
-    await resetAccount();
+    await resetAccount(userId);
     await onReset();
   }
 
@@ -73,6 +75,7 @@ export default function PaperOverviewPane({
             {t(locale, "sim.positions.title")}
           </span>
           <TwoStepConfirm
+            key={userId}
             idleLabel={t(locale, "sim.reset_btn")}
             warnText={t(locale, "sim.reset_confirm")}
             doneText={t(locale, "sim.reset_done")}

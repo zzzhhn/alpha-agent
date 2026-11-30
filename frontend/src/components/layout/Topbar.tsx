@@ -64,7 +64,7 @@ export function Topbar() {
 
   return (
     <header
-      className="flex items-center justify-between border-b border-tm-rule bg-tm-bg-2 px-3 py-1.5 font-tm-mono text-xs"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-y-1 border-b border-tm-rule bg-tm-bg-2 px-3 py-1.5 font-tm-mono text-xs"
       role="banner"
     >
       <div className="flex items-center gap-3.5 text-tm-fg-2">
@@ -80,7 +80,7 @@ export function Topbar() {
         </span>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex min-w-0 flex-wrap gap-2">
         <TmToggleGroup<Locale>
           value={locale}
           onChange={switchLocale}

@@ -55,13 +55,13 @@ export function PicksEvidenceDetails({ card, locale }: { card: RatingCard; local
   </div>;
 }
 
-export default function PicksEvidenceDialog({ card, locale, onClose }: { card: RatingCard; locale: Locale; onClose: () => void }) {
+export default function PicksEvidenceDialog({ open, card, locale, onClose }: { open: boolean; card: RatingCard; locale: Locale; onClose: () => void }) {
   const zh = locale === "zh";
   const snapshotDate = card.as_of ? new Date(card.as_of) : null;
   const snapshotTime = snapshotDate && Number.isFinite(snapshotDate.getTime())
     ? `${snapshotDate.toISOString().slice(0, 16).replace("T", " ")} UTC`
     : "—";
-  return <TmDialog open onClose={onClose} title={`${card.ticker} · ${zh ? "历史方向证据" : "Historical direction evidence"}`} description={`${zh ? "快照时间" : "Snapshot"} ${snapshotTime}`} closeLabel={zh ? "关闭证据说明" : "Close evidence details"} className="!max-w-[760px]" bodyClassName="p-5">
+  return <TmDialog open={open} onClose={onClose} title={`${card.ticker} · ${zh ? "历史方向证据" : "Historical direction evidence"}`} description={`${zh ? "快照时间" : "Snapshot"} ${snapshotTime}`} closeLabel={zh ? "关闭证据说明" : "Close evidence details"} className="!max-w-[760px]" bodyClassName="p-5">
     <PicksEvidenceDetails card={card} locale={locale} />
   </TmDialog>;
 }

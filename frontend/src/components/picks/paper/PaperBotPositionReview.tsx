@@ -10,7 +10,8 @@ import { t } from "@/lib/i18n";
 import { PaperBotState, botZonedTime } from "./PaperBotUi";
 
 /** Only read existing model notes on demand; opening this drawer never wakes a bot. */
-export default function PaperBotPositionReview({accountId,ticker,onClose,onRun}: {
+export default function PaperBotPositionReview({userId,accountId,ticker,onClose,onRun}: {
+  readonly userId:string;
   readonly accountId:number; readonly ticker:string; readonly onClose:()=>void; readonly onRun:(id:string)=>void;
 }) {
   const {locale}=useLocale();
@@ -22,11 +23,11 @@ export default function PaperBotPositionReview({accountId,ticker,onClose,onRun}:
   useEffect(()=>{
     let cancelled=false;
     setLoading(true);setError(null);setReview(null);
-    void fetchPaperBotPositionReviews(accountId).then(data=>{
+    void fetchPaperBotPositionReviews(userId,accountId).then(data=>{
       if(!cancelled)setReview(data.positions.find(row=>row.ticker===ticker) ?? null);
     }).catch(reason=>{if(!cancelled)setError(reason);}).finally(()=>{if(!cancelled)setLoading(false);});
     return ()=>{cancelled=true;};
-  },[accountId,ticker,revision]);
+  },[userId,accountId,ticker,revision]);
   return <TmDrawer open onClose={onClose} closeLabel={t(locale,"sim.bot.close")} title={`${ticker} · ${t(locale,"sim.bot.holding_review")}`} width="lg">
     {loading || error ? <PaperBotState loading={loading} error={error} onRetry={()=>setRevision(value=>value+1)} /> : review?.run_id ? <div className="space-y-5 text-sm leading-6">
       <p className="text-xs text-tm-muted">{t(locale,"sim.bot.review_scope")}</p>

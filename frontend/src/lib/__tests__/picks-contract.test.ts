@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { formatZonedDateTime } from "../format-datetime";
 import { gradeBand, gradeExplanation } from "../grade-method";
-import { parsePicksView } from "../picks-view-state";
+import { loadPicksView, parsePicksView, PICKS_VIEW_KEY } from "../picks-view-state";
 import type { GradeMethod } from "../api/picks";
 const method: GradeMethod = { version: "test-from-api", bands: [
   { grade: "A+", min_z: 2.25 }, { grade: "D", min_z: -0.75 }, { grade: "F", min_z: null },
@@ -39,11 +39,26 @@ describe("API-driven grade explanation", () => {
   });
 });
 describe("return-state validation", () => {
-  const state = { version: 1, ticker: "NVDA", search: "NV", mode: "long", side: "short", page: 3, pageSize: 25, scroll: 150, tableScroll: 90, data: { picks: [] } };
+  const state = { version: 1, userId: "101", ticker: "NVDA", search: "NV", mode: "long", side: "short", page: 3, pageSize: 25, scroll: 150, tableScroll: 90, data: { picks: [] } };
   it("keeps query, policy, side, pagination and both scroll positions", () => {
     expect(parsePicksView(JSON.stringify(state))).toEqual(state);
   });
   it.each([null, "{", JSON.stringify({ ...state, page: -1 }), JSON.stringify({ ...state, pageSize: 999 }), JSON.stringify({ ...state, mode: "unknown" })])("falls back safely for invalid storage %s", raw => {
     expect(parsePicksView(raw)).toBeNull();
+  });
+  it("restores the snapshot for its owner and discards it for another session", () => {
+    const getItem = vi.fn(() => JSON.stringify(state));
+    const removeItem = vi.fn();
+    vi.stubGlobal("sessionStorage", { getItem, removeItem });
+    try {
+      expect(loadPicksView("101")).toEqual(state);
+      expect(removeItem).not.toHaveBeenCalled();
+      expect(loadPicksView("202")).toBeNull();
+      expect(removeItem).toHaveBeenCalledWith(PICKS_VIEW_KEY);
+      getItem.mockReturnValue(JSON.stringify({ ...state, userId: undefined }));
+      expect(loadPicksView(null)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

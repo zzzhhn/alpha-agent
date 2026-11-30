@@ -9,7 +9,8 @@ import { createPaperBotAccount, patchPaperBotConfig, type PaperAccountSummary, t
 import { t } from "@/lib/i18n";
 import { getByok } from "@/lib/api/user";
 
-export default function PaperBotConfigDrawer({ open, onClose, account, config, onSaved }: {
+export default function PaperBotConfigDrawer({ userId, open, onClose, account, config, onSaved }: {
+  readonly userId: string;
   readonly open: boolean; readonly onClose: () => void;
   readonly account: PaperAccountSummary | null; readonly config: PaperBotConfig | null;
   readonly onSaved: (account: PaperAccountSummary) => void;
@@ -65,13 +66,13 @@ export default function PaperBotConfigDrawer({ open, onClose, account, config, o
     if (!open || account) return;
     let cancelled=false;
     setByokLoading(true);
-    void getByok().then(saved=>{
+    void getByok(userId).then(saved=>{
       if (!cancelled && saved) {setProvider(previous=>previous || saved.provider);setModel(previous=>previous || saved.model || "");}
     }).catch(()=>{
       // The account/config endpoints remain authoritative if metadata cannot be read.
     }).finally(()=>{if(!cancelled)setByokLoading(false);});
     return ()=>{cancelled=true;};
-  },[open,account]);
+  },[userId,open,account]);
 
   useEffect(() => {
     if (!open) {setApiKey(""); initialized.current=false;}
@@ -87,8 +88,8 @@ export default function PaperBotConfigDrawer({ open, onClose, account, config, o
     setBusy(true); setError(null);
     let target = account ?? created;
     try {
-      if (!target) { target = await createPaperBotAccount({name:name.trim(),initial_cash:Number(cash)}); setCreated(target); }
-      await patchPaperBotConfig(target.account_id, {
+      if (!target) { target = await createPaperBotAccount(userId,{name:name.trim(),initial_cash:Number(cash)}); setCreated(target); }
+      await patchPaperBotConfig(userId,target.account_id, {
         ...(provider.trim() ? {provider:provider.trim()} : {}), model:model.trim(),
         credential_source:credentialSource as "user" | "account",
         ...(credentialSource === "account" && apiKey.trim() ? {credential:{api_key:apiKey.trim(),base_url:baseUrl.trim()}} : {}),

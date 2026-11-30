@@ -27,8 +27,8 @@ export function WorkbenchHeader({
   readonly action?: ReactNode;
 }) {
   return (
-    <header className="flex min-h-20 flex-wrap items-center gap-x-6 gap-y-2 border-b border-tm-rule px-3 py-3 sm:px-6">
-      <div className="min-w-0 flex-1">
+    <header className="flex min-h-20 shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b border-tm-rule px-3 py-3 sm:px-6">
+      <div className="min-w-0 flex-1 basis-48 md:basis-0">
         {eyebrow ? (
           <p className="mb-1 font-tm-mono text-xs uppercase tracking-[0.16em] text-tm-accent">
             {eyebrow}

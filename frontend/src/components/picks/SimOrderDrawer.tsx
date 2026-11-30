@@ -8,9 +8,11 @@ import SimOrderForm from "./SimOrderForm";
 import { Disclaimer } from "./paper/PaperUi";
 import { t } from "@/lib/i18n";
 import type { PickOrderSource } from "./paper-order-source";
-import { useToast } from "@/components/ui/toast";
+import { useContext } from "react";
+import { PaperUserScope } from "./PaperUserScope";
 
 interface Props {
+  readonly open: boolean;
   readonly source: PickOrderSource;
   readonly card: RatingCard;
   readonly cash?: number;
@@ -18,13 +20,13 @@ interface Props {
   readonly onOrderPlaced: () => void;
 }
 
-export default function SimOrderDrawer({ source, card, cash, onClose, onOrderPlaced }: Props) {
+export default function SimOrderDrawer({ open, source, card, cash, onClose, onOrderPlaced }: Props) {
   const { locale } = useLocale();
-  const { toast } = useToast();
+  const { notifyOrder } = useContext(PaperUserScope);
 
   return (
     <TmDrawer
-      open
+      open={open}
       onClose={onClose}
       closeLabel={t(locale, "sim.close")}
       eyebrow="PAPER.ORDER"
@@ -40,7 +42,7 @@ export default function SimOrderDrawer({ source, card, cash, onClose, onOrderPla
         fixedTicker={source.ticker}
         locale={locale}
         onPlaced={() => {
-          toast.success(locale === "zh" ? `${source.ticker} 模拟单已提交，请在模拟仓查看订单状态。` : `${source.ticker} paper order submitted. Check Paper Trading for its status.`);
+          notifyOrder?.(source.ticker);
           onOrderPlaced();
           onClose();
         }}

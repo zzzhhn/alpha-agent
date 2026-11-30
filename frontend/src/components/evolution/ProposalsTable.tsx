@@ -1,7 +1,7 @@
 "use client";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ArrowRight } from "lucide-react";
 import clsx from "clsx";
 import {
@@ -157,6 +157,14 @@ export function ProposalsTable({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const actionLock = useRef(false);
+  const receiptRef = useRef<HTMLParagraphElement>(null);
+  // The approved or rejected row no longer has its action button to restore.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (notice && (active === document.body || active?.closest('[data-tm-layer="dialog"][inert]'))) {
+      receiptRef.current?.focus({ preventScroll: true });
+    }
+  }, [notice]);
   const selected = proposals.find((proposal) => proposal.id === target?.id && proposal.status === "pending");
   const busy = submitting || refreshing;
 
@@ -191,7 +199,7 @@ export function ProposalsTable({
 
   return (
     <>
-    {notice && <p role="status" className="border-b border-tm-rule px-3 py-2 text-xs text-tm-pos">{notice}</p>}
+    {notice && <p ref={receiptRef} tabIndex={-1} role="status" className="border-b border-tm-rule px-3 py-2 text-xs text-tm-pos">{notice}</p>}
     {proposals.length === 0 ? (
       <p className="px-3 py-4 text-center font-tm-mono text-xs text-tm-muted">
         {zh ? "没有待审策略参数。" : "No policy parameter changes await review."}

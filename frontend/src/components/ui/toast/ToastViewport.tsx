@@ -9,7 +9,7 @@ export function ToastViewport({ children }: { readonly children?: ReactNode }) {
   if (!ctx) return null;
   return (
     <div
-      className="pointer-events-none fixed inset-x-3 bottom-3 z-50 ml-auto flex w-fit max-w-[calc(100vw-1.5rem)] sm:inset-x-auto sm:right-4 flex-col gap-2"
+      className="pointer-events-none fixed inset-x-3 bottom-3 z-50 ml-auto flex max-h-[38dvh] w-fit max-w-[calc(100%-1.5rem)] flex-col gap-2 overflow-y-auto overscroll-contain sm:inset-x-auto sm:right-4 sm:max-w-[calc(100%-2rem)] max-md:has-[[data-version-notice]]:max-h-[70dvh] [&>*]:shrink-0"
     >
       {children}
       {ctx.items.map((item) => (

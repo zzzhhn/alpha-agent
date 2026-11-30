@@ -108,7 +108,7 @@ export default function PickRow({
     .slice(0, 3)
     .map((s) => getSignalDisplayLabel(s, locale));
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState<boolean | null>(null);
   const heldQty = simPositions?.get(card.ticker) ?? 0;
 
   return (
@@ -268,8 +268,9 @@ export default function PickRow({
             ? t(locale, "sim.held_btn")
             : t(locale, "sim.order_btn")}
         </TmButton>
-        {drawerOpen && source && (
+        {drawerOpen !== null && source && (
           <SimOrderDrawer
+            open={drawerOpen}
             source={source}
             card={card}
             cash={cash}

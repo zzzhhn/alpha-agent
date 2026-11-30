@@ -253,43 +253,54 @@ export function MobileNav() {
 
   return (
     <div className="shrink-0 border-b border-tm-rule bg-tm-bg md:hidden">
-      <TmRowButton type="button" className="flex min-h-10 w-full items-center gap-2 px-3 font-tm-mono text-xs text-tm-fg"
+      <TmRowButton type="button" className="flex min-h-10 w-full items-center gap-2 px-3 py-1 text-left font-tm-mono text-xs text-tm-fg"
         aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-        <Menu aria-hidden className="h-4 w-4 text-tm-accent" />
+        <Menu aria-hidden className="h-4 w-4 shrink-0 text-tm-accent" />
         {label}
-        {current && <span className="ml-auto text-tm-fg-2">{current}</span>}
+        {current && <span className="ml-auto min-w-0 text-right text-tm-fg-2 [overflow-wrap:anywhere]">{current}</span>}
       </TmRowButton>
       <TmDrawer open={open} onClose={() => setOpen(false)} side="left" width="md" title={label}
         closeLabel={zh ? "关闭导航" : "Close navigation"} footer={<SidebarAuthSlot />}>
-      <nav className="grid grid-cols-2 gap-3" aria-label={label}>
-        {NAV_GROUPS.map((group) => (
-          <div key={group.id}>
-            <div className="mb-1 font-tm-mono text-xs tracking-[0.08em] text-tm-muted">
-              {zh ? group.zh : group.en}
+        <nav className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(10em,40%)),1fr))] gap-3 font-tm-mono text-xs" aria-label={label}>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.id} className="min-w-0">
+              <div className="mb-1 tracking-[0.08em] text-tm-muted [overflow-wrap:anywhere]">
+                {zh ? group.zh : group.en}
+              </div>
+              {group.items.map((item) => {
+                const active = isNavActive(pathname, item.href);
+                const signal = signals[item.id];
+                const { primary, secondary } = navLabels(item, locale);
+                return (
+                  <Link
+                    key={item.id}
+                    href={signal?.hash ? item.href + "#" + signal.hash : item.href}
+                    prefetch={false}
+                    onNavigate={() => { if (pathname === item.href) setOpen(false); }}
+                    aria-current={active ? "page" : undefined}
+                    className={clsx("flex min-h-11 items-center justify-between gap-2 px-2 py-1.5", active ? "bg-tm-accent-soft text-tm-accent" : "text-tm-fg-2")}
+                  >
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      <span className="block">{primary}</span>
+                      <span className="block text-tm-muted">{secondary}</span>
+                      <MobilePendingRoute message={zh ? "正在打开…" : "Opening…"} />
+                    </span>
+                    {signal ? <span className={clsx("shrink-0 border px-1", TONE[signal.tone])}>{signal.badge}</span> : null}
+                  </Link>
+                );
+              })}
             </div>
-            {group.items.map((item) => {
-              const active = isNavActive(pathname, item.href);
-              const signal = signals[item.id];
-              const { primary, secondary } = navLabels(item, locale);
-              return (
-                <Link key={item.id} href={signal?.hash ? item.href + "#" + signal.hash : item.href} prefetch={false} onNavigate={() => setOpen(false)} aria-current={active ? "page" : undefined}
-                  className={clsx("flex items-center justify-between gap-2 px-2 py-1.5 font-tm-mono text-xs", active ? "bg-tm-accent-soft text-tm-accent" : "text-tm-fg-2")}>
-                  <span className="min-w-0">
-                    <span className="block truncate">{primary}</span>
-                    <span className="block truncate text-tm-muted">{secondary}</span>
-                  </span>
-                  {signal ? <span className={clsx("shrink-0 border px-1", TONE[signal.tone])}>{signal.badge}</span> : null}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
-      </nav>
+          ))}
+        </nav>
       </TmDrawer>
     </div>
   );
 }
 
+function MobilePendingRoute({ message }: { readonly message: string }) {
+  const { pending } = useLinkStatus();
+  return <span role="status" className="block text-tm-accent">{pending ? message : null}</span>;
+}
 
 /** The current route remains marked until the destination actually arrives. */
 function PendingRoute() {
