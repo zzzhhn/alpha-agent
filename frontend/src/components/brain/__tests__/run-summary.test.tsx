@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { SessionProvider } from "next-auth/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BrainDiagnostic, BrainMiningPanel, BrainRunSummaryStrip } from "../BrainMiningPanel";
 import { BrainCandidateAudit, BrainStatusLegend } from "../BrainCandidateAudit";
@@ -73,8 +74,15 @@ describe("BRAIN summary and review clarity", () => {
     expect(renderToStaticMarkup(<BrainCandidateAudit runId={1} />)).toContain("状态图例");
   });
 
+  it("offers sign-in before displaying an account's mining controls", () => {
+    const html = renderToStaticMarkup(<SessionProvider session={null}><BrainMiningPanel /></SessionProvider>);
+    expect(html).toContain("/signin?callbackUrl=%2Fbrain");
+    expect(html).not.toContain("开始挖矿");
+  });
+
   it("places quota and GitHub Actions costs beside the mining form without confirmation", () => {
-    const html = renderToStaticMarkup(<BrainMiningPanel />);
+    const session = { user: { id: "brain-test", email: "fixture@example.test" }, expires: "2099-01-01T00:00:00Z" };
+    const html = renderToStaticMarkup(<SessionProvider session={session}><BrainMiningPanel /></SessionProvider>);
     expect(html).toContain("开始挖矿");
     expect(html).toContain("本次请求 12 次仿真预算");
     expect(html).toContain("你的 BRAIN 账户仿真配额");

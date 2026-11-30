@@ -5,7 +5,7 @@ import {
   History, Inbox, Info, LayoutGrid, Library, Loader2, Lock, LogIn, LogOut,
   MousePointerClick, Pencil, Play, RefreshCw, RotateCcw, Save, Send, ShieldAlert,
   ShieldCheck, Sparkles, Square, Star, Trash2, UserCircle, Wallet, X, XCircle,
-  BookOpen, ChartLine, Database, FileText, ListOrdered, Network, PanelLeftClose,
+  BookOpen, ChartLine, Database, FileText, ListOrdered, Menu, Network, PanelLeftClose,
   PanelLeftOpen, Settings, Sigma,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -40,7 +40,7 @@ const ICONS: ReadonlyArray<{ readonly name: string; readonly icon: LucideIcon }>
   // Sidebar route and collapse icons (2026-11-11 navigation refinement).
   { name: "BookOpen", icon: BookOpen }, { name: "ChartLine", icon: ChartLine },
   { name: "Database", icon: Database }, { name: "FileText", icon: FileText },
-  { name: "ListOrdered", icon: ListOrdered }, { name: "Network", icon: Network },
+  { name: "ListOrdered", icon: ListOrdered }, { name: "Network", icon: Network }, { name: "Menu", icon: Menu },
   { name: "PanelLeftClose", icon: PanelLeftClose }, { name: "PanelLeftOpen", icon: PanelLeftOpen },
   { name: "Settings", icon: Settings }, { name: "Sigma", icon: Sigma },
 ];

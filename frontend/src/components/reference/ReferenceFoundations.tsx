@@ -115,6 +115,11 @@ export function ReferenceFoundations({ locale }: { readonly locale: Locale }) {
           </div>
         </TmPane>
       </TmCols2>
+      <TmPane title={zh ? "状态与动效" : "Interaction timing"} bodyClassName="divide-y divide-tm-rule">
+        <TypeRow label={zh ? "按下与收起" : "Press and dismiss"}><code>--tm-motion-press · 90ms</code></TypeRow>
+        <TypeRow label={zh ? "打开与切换" : "Open and switch"}><code>--tm-motion-surface · 150ms</code></TypeRow>
+        <TypeRow label={zh ? "减速曲线" : "Easing"}><code>--tm-motion-ease</code></TypeRow>
+      </TmPane>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Pencil, RotateCcw, X } from "lucide-react";
 import { t } from "@/lib/i18n";
@@ -42,9 +42,13 @@ export function LiveExpressionPanel({
   const isAdmin = useAdminAccess();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(expression);
+  const [editBase, setEditBase] = useState(expression);
+  const [receipt, setReceipt] = useState<"saved" | "restored" | null>(null);
+  const [refreshing, startRefresh] = useTransition();
+  const actionLock = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [restoreBase, setRestoreBase] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const zh = locale === "zh";
@@ -66,35 +70,45 @@ export function LiveExpressionPanel({
   );
   const hasValidationIssues =
     unknownOps.length > 0 || unknownOperands.length > 0;
-  const canSave =
-    draft.trim().length > 0 && !hasValidationIssues && draft !== expression;
+  const changedWhileEditing = editBase !== expression;
+  const canSave = !changedWhileEditing && draft.trim().length > 0 && !hasValidationIssues && draft.trim() !== expression.trim();
 
   async function handleSave() {
+    if (!isAdmin || !canSave || refreshing || actionLock.current) return;
+    actionLock.current = true;
+    setReceipt(null);
     setSaving(true);
     setSaveError(null);
     try {
       await setLiveExpression(draft.trim());
       setEditing(false);
-      router.refresh();
+      setReceipt("saved");
+      startRefresh(() => router.refresh());
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setSaveError(parseFactorError(msg).summary || msg);
     } finally {
+      actionLock.current = false;
       setSaving(false);
     }
   }
 
   async function handleRestore() {
+    if (!isAdmin || restoreBase !== expression || refreshing || actionLock.current) return;
+    actionLock.current = true;
+    setReceipt(null);
     setRestoring(true);
     setRestoreError(null);
     try {
       await restorePresetExpression();
-      setConfirmRestore(false);
-      router.refresh();
+      setRestoreBase(null);
+      setReceipt("restored");
+      startRefresh(() => router.refresh());
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setRestoreError(parseFactorError(msg).summary || msg);
     } finally {
+      actionLock.current = false;
       setRestoring(false);
     }
   }
@@ -107,18 +121,18 @@ export function LiveExpressionPanel({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="font-tm-mono text-xs uppercase tracking-wider text-tm-muted">
           {t(locale, "factorLab.decision.liveExpression")}
         </div>
         {!editing ? (
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {!onPreset ? (
               <TmButton
                 variant="secondary"
                 size="xs"
-                onClick={() => setConfirmRestore(true)}
-                disabled={!isAdmin}
+                onClick={() => { setRestoreError(null); setRestoreBase(expression); }}
+                disabled={!isAdmin || refreshing}
                 aria-haspopup="dialog"
               >
                 <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
@@ -128,8 +142,8 @@ export function LiveExpressionPanel({
             <TmButton
               variant="secondary"
               size="xs"
-              onClick={() => setEditing(true)}
-              disabled={!isAdmin}
+              onClick={() => { setEditBase(expression); setDraft(expression); setSaveError(null); setEditing(true); }}
+              disabled={!isAdmin || refreshing}
               aria-label={t(locale, "factorLab.decision.editLive")}
             >
               <Pencil className="h-3 w-3" strokeWidth={1.75} />
@@ -139,6 +153,10 @@ export function LiveExpressionPanel({
         ) : null}
       </div>
 
+      {receipt && <p role="status" className="text-xs text-tm-pos">{refreshing
+        ? (zh ? "已保存变更，正在更新当前视图…" : "Change saved. Refreshing this view…")
+        : receipt === "restored" ? (zh ? "已恢复平台预设。" : "Platform preset restored.")
+          : (zh ? "已保存线上表达式。" : "Live expression saved.")}</p>}
       {!editing ? (
         <>
           <pre className="overflow-x-auto rounded bg-tm-bg-2 p-2.5 font-mono text-xs text-tm-fg">
@@ -155,6 +173,7 @@ export function LiveExpressionPanel({
           <TmTextarea
             value={draft}
             onChange={setDraft}
+            disabled={saving}
             spellCheck={false}
             rows={3}
             aria-invalid={hasValidationIssues || undefined}
@@ -197,8 +216,9 @@ export function LiveExpressionPanel({
               })}
             </div>
           ) : null}
+          {changedWhileEditing && <p role="alert" className="text-xs text-tm-warn">{zh ? "当前线上表达式已变化。请复制所需草稿，取消后重新编辑。" : "The live expression changed. Copy any draft you want to keep, then cancel and reopen the editor."}</p>}
           {saveError ? (
-            <div className="rounded border border-tm-neg/40 bg-tm-neg/10 px-2 py-1.5 font-tm-mono text-xs text-tm-neg">
+            <div role="alert" className="rounded border border-tm-neg/40 bg-tm-neg/10 px-2 py-1.5 font-tm-mono text-xs text-tm-neg">
               {t(locale, "factorLab.decision.saveFailed")}: {saveError}
             </div>
           ) : null}
@@ -207,7 +227,7 @@ export function LiveExpressionPanel({
               variant="primary"
               size="xs"
               onClick={handleSave}
-              disabled={!canSave || saving}
+              disabled={!isAdmin || !canSave || saving || refreshing}
               loading={saving}
               loadingLabel={t(locale, "factorLab.decision.saveLive")}
             >
@@ -228,8 +248,8 @@ export function LiveExpressionPanel({
       )}
 
       <TmDialog
-        open={confirmRestore}
-        onClose={() => { if (!restoring) setConfirmRestore(false); }}
+        open={restoreBase !== null}
+        onClose={() => { if (!restoring) setRestoreBase(null); }}
         title={zh ? "恢复平台预设表达式？" : "Restore the platform preset expression?"}
         closeLabel={zh ? "取消" : "Cancel"}
         className="max-w-[600px]"
@@ -251,14 +271,15 @@ export function LiveExpressionPanel({
               ? "前瞻评估改用协议 quant-p0-v1.1.0-20261112，窗口 2026-11-13 → 2027-11-15；改动前后的样本不拼接。"
               : "Forward evaluation moves to protocol quant-p0-v1.1.0-20261112, window 2026-11-13 → 2027-11-15; samples before and after are not spliced."}
           </p>
+          {restoreBase !== null && restoreBase !== expression && <p role="alert" className="text-xs text-tm-warn">{zh ? "当前表达式已变化，请关闭后重新核对。" : "The live expression changed. Close this dialog and review it again."}</p>}
           {restoreError ? (
             <p role="alert" className="font-tm-mono text-xs text-tm-neg">{restoreError}</p>
           ) : null}
-          <div className="flex justify-end gap-2">
-            <TmButton variant="secondary" size="sm" onClick={() => setConfirmRestore(false)} disabled={restoring}>
+          <div className="flex flex-wrap justify-end gap-2">
+            <TmButton variant="secondary" size="sm" onClick={() => setRestoreBase(null)} disabled={restoring}>
               {zh ? "取消" : "Cancel"}
             </TmButton>
-            <TmButton variant="primary" size="sm" loading={restoring} onClick={() => void handleRestore()}>
+            <TmButton variant="primary" size="sm" loading={restoring} disabled={!isAdmin || restoreBase !== expression || refreshing} onClick={() => void handleRestore()}>
               {zh ? "确认恢复预设" : "Restore preset"}
             </TmButton>
           </div>

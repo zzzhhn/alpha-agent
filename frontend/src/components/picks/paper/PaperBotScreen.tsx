@@ -28,7 +28,7 @@ import PaperBotPositionReview from "./PaperBotPositionReview";
 import PaperBotValuation from "./PaperBotValuation";
 import { BotResearch } from "@/components/research/ForwardEvidence";
 
-export default function PaperBotScreen({ accountTabs }: { readonly accountTabs: ReactNode }) {
+export default function PaperBotScreen({ userId, accountTabs }: { readonly userId: string; readonly accountTabs: ReactNode }) {
   const { locale } = useLocale();
   const [account,setAccount] = useState<PaperAccountSummary | null>(null);
   const [loading,setLoading] = useState(true);
@@ -37,12 +37,12 @@ export default function PaperBotScreen({ accountTabs }: { readonly accountTabs: 
   const request = useRef({version:0});
   const load = useCallback(async () => {
     const version = ++request.current.version; setLoading(true); setError(null);
-    try { const result = await fetchPaperAccounts(); if (version === request.current.version) setAccount(result.accounts.find(row=>row.kind === "bot") ?? null); }
+    try { const result = await fetchPaperAccounts(userId); if (version === request.current.version) setAccount(result.accounts.find(row=>row.kind === "bot") ?? null); }
     catch (reason) { if (version === request.current.version) setError(reason); }
     finally { if (version === request.current.version) setLoading(false); }
-  },[]);
+  },[userId]);
   useEffect(()=>{const state=request.current;void load();return ()=>{state.version++;};},[load]);
-  if (account && !error) return <BotWorkspace key={account.account_id} summary={account} accountTabs={accountTabs} />;
+  if (account && !error) return <BotWorkspace key={account.account_id} summary={account} userId={userId} accountTabs={accountTabs} />;
   // The account name is unknown during discovery; don't flash a different title.
   const title = account?.name || (loading ? <>
     <span aria-hidden="true" className="inline-block h-[1em] w-[5em] align-middle bg-tm-bg-3" />
@@ -50,14 +50,14 @@ export default function PaperBotScreen({ accountTabs }: { readonly accountTabs: 
   </> : t(locale,"sim.bot.title"));
   return <TmScreen className="overflow-y-auto"><WorkbenchHeader title={title} subtitle={t(locale,"sim.bot.subtitle")} action={<TmButton variant="secondary" loading={loading} onClick={()=>void load()}>{t(locale,"sim.bot.refresh")}</TmButton>} />{accountTabs}
     {loading || error ? <PaperBotState loading={loading} error={error} onRetry={()=>void load()} /> : <TmStatePane state="empty" title={t(locale,"sim.bot.empty")} description={t(locale,"sim.bot.empty_hint")} action={{label:t(locale,"sim.bot.create"),onClick:()=>setCreating(true),variant:"primary"}} className="m-4" />}
-    {creating ? <PaperBotConfigDrawer open onClose={()=>{setCreating(false);void load();}} account={null} config={null} onSaved={setAccount} /> : null}
+    {creating ? <PaperBotConfigDrawer userId={userId} open onClose={()=>{setCreating(false);void load();}} account={null} config={null} onSaved={setAccount} /> : null}
   </TmScreen>;
 }
 
 type Resource<T> = { readonly data: T | null; readonly error: unknown; readonly loading: boolean };
 const pending = <T,>(): Resource<T> => ({data:null,error:null,loading:true});
 
-function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccountSummary; readonly accountTabs: ReactNode }) {
+function BotWorkspace({ userId, summary, accountTabs }: { readonly userId: string; readonly summary: PaperAccountSummary; readonly accountTabs: ReactNode }) {
   const { locale } = useLocale();
   const { timeZone } = useTimezonePreference();
   const id = summary.account_id;
@@ -103,25 +103,25 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
       try {const data=await fetcher(); if(!cancelled && version===mutationVersion.current) setter({data,error:null,loading:false});}
       catch(error){if(!cancelled && version===mutationVersion.current) setter(previous=>({...previous,error,loading:false}));}
     };
-    void read(()=>fetchBotAccount(id),setAccount);
-    void read(()=>fetchPaperBotConfig(id),setConfig);
-    void read(()=>fetchBotCurve(id),setCurve);
-    void read(()=>fetchPaperBotPerformance(id),setPerformance);
+    void read(()=>fetchBotAccount(userId,id),setAccount);
+    void read(()=>fetchPaperBotConfig(userId,id),setConfig);
+    void read(()=>fetchBotCurve(userId,id),setCurve);
+    void read(()=>fetchPaperBotPerformance(userId,id),setPerformance);
     setLatest(previous=>({...previous,error:null,loading:true}));
-    void fetchPaperBotRuns(id,1,0).then(result=>{if(!cancelled && version===mutationVersion.current) setLatest({data:result.runs[0] ?? null,error:null,loading:false});}).catch(error=>{if(!cancelled && version===mutationVersion.current)setLatest({data:null,error,loading:false});});
+    void fetchPaperBotRuns(userId,id,1,0).then(result=>{if(!cancelled && version===mutationVersion.current) setLatest({data:result.runs[0] ?? null,error:null,loading:false});}).catch(error=>{if(!cancelled && version===mutationVersion.current)setLatest({data:null,error,loading:false});});
     return ()=>{cancelled=true;};
-  },[id,revision]);
+  },[userId,id,revision]);
 
   useEffect(()=>{
     let cancelled=false; const version=mutationVersion.current; setRuns(pending());
-    void fetchPaperBotRuns(id,5,(runPage-1)*5).then(data=>{if(!cancelled && version===mutationVersion.current)setRuns({data,error:null,loading:false});}).catch(error=>{if(!cancelled && version===mutationVersion.current)setRuns({data:null,error,loading:false});});
+    void fetchPaperBotRuns(userId,id,5,(runPage-1)*5).then(data=>{if(!cancelled && version===mutationVersion.current)setRuns({data,error:null,loading:false});}).catch(error=>{if(!cancelled && version===mutationVersion.current)setRuns({data:null,error,loading:false});});
     return ()=>{cancelled=true;};
-  },[id,runPage,revision]);
+  },[userId,id,runPage,revision]);
   useEffect(()=>{
     let cancelled=false; const version=mutationVersion.current; setOrders(pending());
-    void fetchBotOrders(id,5,(orderPage-1)*5).then(data=>{if(!cancelled && version===mutationVersion.current)setOrders({data,error:null,loading:false});}).catch(error=>{if(!cancelled && version===mutationVersion.current)setOrders({data:null,error,loading:false});});
+    void fetchBotOrders(userId,id,5,(orderPage-1)*5).then(data=>{if(!cancelled && version===mutationVersion.current)setOrders({data,error:null,loading:false});}).catch(error=>{if(!cancelled && version===mutationVersion.current)setOrders({data:null,error,loading:false});});
     return ()=>{cancelled=true;};
-  },[id,orderPage,revision]);
+  },[userId,id,orderPage,revision]);
 
   const current = latest.data;
   const active = isActivePaperRun(current);
@@ -137,14 +137,14 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
         try {const data=await fetcher();if(!cancelled && version===mutationVersion.current)setter({data,error:null,loading:false});}
         catch(error){if(!cancelled && version===mutationVersion.current)setter(previous=>({...previous,error}));}
       };
-      try {await Promise.all([read(()=>fetchBotAccount(id),setAccount),read(()=>fetchBotCurve(id),setCurve),read(()=>fetchPaperBotPerformance(id),setPerformance)]);}
+      try {await Promise.all([read(()=>fetchBotAccount(userId,id),setAccount),read(()=>fetchBotCurve(userId,id),setCurve),read(()=>fetchPaperBotPerformance(userId,id),setPerformance)]);}
       finally {inFlight=false;}
     }
     const timer=setInterval(()=>void readValuation(),300000);
     const visibility=()=>{if(!document.hidden)void readValuation();};
     document.addEventListener("visibilitychange",visibility);
     return ()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",visibility);};
-  },[id,activeId,revision]);
+  },[userId,id,activeId,revision]);
   useEffect(()=>{
     if(activeId || !config.data?.schedule_enabled) return;
     let cancelled=false, inFlight=false;
@@ -153,7 +153,7 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
       inFlight=true;
       const version=mutationVersion.current;
       try {
-        const [nextConfig,history]=await Promise.all([fetchPaperBotConfig(id),fetchPaperBotRuns(id,1,0)]);
+        const [nextConfig,history]=await Promise.all([fetchPaperBotConfig(userId,id),fetchPaperBotRuns(userId,id,1,0)]);
         if(!cancelled && version===mutationVersion.current) {
           setConfig({data:nextConfig,error:null,loading:false});
           const newest=history.runs[0] ?? null;
@@ -168,14 +168,14 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
     const visibility=()=>{if(!document.hidden)void checkSchedule();};
     document.addEventListener("visibilitychange",visibility);
     return ()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",visibility);};
-  },[id,activeId,current?.id,config.data?.schedule_enabled,refresh]);
+  },[userId,id,activeId,current?.id,config.data?.schedule_enabled,refresh]);
   useEffect(()=>{
     if(!activeId) return;
     setPollError(false);
     return pollVisible({
       read:async signal=>{
         const version=mutationVersion.current;
-        return {run:await fetchPaperBotRun(id,activeId,signal),version};
+        return {run:await fetchPaperBotRun(userId,id,activeId,signal),version};
       },
       receive:({run,version})=>{
         if(version === mutationVersion.current && !busyRef.current) {
@@ -188,7 +188,7 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
       },
       failed:()=>setPollError(true),
     });
-  },[id,activeId,refresh,revision]);
+  },[userId,id,activeId,refresh,revision]);
 
   async function mutate(action:()=>Promise<unknown>) {
     if(busyRef.current) return;
@@ -202,20 +202,20 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
     setDetailId(run.id);
     const version=++detailRequestVersion.current;
     setDetails(run);setDetailsLoading(true);setDetailsError(null);
-    try {const fresh=await fetchPaperBotRun(id,run.id);if(alive.current && version===detailRequestVersion.current)setDetails(fresh);}
+    try {const fresh=await fetchPaperBotRun(userId,id,run.id);if(alive.current && version===detailRequestVersion.current)setDetails(fresh);}
     catch(error){if(alive.current && version===detailRequestVersion.current)setDetailsError(error);}
     finally {if(alive.current && version===detailRequestVersion.current)setDetailsLoading(false);}
   }
   async function inspectRunById(runId:string) {
     const version=++detailRequestVersion.current;
     setDetailId(runId);setDetails(null);setDetailsLoading(true);setDetailsError(null);
-    try {const fresh=await fetchPaperBotRun(id,runId);if(alive.current && version===detailRequestVersion.current)setDetails(fresh);}
+    try {const fresh=await fetchPaperBotRun(userId,id,runId);if(alive.current && version===detailRequestVersion.current)setDetails(fresh);}
     catch(error){if(alive.current && version===detailRequestVersion.current)setDetailsError(error);}
     finally {if(alive.current && version===detailRequestVersion.current)setDetailsLoading(false);}
   }
   const cfg=config.data;
   const acc=account.data;
-  const runNow = async () => {setWaking(true);try {await mutate(async()=>{const run=await startPaperBotRun(id);if(alive.current)setLatest({data:run,error:null,loading:false});});}finally {if(alive.current)setWaking(false);}};
+  const runNow = async () => {setWaking(true);try {await mutate(async()=>{const run=await startPaperBotRun(userId,id);if(alive.current)setLatest({data:run,error:null,loading:false});});}finally {if(alive.current)setWaking(false);}};
   const refreshing=[account,config,curve,performance,latest].some(resource=>resource.loading);
   const currentWindow=cfg?.schedule_observations?.find(row=>row.status === "waiting");
   const wakeTime=currentWindow?.planned_at ?? cfg?.next_wake_at;
@@ -255,19 +255,19 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
       <div className="min-w-0"><TmPane title={t(locale,"sim.bot.run_panel")}>
         {(config.loading && !cfg) || config.error ? <PaperBotState loading={config.loading} error={config.error} onRetry={refresh} /> : cfg ? <div className="space-y-3 px-4 py-4 text-xs leading-5 text-tm-muted">
           <PaperBotReadiness config={cfg} />
-          <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold text-tm-fg">{t(locale,cfg.schedule_enabled ? "sim.bot.scheduled" : "sim.bot.paused")}</span><TmButton variant="secondary" disabled={busy || (!cfg.schedule_enabled && !cfg.credential_configured)} onClick={()=>void mutate(()=>patchPaperBotConfig(id,{schedule_enabled:!cfg.schedule_enabled}))}>{t(locale,cfg.schedule_enabled ? "sim.bot.pause" : "sim.bot.resume")}</TmButton></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold text-tm-fg">{t(locale,cfg.schedule_enabled ? "sim.bot.scheduled" : "sim.bot.paused")}</span><TmButton variant="secondary" disabled={busy || (!cfg.schedule_enabled && !cfg.credential_configured)} onClick={()=>void mutate(()=>patchPaperBotConfig(userId,id,{schedule_enabled:!cfg.schedule_enabled}))}>{t(locale,cfg.schedule_enabled ? "sim.bot.pause" : "sim.bot.resume")}</TmButton></div>
           <p>{t(locale,"sim.bot.open_slot")} {cfg.open_enabled ? `${cfg.open_offset_minutes} ${t(locale,"sim.bot.minutes")}` : "—"} · {t(locale,"sim.bot.close_slot")} {cfg.close_enabled ? `${cfg.close_offset_minutes} ${t(locale,"sim.bot.minutes")}` : "—"}</p>
           <div className="border-t border-tm-rule pt-3"><p className="text-tm-fg">{t(locale,currentWindow ? "sim.bot.schedule.current_window" : "sim.bot.next")} · {wakeTime ? botZonedTime(wakeTime,locale,timeZone) : "—"}</p>{wakeTime && timeZone !== "America/New_York" ? <p>{botZonedTime(wakeTime,locale,"America/New_York")}</p> : null}</div>
           <p>{cfg.market.session_date} · {t(locale,cfg.market.is_open ? "sim.bot.market_open" : "sim.bot.market_closed_hint")}</p>
           <TmButton variant="secondary" size="xs" onClick={()=>setScheduleOpen(true)}>{t(locale,"sim.bot.schedule_observations")}</TmButton>
           <PaperBotScheduleNotice config={cfg} />
           {!cfg.credential_configured ? <p className="text-tm-warn">{t(locale,"sim.bot.byok_missing")} <TmLinkButton href="/settings">{t(locale,"sim.bot.settings")}</TmLinkButton></p> : null}
-          {active && current ? <div className="border-t border-tm-rule pt-3"><TmButton variant="secondary" disabled={busy} onClick={()=>void mutate(async()=>{const run=await stopPaperBotRun(id,current.id);if(alive.current)setLatest({data:run,error:null,loading:false});})}>{t(locale,"sim.bot.stop")}</TmButton><p className="mt-2">{t(locale,"sim.bot.stop_hint")}</p></div> : null}
+          {active && current ? <div className="border-t border-tm-rule pt-3"><TmButton variant="secondary" disabled={busy} onClick={()=>void mutate(async()=>{const run=await stopPaperBotRun(userId,id,current.id);if(alive.current)setLatest({data:run,error:null,loading:false});})}>{t(locale,"sim.bot.stop")}</TmButton><p className="mt-2">{t(locale,"sim.bot.stop_hint")}</p></div> : null}
         </div> : null}
       </TmPane></div>
     </div>
     <TmPane title={t(locale,"sim.bot.positions")} meta={acc ? `${acc.positions.length}` : "—"}>{(account.loading && !acc) || account.error ? <PaperBotState loading={account.loading} error={account.error} onRetry={refresh} /> : acc ? <><PaperPositionsWithSource accountKind="bot" positions={acc.positions.slice((shownPositionPage-1)*5,shownPositionPage*5)} attribution={[]} attributionAvailable={false} pendingOrders={acc.pending_orders} onReview={setReviewTicker} />{acc.positions.length>5 ? <PaperBotPagination page={shownPositionPage} total={acc.positions.length} loading={account.loading} onChange={setPositionPage} /> : null}</> : null}</TmPane>
-    <BotResearch id={id} />
+    <BotResearch userId={userId} id={id} />
     <TmPane title={t(locale,"sim.bot.performance.title")} meta={t(locale,"sim.bot.performance.current_cohort")}>
       {(performance.loading && !performance.data) || performance.error ? <PaperBotState loading={performance.loading} error={performance.error} onRetry={refresh} /> : performance.data ? <PaperBotPerformanceSummary data={performance.data} onDetails={()=>setPerformanceOpen(true)} /> : null}
       {(curve.loading && !curve.data) || curve.error ? <PaperBotState loading={curve.loading} error={curve.error} onRetry={refresh} /> : <PaperCurvePane curve={curve.data} compact showDisclaimer={false} />}
@@ -302,11 +302,11 @@ function BotWorkspace({ summary, accountTabs }: { readonly summary: PaperAccount
       </div>
     </TmPane>
     <TmDisclosureButton expanded={researchOpen} onClick={()=>setResearchOpen(value=>!value)} label={locale === "zh" ? "系统策略验证" : "System policy validation"} meta={locale === "zh" ? "独立研究账户，不计入机器人收益" : "Independent research books, excluded from bot returns"} aria-controls="paper-bot-system-evidence" />{researchOpen ? <div id="paper-bot-system-evidence"><RecommendationPerformance /></div> : null}
-    {configDraft ? <PaperBotConfigDrawer open onClose={()=>setConfigDraft(null)} account={summary} config={configDraft} onSaved={()=>{mutationVersion.current++;refresh();}} /> : null}
-    <PaperBotRunDrawer key={detailId ?? "closed"} open={!!detailId} run={details} loading={detailsLoading} error={detailsError} onRetry={()=>{if(detailId)void inspectRunById(detailId);}} onClose={()=>{detailRequestVersion.current++;setDetailId(null);setDetails(null);setDetailsLoading(false);setDetailsError(null);}} />
+    {configDraft ? <PaperBotConfigDrawer userId={userId} open onClose={()=>setConfigDraft(null)} account={summary} config={configDraft} onSaved={()=>{mutationVersion.current++;refresh();}} /> : null}
+    <PaperBotRunDrawer userId={userId} key={detailId ?? "closed"} open={!!detailId} run={details} loading={detailsLoading} error={detailsError} onRetry={()=>{if(detailId)void inspectRunById(detailId);}} onClose={()=>{detailRequestVersion.current++;setDetailId(null);setDetails(null);setDetailsLoading(false);setDetailsError(null);}} />
     <PaperBotPerformanceDrawer data={performance.data} open={performanceOpen} onClose={()=>setPerformanceOpen(false)} />
     {cfg ? <PaperBotScheduleDrawer config={cfg} open={scheduleOpen} onClose={()=>setScheduleOpen(false)} onRun={runId=>{setScheduleOpen(false);void inspectRunById(runId);}} /> : null}
-    {reviewTicker ? <PaperBotPositionReview accountId={id} ticker={reviewTicker} onClose={()=>setReviewTicker(null)} onRun={runId=>{setReviewTicker(null);void inspectRunById(runId);}} /> : null}
+    {reviewTicker ? <PaperBotPositionReview userId={userId} accountId={id} ticker={reviewTicker} onClose={()=>setReviewTicker(null)} onRun={runId=>{setReviewTicker(null);void inspectRunById(runId);}} /> : null}
     <PaperBotOrderDrawer order={orderDetails} onClose={()=>setOrderDetails(null)} onRun={runId=>{
       setOrderDetails(null);
       void inspectRunById(runId);

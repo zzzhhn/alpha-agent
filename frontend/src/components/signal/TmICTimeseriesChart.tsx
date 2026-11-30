@@ -122,13 +122,13 @@ export function TmICTimeseriesChart({
               }}
             />
             <ReferenceLine y={0} stroke="var(--tm-rule-2)" strokeWidth={1.2} />
-            <Bar
+            <Bar isAnimationActive={false}
               dataKey="ic"
               name={t(locale, "signal.ic.legendDaily")}
               fill="var(--tm-accent)"
               opacity={0.45}
             />
-            <Line
+            <Line isAnimationActive={false}
               type="monotone"
               dataKey="rolling_mean"
               name={t(locale, "signal.ic.legendRolling")}

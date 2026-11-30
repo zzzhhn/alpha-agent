@@ -1268,7 +1268,7 @@ const translations = {
     "evolution.trace.ev_weight_change": "同期：权重配置变更",
     /* ── Version update prompt ──────────────────────────────────────── */
     "version.new_available": "新版本已发布",
-    "version.auto_refresh": "将在 {n}s 后自动刷新",
+    "version.refresh_hint": "可以继续当前工作，完成后刷新即可。",
     "version.refresh_now": "立即刷新",
     "version.later": "稍后",
     /* AttributionTable additional headers */
@@ -3026,7 +3026,7 @@ const translations = {
     "evolution.trace.ev_weight_change": "same day: weight config change",
     /* ── Version update prompt ──────────────────────────────────────── */
     "version.new_available": "New version available",
-    "version.auto_refresh": "Auto-refreshing in {n}s",
+    "version.refresh_hint": "Finish your current work, then refresh when ready.",
     "version.refresh_now": "Refresh now",
     "version.later": "Later",
     /* AttributionTable additional headers */

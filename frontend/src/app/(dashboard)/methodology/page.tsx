@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmButton, TmLinkButton } from "@/components/tm/TmButton";
 import { TmInput } from "@/components/tm/TmField";
@@ -19,6 +19,7 @@ import {
   invalidateDataCache,
 } from "@/lib/api";
 import { t } from "@/lib/i18n";
+import { useDataRequest } from "@/components/data/DataControls";
 import { sectorLabel } from "@/lib/sector-label";
 import type { CoverageResponse, OperandCatalogResponse, OperatorInfo, UniverseListResponse } from "@/lib/types";
 
@@ -161,54 +162,39 @@ const PIPELINE = [
   { label: text("检查交易日与缺值", "Check trading dates and missing data"), description: text("用 NYSE 交易日历校验日期。缺失行情保留为 NaN，不用前值补齐。", "Validate dates against the NYSE calendar. Missing prices stay NaN rather than being filled forward."), source: "_assert_trading_days() · DataIntegrityError" },
 ] as const;
 
+const loadUniverses = (_key: string, force: boolean) => fetchUniverses({ force });
+const loadCoverage = (id: string, force: boolean) => fetchCoverage(id, { force });
+const loadSectors = () => fetchSectors();
+const loadOperators = () => fetchOperandCatalogWithSignatures();
+
 export default function MethodologyPage() {
   const { locale } = useLocale();
   const zh = locale === "zh";
   const [tab, setTab] = useState<Tab>("data");
-  const [universes, setUniverses] = useState<UniverseListResponse | null>(null);
-  const [coverage, setCoverage] = useState<CoverageResponse | null>(null);
-  const [sectors, setSectors] = useState<readonly string[] | null>(null);
-  const [catalog, setCatalog] = useState<OperandCatalogResponse | null>(null);
-  const [dataErrors, setDataErrors] = useState<readonly string[]>([]);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [dataLoading, setDataLoading] = useState(true);
-  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [version, setVersion] = useState(0);
+  const universeRequest = useDataRequest("universes", version, loadUniverses);
+  const coverageRequest = useDataRequest(UNIVERSE_ID, version, loadCoverage);
+  const sectorRequest = useDataRequest("sectors", version, loadSectors);
+  const [openedOperators, setOpenedOperators] = useState(false);
+  const catalogRequest = useDataRequest(openedOperators ? "operators" : null, 0, loadOperators);
+  const universes = universeRequest.data;
+  const coverage = coverageRequest.data;
+  const sectors = sectorRequest.data?.sectors ?? null;
+  const catalog = catalogRequest.data;
+  const dataLoading = universeRequest.pending || coverageRequest.pending || sectorRequest.pending;
+  const activeLoading = tab === "data" ? dataLoading : tab === "operators" && catalogRequest.pending;
+  const activeRequests = tab === "data" ? [universeRequest, coverageRequest, sectorRequest] : tab === "operators" ? [catalogRequest] : [];
+  const activeErrors = activeRequests.flatMap(({ error }) => error === null ? [] : [error || (zh ? "未返回数据" : "No data returned")]);
 
-  const loadDataTab = useCallback(async (force = false) => {
-    setDataLoading(true);
-    setDataErrors([]);
-    if (force) invalidateDataCache();
-    const [u, c, s] = await Promise.all([
-      fetchUniverses({ force }),
-      fetchCoverage(UNIVERSE_ID, { force }),
-      fetchSectors(),
-    ]);
-    setUniverses(u.error ? null : (u.data ?? null));
-    setCoverage(c.error ? null : (c.data ?? null));
-    setSectors(s.error ? null : (s.data?.sectors ?? null));
-    setDataErrors([u.error, c.error, s.error].filter((error): error is string => Boolean(error)));
-    setDataLoading(false);
-  }, []);
+  function refresh() {
+    if (tab === "operators") {
+      catalogRequest.retry();
+    } else {
+      invalidateDataCache();
+      setVersion((current) => current + 1);
+    }
+  }
 
-  const loadOperatorsTab = useCallback(async () => {
-    setCatalogLoading(true);
-    setCatalogError(null);
-    const r = await fetchOperandCatalogWithSignatures();
-    setCatalog(r.error ? null : (r.data ?? null));
-    setCatalogError(r.error ?? (r.data ? null : "—"));
-    setCatalogLoading(false);
-  }, []);
-
-  useEffect(() => { void loadDataTab(); }, [loadDataTab]);
-
-  useEffect(() => {
-    if (tab === "operators" && !catalog && !catalogError && !catalogLoading) void loadOperatorsTab();
-  }, [tab, catalog, catalogError, catalogLoading, loadOperatorsTab]);
-
-  const activeLoading = tab === "data"
-    ? dataLoading
-    : tab === "operators" && (catalogLoading || (!catalog && !catalogError));
-  const activeErrors = tab === "data" ? dataErrors : tab === "operators" && catalogError ? [catalogError] : [];
   const hasData = Boolean(universes?.universes.length || coverage || sectors !== null);
   const dataComplete = Boolean(universes?.universes.some((u) => u.id === UNIVERSE_ID) && coverage?.universe_id === UNIVERSE_ID && sectors !== null);
   const incomplete = tab === "data" && !dataComplete;
@@ -230,7 +216,7 @@ export default function MethodologyPage() {
       />
       <TmSubbar>
         {TABS.map((key) => (
-          <TmChip key={key} on={tab === key} onClick={() => setTab(key)}>
+          <TmChip key={key} on={tab === key} onClick={() => { setTab(key); if (key === "operators") setOpenedOperators(true); }}>
             {t(locale, `methodology.tab.${key}`)}
           </TmChip>
         ))}
@@ -239,16 +225,19 @@ export default function MethodologyPage() {
           <TmStatusPill tone={activeErrors.length ? "err" : "warn"}>{fetchState[locale]}</TmStatusPill>
         )}
         {!staticTab && (
-          <TmButton variant="ghost" size="xs" onClick={() => tab === "data" ? loadDataTab(true) : loadOperatorsTab()} disabled={activeLoading}>
+          <TmButton variant="ghost" size="xs" onClick={refresh} disabled={activeLoading}>
             {activeLoading ? t(locale, "methodology.retrying") : activeErrors.length ? t(locale, "methodology.retry") : zh ? "刷新" : "Refresh"}
           </TmButton>
         )}
       </TmSubbar>
 
+      {activeLoading && ((tab === "data" && hasData) || (tab === "operators" && catalog)) && (
+        <p role="status" className="border-b border-tm-rule px-4 py-2 text-xs text-tm-muted">{zh ? "正在更新，暂显示上次数据。" : "Refreshing. Showing the previously loaded data."}</p>
+      )}
       {activeErrors.length > 0 && (
         <section>
         <TmStatePane
-          state={tab === "data" && hasData ? "partial" : "error"}
+          state={(tab === "data" && hasData) || (tab === "operators" && catalog) ? "partial" : "error"}
           title={fetchState[locale]}
           description={zh ? "部分接口暂时不可用，可点击上方重试；字段与回测定义仍可查阅。" : "Some requests are unavailable. Retry above; field and backtest definitions remain accessible."}
           className="[overflow-wrap:anywhere]"

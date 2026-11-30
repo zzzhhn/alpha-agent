@@ -30,10 +30,11 @@ const TIER_COLOR: Record<string, string> = {
 };
 
 export default function ConvictionBand({
-  picks, gradeMethod,
+  picks, gradeMethod, stockHref,
 }: {
   readonly gradeMethod?: GradeMethod;
   readonly picks: readonly RatingCard[];
+  readonly stockHref?: (ticker: string) => string;
 }) {
   const { locale } = useLocale();
   const top = picks.slice(0, 3);
@@ -77,7 +78,7 @@ export default function ConvictionBand({
           return (
             <Link
               key={card.ticker + i}
-              href={`/stock/${card.ticker}`}
+              href={stockHref?.(card.ticker) ?? `/stock/${card.ticker}`}
               className="flex flex-col gap-2 border border-tm-rule bg-tm-bg-2 p-3 transition-colors hover:border-tm-accent hover:bg-tm-bg-3"
             >
               <div className="flex items-baseline justify-between">

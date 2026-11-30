@@ -23,6 +23,16 @@ export default auth(async (req) => {
   // and the api client redirects the user to /signin.
   if (pathname.startsWith("/api/") && !pathname.startsWith("/api/auth")) {
     const userId = (req.auth?.user as { id?: string } | undefined)?.id;
+    // A tab can still display account A after another tab signs in as B.
+    // This optional precondition binds an operation to the account the UI showed.
+    const expected = req.headers.get("x-alpha-expected-user");
+    if (expected !== null && (!userId || expected !== String(userId))) {
+      const en = req.cookies.get("locale")?.value === "en";
+      return NextResponse.json({
+        code: "session_changed",
+        detail: en ? "The signed-in account changed. Refresh this view to continue." : "登录账户已切换，请刷新页面后继续。",
+      }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
+    }
     if (userId) {
       const secret = process.env.NEXTAUTH_SECRET;
       if (secret) {

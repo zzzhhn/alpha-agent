@@ -104,7 +104,7 @@ function buildSteps(locale: Locale, changeTab: (tab: PaperTourTab) => void): Dri
 export function startPaperTour(locale: Locale, changeTab: (tab: PaperTourTab) => void): void {
   const tourDriver = driver({
     steps: buildSteps(locale, changeTab),
-    animate: true,
+    animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     stageRadius: 0,
     allowClose: true,
     overlayOpacity: 0.7,

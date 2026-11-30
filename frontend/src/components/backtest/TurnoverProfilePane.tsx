@@ -156,6 +156,7 @@ export function TurnoverProfilePane({ currentRun }: Props) {
               allowDecimals={false}
             />
             <Tooltip
+              isAnimationActive={false}
               contentStyle={{
                 background: "var(--tm-bg-2)",
                 border: "1px solid var(--tm-rule)",
@@ -164,7 +165,7 @@ export function TurnoverProfilePane({ currentRun }: Props) {
                 color: "var(--tm-fg)",
               }}
             />
-            <Bar dataKey="count" fill="var(--tm-info)" />
+            <Bar isAnimationActive={false} dataKey="count" fill="var(--tm-info)" />
           </BarChart>
         </ResponsiveContainer>
       </div>

@@ -4,6 +4,7 @@
 // from the existing alerts.ts (which only knows cron-run history) so we
 // can deprecate that one cleanly after B1c lands.
 import { apiGet, apiPost } from "./client";
+import { expectedUserHeaders } from "./expected-user";
 
 export interface AlertRow {
   id: number;
@@ -88,20 +89,21 @@ export const fetchAlertsRecent = (opts: { ticker?: string; limit?: number } = {}
   );
 };
 
-export const fetchAlertInbox = (limit = 50, offset = 0) => {
+export const fetchAlertInbox = (userId: string, limit = 50, offset = 0) => {
   const params = new URLSearchParams({ limit: String(limit) });
   if (offset) params.set("offset", String(offset));
-  return apiGet<AlertInboxResponse>(`/api/alerts/inbox?${params}`);
+  return apiGet<AlertInboxResponse>(`/api/alerts/inbox?${params}`, { headers: expectedUserHeaders(userId) });
 };
 
 export const setAlertState = (
+  userId: string,
   alertId: number,
   body: {
     status: AlertWorkflowStatus;
     snooze_until?: string | null;
     note?: string | null;
   },
-) => apiPost<AlertTriageState, typeof body>(`/api/alerts/${alertId}/state`, body);
+) => apiPost<AlertTriageState, typeof body>(`/api/alerts/${alertId}/state`, body, expectedUserHeaders(userId));
 
 export interface AlertBatchStateResponse {
   updated: number;
@@ -109,12 +111,12 @@ export interface AlertBatchStateResponse {
 }
 
 /** Legacy explicit-id endpoint for inbox responses issued before group credentials. */
-export const setAlertStatesBatch = (body: {
+export const setAlertStatesBatch = (userId: string, body: {
   alert_ids: number[];
   status: AlertWorkflowStatus;
   snooze_until?: string | null;
   note?: string | null;
-}) => apiPost<AlertBatchStateResponse, typeof body>("/api/alerts/state/batch", body);
+}) => apiPost<AlertBatchStateResponse, typeof body>("/api/alerts/state/batch", body, expectedUserHeaders(userId));
 
 /** Member ids of a (possibly grouped) inbox item; legacy items fall back to their own id. */
 export const alertMemberIds = (item: Pick<AlertInboxItem, "id" | "member_ids">): number[] =>
@@ -134,13 +136,15 @@ type AlertStateChange = {
 };
 
 export async function applyInboxAlertState(
+  userId: string,
   item: Pick<AlertInboxItem, "id" | "member_ids" | "group_token" | "state">,
   change: AlertStateChange,
 ): Promise<{ state: AlertTriageState; updated: number; undo: (() => Promise<AlertTriageState>) | null }> {
   const groupToken = item.group_token;
   if (groupToken) {
     const body = { group_token: groupToken, ...change };
-    const receipt = await apiPost<GroupStateReceipt, typeof body>("/api/alerts/state/group", body);
+    const headers = expectedUserHeaders(userId);
+    const receipt = await apiPost<GroupStateReceipt, typeof body>("/api/alerts/state/group", body, headers);
     const undoToken = receipt.undo_token;
     return {
       state: receipt.state,
@@ -148,15 +152,15 @@ export async function applyInboxAlertState(
       undo: undoToken ? async () => {
         const originalWindow = { group_token: groupToken, undo_token: undoToken };
         return (await apiPost<GroupStateReceipt, typeof originalWindow>(
-          "/api/alerts/state/group/undo", originalWindow,
+          "/api/alerts/state/group/undo", originalWindow, headers,
         )).state;
       } : null,
     };
   }
   const ids = alertMemberIds(item);
   const save = async (body: AlertStateChange) => ids.length === 1
-    ? setAlertState(ids[0], body)
-    : (await setAlertStatesBatch({ alert_ids: ids, ...body })).states[String(item.id)];
+    ? setAlertState(userId, ids[0], body)
+    : (await setAlertStatesBatch(userId, { alert_ids: ids, ...body })).states[String(item.id)];
   return {
     state: await save(change),
     updated: ids.length,

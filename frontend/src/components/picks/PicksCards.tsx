@@ -22,7 +22,7 @@ export default function PicksCards({
   ordersDisabled,
   side = "long",
   rankOffset = 0,
-  onEvidenceOpen, onResearchOpen,
+  onEvidenceOpen, onResearchOpen, stockHref,
 }: {
   readonly picks: readonly RatingCard[];
   readonly ranked: boolean;
@@ -30,6 +30,7 @@ export default function PicksCards({
   readonly side?: PicksSide;
   readonly rankOffset?: number;
   readonly onResearchOpen?: (card: RatingCard) => void;
+  readonly stockHref?: (ticker: string) => string;
   readonly onEvidenceOpen: (card: RatingCard) => void;
 }) {
   const { locale } = useLocale();
@@ -37,6 +38,7 @@ export default function PicksCards({
     <div className="divide-y divide-tm-rule" role="list">
       {picks.map((card, index) => {
         const source = ordersDisabled ? null : pickOrderSource(card, side);
+        const detailHref = stockHref?.(card.ticker) ?? `/stock/${card.ticker}`;
         const score = card.rank_score ?? null;
         const d5 = consistencyEvidence(card, "d5", locale);
         const drivers = (card.top_drivers ?? []).slice(0, 2).map((name) => getSignalDisplayLabel(name, locale)).join(" · ");
@@ -47,7 +49,7 @@ export default function PicksCards({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   {ranked ? <span className="font-tm-mono text-xs text-tm-muted">#{rankOffset + index + 1}</span> : null}
-                  <Link href={`/stock/${card.ticker}`} prefetch={false} className="font-tm-mono text-base font-semibold text-tm-fg hover:text-tm-accent">{card.ticker}</Link>
+                  <Link href={detailHref} prefetch={false} className="font-tm-mono text-base font-semibold text-tm-fg hover:text-tm-accent">{card.ticker}</Link>
                   <span className={`font-tm-mono text-xs font-semibold ${TONE[card.rating] ?? "text-tm-fg-2"}`}>{card.rating}</span>
                 </div>
                 {name ? <p className="mt-1 truncate text-xs text-tm-muted">{name}</p> : null}
@@ -69,7 +71,7 @@ export default function PicksCards({
               {onResearchOpen ? <TmButton variant="ghost" size="sm" onClick={() => onResearchOpen(card)}>{locale === "zh" ? "研究记录" : "Research records"}</TmButton> : null}
               <TmButton variant="ghost" aria-haspopup="dialog" onClick={() => onEvidenceOpen(card)}>{locale === "zh" ? "证据说明" : "Evidence"}</TmButton>
               <Link
-                href={source ? paperOrderHref(source) : `/stock/${card.ticker}`}
+                href={source ? paperOrderHref(source) : detailHref}
                 prefetch={false}
                 className="border border-tm-accent px-3 py-1.5 font-tm-mono text-xs text-tm-accent hover:bg-tm-accent hover:text-tm-bg"
               >

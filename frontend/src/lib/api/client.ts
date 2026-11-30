@@ -39,6 +39,7 @@ export class ApiException extends Error {
  */
 export interface ApiGetOptions {
   timeoutMs?: number;
+  headers?: Record<string, string>;
   // Seconds before the cached entry is considered stale. `false` = cache
   // forever (until tag-based revalidation). Omit to opt out of caching.
   revalidate?: number | false;
@@ -51,7 +52,7 @@ export async function apiGet<T>(path: string, opts?: ApiGetOptions): Promise<T> 
     next?: { revalidate?: number | false; tags?: string[] };
   };
   const init: NextFetchInit = {
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...opts?.headers },
     signal: AbortSignal.timeout(opts?.timeoutMs ?? 30_000),
   };
   if (opts?.revalidate !== undefined || opts?.tags) {
@@ -75,10 +76,10 @@ export async function apiGet<T>(path: string, opts?: ApiGetOptions): Promise<T> 
   return (await r.json()) as T;
 }
 
-export async function apiPost<T, B>(path: string, body: B): Promise<T> {
+export async function apiPost<T, B>(path: string, body: B, headers?: Record<string, string>): Promise<T> {
   const r = await fetch(`${API_BASE}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   if (!r.ok) {

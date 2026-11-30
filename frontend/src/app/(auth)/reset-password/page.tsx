@@ -34,28 +34,31 @@ export default function ResetPasswordPage() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
     setErrorKey(null);
     const fd = new FormData();
     fd.set("email", email);
     fd.set("code", code);
     fd.set("newPassword", newPassword);
-    const result = await resetPasswordAction(fd);
-    setSubmitting(false);
-    if (!result.ok) {
-      setErrorKey(ERROR_KEY[result.error]);
-      return;
+    try {
+      const result = await resetPasswordAction(fd);
+      if (result.ok) setDone(true);
+      else setErrorKey(ERROR_KEY[result.error]);
+    } catch {
+      setErrorKey("reset.error_server");
+    } finally {
+      setSubmitting(false);
     }
-    setDone(true);
   };
 
   return (
-    <div className="mx-auto mt-24 max-w-sm rounded border border-tm-rule bg-tm-bg-2 p-6">
+    <div className="mx-auto mt-8 w-[calc(100%-2rem)] max-w-sm sm:mt-24 rounded border border-tm-rule bg-tm-bg-2 p-6">
       <h1 className="mb-4 text-lg font-semibold text-tm-fg">
         {t(locale, "reset.title")}
       </h1>
       {done ? (
-        <p className="text-sm text-tm-muted">
+        <p role="status" className="text-sm text-tm-muted">
           {t(locale, "reset.done_body")}{" "}
           <Link href="/signin" className="text-tm-accent hover:underline">
             {t(locale, "reset.done_signin_link")}
@@ -67,6 +70,8 @@ export default function ResetPasswordPage() {
             label={t(locale, "reset.email_label")}
             type="email"
             required
+            autoComplete="email"
+            disabled={submitting}
             value={email}
             onChange={setEmail}
             placeholder={t(locale, "reset.email_placeholder")}
@@ -78,6 +83,8 @@ export default function ResetPasswordPage() {
             inputMode="numeric"
             pattern="\d{6}"
             maxLength={6}
+            autoComplete="one-time-code"
+            disabled={submitting}
             value={code}
             onChange={setCode}
             placeholder={t(locale, "reset.code_placeholder")}
@@ -88,12 +95,14 @@ export default function ResetPasswordPage() {
             required
             minLength={8}
             maxLength={32}
+            autoComplete="new-password"
+            disabled={submitting}
             value={newPassword}
             onChange={setNewPassword}
             placeholder={t(locale, "reset.new_password_placeholder")}
           />
           {errorKey && (
-            <p className="text-xs text-tm-neg">{t(locale, errorKey)}</p>
+            <p role="alert" className="text-xs text-tm-neg">{t(locale, errorKey)}</p>
           )}
           <TmButton
             type="submit"

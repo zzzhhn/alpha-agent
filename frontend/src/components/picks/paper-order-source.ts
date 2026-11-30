@@ -43,6 +43,10 @@ export function paperOrderHref(source: PickOrderSource): string {
   })}`;
 }
 
+export function paperOrderKey(source: PickOrderSource): string {
+  return JSON.stringify([source.ticker, source.mode, source.side, source.runId, source.marketDate]);
+}
+
 export function readPaperPickQuery(
   params: Pick<URLSearchParams, "get">,
   preferredMode: FactorMode,

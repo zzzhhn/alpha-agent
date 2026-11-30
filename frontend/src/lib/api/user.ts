@@ -1,4 +1,5 @@
 // frontend/src/lib/api/user.ts
+import { expectedUserHeaders } from "./expected-user";
 //
 // Typed client for the Phase 4 /api/user/* backend routes. All calls use
 // credentials: "include" so the same-origin NextAuth JWT cookie rides
@@ -62,8 +63,9 @@ export interface ByokTestResponse {
   scope: ByokRevision | null;
 }
 
-export async function getByok(): Promise<ByokGetResponse | null> {
+export async function getByok(userId?: string): Promise<ByokGetResponse | null> {
   const r = await fetch(`${API_BASE}/api/user/byok`, {
+    headers: userId === undefined ? undefined : expectedUserHeaders(userId),
     credentials: "include",
     cache: "no-store",
   });

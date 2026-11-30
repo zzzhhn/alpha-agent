@@ -29,38 +29,43 @@ export default function ForgotPasswordPage() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
     setErrorKey(null);
     const fd = new FormData();
     fd.set("email", email);
-    const result = await forgotPasswordAction(fd);
-    setSubmitting(false);
-    if (!result.ok) {
-      setErrorKey(ERROR_KEY[result.error]);
-      return;
+    try {
+      const result = await forgotPasswordAction(fd);
+      if (result.ok) setSent(true);
+      else setErrorKey(ERROR_KEY[result.error]);
+    } catch {
+      setErrorKey("register.error_server");
+    } finally {
+      setSubmitting(false);
     }
-    setSent(true);
   };
 
   return (
-    <div className="mx-auto mt-24 max-w-sm rounded border border-tm-rule bg-tm-bg-2 p-6">
+    <div className="mx-auto mt-8 w-[calc(100%-2rem)] max-w-sm sm:mt-24 rounded border border-tm-rule bg-tm-bg-2 p-6">
       <h1 className="mb-4 text-lg font-semibold text-tm-fg">
         {t(locale, "forgot.title")}
       </h1>
       {sent ? (
-        <p className="text-sm text-tm-muted">{t(locale, "forgot.sent_body")}</p>
+        <p role="status" className="text-sm text-tm-muted">{t(locale, "forgot.sent_body")}</p>
       ) : (
         <form onSubmit={onSubmit} className="space-y-3">
           <TmInput
             label={t(locale, "forgot.email_label")}
             type="email"
             required
+            autoComplete="email"
+            disabled={submitting}
             value={email}
             onChange={setEmail}
             placeholder={t(locale, "forgot.email_placeholder")}
           />
           {errorKey && (
-            <p className="text-xs text-tm-neg">{t(locale, errorKey)}</p>
+            <p role="alert" className="text-xs text-tm-neg">{t(locale, errorKey)}</p>
           )}
           <TmButton
             type="submit"

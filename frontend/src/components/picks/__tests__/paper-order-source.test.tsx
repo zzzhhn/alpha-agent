@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PicksResponse, RatingCard } from "@/lib/api/picks";
 import PicksCards from "../PicksCards";
 import {
-  paperOrderHref, pickOrderSource, readPaperPickQuery, resolvePaperPick,
+  paperOrderHref, paperOrderKey, pickOrderSource, readPaperPickQuery, resolvePaperPick,
 } from "../paper-order-source";
 
 const marketDate = "2026-11-25";
@@ -45,6 +45,21 @@ describe("recommendation-to-paper source", () => {
     const query = readPaperPickQuery(new URLSearchParams("ticker=t50"), "long");
     expect(query).toMatchObject({ ticker: "T50", mode: "long", side: "long", invalid: false });
     expect(resolvePaperPick(snapshot, query, undefined).status).toBe("ready");
+  });
+
+  it("retains a draft only for the same recommendation identity", () => {
+    const source = pickOrderSource(snapshot.picks[0], "long")!;
+    const key = paperOrderKey(source);
+    expect(paperOrderKey({ ...source })).toBe(key);
+    for (const next of [
+      { ...source, ticker: "NVDA" },
+      { ...source, mode: "short" as const },
+      { ...source, side: "short" as const },
+      { ...source, runId: 22 },
+      { ...source, marketDate: "2026-11-26" },
+    ]) {
+      expect(paperOrderKey(next)).not.toBe(key);
+    }
   });
 
   it("rejects mismatched provenance, unranked tickers and missing closes", () => {

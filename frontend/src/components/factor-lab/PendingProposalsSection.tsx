@@ -2,7 +2,7 @@
 import { rollbackMessage } from "./rollback-message";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -100,6 +100,10 @@ export function PendingProposalsSection({
 
   const [confirmGroup, setConfirmGroup] = useState<FactorProposalGroup | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [refreshing, startRefresh] = useTransition();
+  const actionLock = useRef(false);
+  const busy = batchBusy || actionState.size > 0 || refreshing;
+  const refresh = () => startRefresh(() => router.refresh());
   const rows = proposalRows(proposals, groups);
 
   const pageSize = 5;
@@ -109,17 +113,21 @@ export function PendingProposalsSection({
   const visible = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
   async function handleRejectGroup(group: FactorProposalGroup) {
+    if (!isAdmin || busy || actionLock.current) return;
+    actionLock.current = true;
     setBatchBusy(true);
     try {
       const result = await rejectFactorProposalsBatch(group.proposal_ids);
       setConfirmGroup(null);
-      router.refresh();
-      toast.success(locale === "zh"
-        ? `已拒绝 ${result.rejected} 条；记录保留，可在提案历史中查看`
-        : `Rejected ${result.rejected}; records are kept in proposal history`);
+      refresh();
+      const skipped = result.not_found.length + result.skipped_not_pending.length;
+      toast[skipped ? "info" : "success"](locale === "zh"
+        ? `已拒绝 ${result.rejected} 条${skipped ? `，跳过 ${skipped} 条已变化或不存在的提案` : "，可在提案历史中查看"}`
+        : `Rejected ${result.rejected}${skipped ? `, skipped ${skipped} changed or missing proposals` : ". See proposal history."}`);
     } catch {
       toast.error(t(locale, "factorLab.toast.rejectFailed"));
     } finally {
+      actionLock.current = false;
       setBatchBusy(false);
     }
   }
@@ -138,12 +146,17 @@ export function PendingProposalsSection({
   }
 
   async function handleApprove(p: FactorProposal) {
+    if (!isAdmin || busy || actionLock.current) return;
+    actionLock.current = true;
     setRowState(p.id, "approving");
     try {
-      await approveFactorProposal(p.id);
-      router.refresh();
-      toast.success(
-        t(locale, "factorLab.toast.approved").replace(
+      const result = await approveFactorProposal(p.id);
+      if (!result.ok) throw new Error("Approval unconfirmed");
+      refresh();
+      toast[result.refresh_error ? "info" : "success"](
+        result.refresh_error
+          ? (locale === "zh" ? "提案已批准，算子目录刷新失败。请核对目录后再运行表达式。" : "Proposal approved. The operator catalog refresh failed. Check the catalog before running the expression.")
+          : t(locale, "factorLab.toast.approved").replace(
           "{expression}",
           shortExpr(p.expression),
         ),
@@ -154,7 +167,7 @@ export function PendingProposalsSection({
               void (async () => {
                 try {
                   await rollbackFactorProposal(p.id);
-                  router.refresh();
+                  refresh();
                 } catch (error) {
                   toast.error(rollbackMessage(error, locale === "zh", t(locale, "factorLab.toast.rollbackFailed")));
                 }
@@ -166,22 +179,27 @@ export function PendingProposalsSection({
       );
     } catch {
       toast.error(t(locale, "factorLab.toast.approveFailed"));
-      router.refresh();
+      refresh();
     } finally {
+      actionLock.current = false;
       setRowState(p.id, "idle");
     }
   }
 
   async function handleReject(p: FactorProposal) {
+    if (!isAdmin || busy || actionLock.current) return;
+    actionLock.current = true;
     setRowState(p.id, "rejecting");
     try {
-      await rejectFactorProposal(p.id);
-      router.refresh();
+      const result = await rejectFactorProposal(p.id);
+      if (!result.ok) throw new Error("Rejection unconfirmed");
+      refresh();
       toast.success(t(locale, "factorLab.toast.rejected"));
     } catch {
       toast.error(t(locale, "factorLab.toast.rejectFailed"));
-      router.refresh();
+      refresh();
     } finally {
+      actionLock.current = false;
       setRowState(p.id, "idle");
     }
   }
@@ -269,7 +287,7 @@ export function PendingProposalsSection({
                   variant="secondary"
                   size="xs"
                   onClick={() => handleApprove(p)}
-                  disabled={!isAdmin || state !== "idle"}
+                  disabled={!isAdmin || busy}
                   loading={state === "approving"}
                 >
                   <span>{t(locale, "factorLab.pending.approve")}</span>
@@ -278,7 +296,7 @@ export function PendingProposalsSection({
                   variant="danger"
                   size="xs"
                   onClick={() => handleReject(p)}
-                  disabled={!isAdmin || state !== "idle"}
+                  disabled={!isAdmin || busy}
                   loading={state === "rejecting"}
                 >
                   <span>{t(locale, "factorLab.pending.reject")}</span>
@@ -288,7 +306,7 @@ export function PendingProposalsSection({
                     variant="secondary"
                     size="xs"
                     onClick={() => setConfirmGroup(group)}
-                    disabled={!isAdmin || batchBusy}
+                    disabled={!isAdmin || busy}
                   >
                     <span>{zh ? `拒绝本组 ${group.count} 条` : `Reject all ${group.count}`}</span>
                   </TmButton>
@@ -417,7 +435,7 @@ export function PendingProposalsSection({
               <TmButton variant="secondary" size="sm" onClick={() => setConfirmGroup(null)} disabled={batchBusy}>
                 {zh ? "取消" : "Cancel"}
               </TmButton>
-              <TmButton variant="danger" size="sm" loading={batchBusy} onClick={() => void handleRejectGroup(confirmGroup)}>
+              <TmButton variant="danger" size="sm" disabled={!isAdmin || busy} loading={batchBusy} onClick={() => void handleRejectGroup(confirmGroup)}>
                 {zh ? `确认拒绝 ${confirmGroup.count} 条` : `Reject ${confirmGroup.count}`}
               </TmButton>
             </div>

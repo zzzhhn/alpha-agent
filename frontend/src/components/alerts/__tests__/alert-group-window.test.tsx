@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AlertGroupReadWindow } from "../AlertGroupReadWindow";
+import { fetchAlertWindow } from "../alert-inbox-window";
 import {
   appendAlertInboxPage,
   applyInboxAlertState,
@@ -20,6 +21,8 @@ const open: AlertTriageState = {
   status: "open", snooze_until: null, resolved_at: null, note: null, updated_at: null,
 };
 const resolved: AlertTriageState = { ...open, status: "resolved" };
+const userId = "101";
+const headers = { "X-Alpha-Expected-User": userId };
 
 function group(overrides: Partial<AlertInboxItem> = {}): AlertInboxItem {
   return {
@@ -55,23 +58,28 @@ describe("alert group windows", () => {
     vi.mocked(apiPost)
       .mockResolvedValueOnce({ state: resolved, updated: 201, undo_token: "original-receipt" })
       .mockResolvedValueOnce({ state: open, updated: 201, undo_token: null });
-    const receipt = await applyInboxAlertState(item, { status: "resolved", snooze_until: null });
+    const receipt = await applyInboxAlertState(userId, item, { status: "resolved", snooze_until: null });
     item.group_token = "refreshed-window";
     item.member_ids?.push(999);
     expect(receipt.updated).toBe(201);
     expect(await receipt.undo?.()).toEqual(open);
     expect(apiPost).toHaveBeenNthCalledWith(1, "/api/alerts/state/group", {
       group_token: "read-window", status: "resolved", snooze_until: null,
-    });
+    }, headers);
     expect(apiPost).toHaveBeenNthCalledWith(2, "/api/alerts/state/group/undo", {
       group_token: "read-window", undo_token: "original-receipt",
-    });
+    }, headers);
   });
 
   it("keeps sending explicit ids when an older server returns no group credential", async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ updated: 2, states: { 51: resolved } });
-    expect((await applyInboxAlertState(group({ group_token: undefined }), { status: "resolved" })).state).toEqual(resolved);
-    expect(apiPost).toHaveBeenCalledWith("/api/alerts/state/batch", { alert_ids: [51, 1], status: "resolved" });
+    const receipt = await applyInboxAlertState(userId, group({ group_token: undefined }), { status: "resolved" });
+    expect(receipt.state).toEqual(resolved);
+    expect(apiPost).toHaveBeenCalledWith("/api/alerts/state/batch", { alert_ids: [51, 1], status: "resolved" }, headers);
+    vi.mocked(apiPost).mockResolvedValueOnce({ updated: 2, states: { 51: open } });
+    expect(await receipt.undo?.()).toEqual(open);
+    expect(apiPost).toHaveBeenLastCalledWith("/api/alerts/state/batch",
+      { alert_ids: [51, 1], status: "open", snooze_until: null, note: null }, headers);
   });
 
   it("requests the next group page and keeps separate New York dates for the same ticker", async () => {
@@ -88,10 +96,28 @@ describe("alert group windows", () => {
       group({ id: 52, group_token: "duplicate-from-live-page" }), oldDay,
     ] };
     vi.mocked(apiGet).mockResolvedValue(olderPage);
-    const page = await fetchAlertInbox(50, current.next_offset ?? 0);
-    expect(apiGet).toHaveBeenCalledWith("/api/alerts/inbox?limit=50&offset=50");
+    const page = await fetchAlertInbox(userId, 50, current.next_offset ?? 0);
+    expect(apiGet).toHaveBeenCalledWith("/api/alerts/inbox?limit=50&offset=50", { headers });
     const merged = appendAlertInboxPage(current, page);
     expect(merged.alerts.map(item => item.group_token)).toEqual(["read-window", "prior-day-window"]);
     expect(merged.next_offset).toBeNull();
+  });
+
+  it("reloads the previously read pages using fresh cursors", async () => {
+    const first: AlertInboxResponse = {
+      alerts: [group()], counts: { needs_action: 1, watch: 0, record: 0, resolved: 0 },
+      as_of: "2026-11-11T06:00:00Z", source_status: "fresh", next_offset: 48,
+    };
+    const older = group({ id: 2, group_id: "older-group", group_token: "older-window" });
+    vi.mocked(apiGet)
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, alerts: [older], next_offset: null });
+
+    const restored = await fetchAlertWindow(userId, 3);
+    expect(restored.pages).toBe(2);
+    expect(restored.data.alerts.map(item => item.id)).toEqual([51, 2]);
+    expect(apiGet).toHaveBeenCalledTimes(2);
+    expect(apiGet).toHaveBeenNthCalledWith(1, "/api/alerts/inbox?limit=50", { headers });
+    expect(apiGet).toHaveBeenNthCalledWith(2, "/api/alerts/inbox?limit=50&offset=48", { headers });
   });
 });

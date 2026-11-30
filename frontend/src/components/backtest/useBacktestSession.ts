@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { runFactorBacktest } from "@/lib/api";
 import { researchParameterErrors } from "@/lib/research-input-validation";
 import type {
@@ -16,6 +16,7 @@ import type {
   RunDeltas,
   RunMetrics,
   RunState,
+  SpecMetadata,
 } from "./types";
 
 const MAX_RECENT_RUNS = 5;
@@ -29,16 +30,6 @@ const TH_IC_OK = 0.02;
 const TH_TURNOVER_OK = 0.4;
 const TH_TURNOVER_BAD = 0.6;
 const TH_ANNRET_OK = 0.10;
-
-/**
- * Optional spec metadata that the page can supply when prefilling from a
- * /alpha translate handoff. Defaults are used otherwise.
- */
-export interface SpecMetadata {
-  name: string;
-  hypothesis: string;
-  justification: string;
-}
 
 const DEFAULT_SPEC_METADATA: SpecMetadata = {
   name: "user_factor",
@@ -126,34 +117,25 @@ function buildRequest(
   };
 }
 
-/**
- * `initParams` — an OPTIONAL lazy initializer the page passes to seed the form
- * from persisted localStorage on first render (so the initial params are the
- * stored ones, never DEFAULT_PARAMS-then-restore). Restoring synchronously in
- * useState avoids the race where a persist-on-change effect would clobber the
- * stored values with defaults before an effect-based restore could land. The
- * fn must be SSR-safe (return null on the server) so server + client agree.
- */
-export function useBacktestSession(
-  initParams?: () => Partial<BacktestParams> | null,
-) {
-  const [params, setParams] = useState<BacktestParams>(() => {
-    const override = initParams?.() ?? null;
-    return override ? { ...DEFAULT_PARAMS, ...override } : DEFAULT_PARAMS;
-  });
-  const [specMeta, setSpecMeta] = useState<SpecMetadata>(DEFAULT_SPEC_METADATA);
+export function useBacktestSession() {
+  const [params, setParams] = useState(DEFAULT_PARAMS);
+  const [source, setSource] = useState<(SpecMetadata & { expression: string }) | null>(null);
+  const runLock = useRef(false);
   const [runState, setRunState] = useState<RunState>({ kind: "idle" });
   const [recentRuns, setRecentRuns] = useState<Run[]>([]);
   const [baselineRunId, setBaselineRunId] = useState<string | null>(null);
 
   const runOnce = useCallback(async () => {
+    if (runLock.current) return;
     const invalid = Object.entries(researchParameterErrors(params, "en")).find(([, error]) => error);
     if (invalid) {
       setRunState({ kind: "error", message: `${invalid[0]}: ${invalid[1]}` });
       return;
     }
+    runLock.current = true;
     setRunState({ kind: "running" });
     try {
+      const specMeta = source?.expression === params.expression ? source : DEFAULT_SPEC_METADATA;
       const request = buildRequest(params, specMeta);
       const resp = await runFactorBacktest(request);
       if (resp.error || !resp.data) {
@@ -169,6 +151,7 @@ export function useBacktestSession(
         id: makeId(),
         ts: Date.now(),
         params,
+        specMeta,
         metrics,
         raw: result,
       };
@@ -190,13 +173,17 @@ export function useBacktestSession(
         kind: "error",
         message: e instanceof Error ? e.message : String(e),
       });
+    } finally {
+      runLock.current = false;
     }
-  }, [params, specMeta, recentRuns]);
+  }, [params, source, recentRuns]);
 
   const refillFromRun = useCallback(
     (runId: string) => {
       const r = recentRuns.find((r) => r.id === runId);
-      if (r) setParams(r.params);
+      if (!r) return;
+      setParams(r.params);
+      setSource({ ...r.specMeta, expression: r.params.expression });
     },
     [recentRuns],
   );
@@ -284,8 +271,7 @@ export function useBacktestSession(
   return {
     params,
     setParams,
-    specMeta,
-    setSpecMeta,
+    setSource,
     runState,
     runOnce,
     recentRuns,

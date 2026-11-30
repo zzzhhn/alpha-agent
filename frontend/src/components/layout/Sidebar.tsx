@@ -14,20 +14,22 @@
  * changes), so filters, pagination and scroll position are preserved.
  */
 
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import Link, { useLinkStatus } from "next/link";
+import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import clsx from "clsx";
 import {
   BellRing, BookOpen, ChartLine, Cpu, Database, FileText, Filter, FlaskConical,
-  History, Library, ListOrdered, Network, PanelLeftClose, PanelLeftOpen,
+  History, Library, ListOrdered, Menu, Network, PanelLeftClose, PanelLeftOpen,
   Settings, Sigma, Wallet, type LucideIcon,
 } from "lucide-react";
 import { useLocale } from "./LocaleProvider";
 import SidebarAuthSlot from "./SidebarAuthSlot";
 import { SystemHealthIndicator, useNavStatus } from "./SystemHealth";
 import { TmTooltip } from "@/components/tm/TmTooltip";
-import { TmIconButton } from "@/components/tm/TmButton";
-import { NAV_GROUPS, isNavActive, navLabels, type NavItem, type NavItemId } from "@/lib/nav-items";
+import { TmDrawer } from "@/components/tm/TmDrawer";
+import { TmIconButton, TmRowButton } from "@/components/tm/TmButton";
+import { NAV_GROUPS, isNavActive, navLabels, type NavItemId } from "@/lib/nav-items";
 import {
   alertsSignal, evolutionSignal, picksSignal, type NavSignal, type NavSignals,
 } from "@/lib/nav-status";
@@ -77,25 +79,10 @@ export function Sidebar({
   readonly onToggle: () => void;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const { locale } = useLocale();
   const zh = locale === "zh";
   const collapsed = mode === "collapsed";
   const signals = useNavSignals();
-
-  const navigateWithHash = (event: React.MouseEvent<HTMLAnchorElement>, item: NavItem, signal?: NavSignal) => {
-    if (!signal?.hash || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (isNavActive(pathname, item.href)) {
-      const target = document.getElementById(signal.hash);
-      if (target) {
-        target.scrollIntoView({ block: "start" });
-        target.focus({ preventScroll: true });
-        return;
-      }
-    }
-    router.push(`${item.href}#${signal.hash}`);
-  };
 
   const toggleLabel = collapsed
     ? (zh ? "展开侧栏 Expand sidebar" : "Expand sidebar 展开侧栏")
@@ -133,17 +120,26 @@ export function Sidebar({
             const link = (
               <Link
                 key={item.id}
-                href={item.href}
+                href={signal?.hash ? item.href + "#" + signal.hash : item.href}
                 prefetch={false}
                 aria-current={active ? "page" : undefined}
                 aria-label={accessibleName}
-                onClick={(event) => navigateWithHash(event, item, signal)}
+                onClick={(event) => {
+                  if (!active || !signal?.hash || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  const target = document.getElementById(signal.hash);
+                  if (target) {
+                    event.preventDefault();
+                    target.scrollIntoView({ block: "start" });
+                    target.focus({ preventScroll: true });
+                  }
+                }}
                 className={clsx(
                   "group relative flex w-full items-center transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tm-accent motion-reduce:transition-none",
                   collapsed ? "h-9 justify-center" : "min-h-[36px] gap-2 px-1.5 py-0.5",
                   active ? "bg-tm-accent-soft text-tm-accent" : "text-tm-fg-2 hover:bg-tm-bg-2 hover:text-tm-fg",
                 )}
               >
+                <PendingRoute />
                 {active ? <span aria-hidden className="absolute inset-y-1 left-0 w-0.5 bg-tm-accent" /> : null}
                 <Icon aria-hidden className={clsx("h-4 w-4 shrink-0", active ? "text-tm-accent" : "text-tm-muted group-hover:text-tm-fg-2")} strokeWidth={1.75} />
                 {collapsed ? (
@@ -197,7 +193,7 @@ export function Sidebar({
             return (
               <details key={group.id} open={containsActive || undefined}>
                 <summary aria-label={groupLabel} className="flex cursor-pointer list-none items-center gap-1.5 px-1.5 py-1 text-tm-muted hover:text-tm-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-tm-accent">
-                  <span aria-hidden className="w-2.5">{containsActive ? "▾" : "▸"}</span>
+                  <span aria-hidden className="tm-disclosure-mark w-2.5">▸</span>
                   {heading}
                   {groupSignal && !containsActive ? (
                     <span aria-hidden className={clsx("ml-auto h-1.5 w-1.5 shrink-0", DOT[groupSignal.tone])} />
@@ -239,35 +235,75 @@ export function MobileNav() {
   const { locale } = useLocale();
   const zh = locale === "zh";
   const signals = useNavSignals();
+  const [open, setOpen] = useState(false);
+  const activeItem = NAV_GROUPS.flatMap((group) => group.items).find((item) => isNavActive(pathname, item.href));
+  const stock = pathname?.startsWith("/stock/") ? pathname.split("/").pop() : null;
+  const current = activeItem ? navLabels(activeItem, locale).primary : stock;
+  const label = zh ? "导航菜单" : "Navigation";
+
+  useEffect(() => { setOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const closeOnDesktop = () => { if (desktop.matches) setOpen(false); };
+    closeOnDesktop();
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [open]);
+
   return (
-    <details className="relative z-50 border-b border-tm-rule bg-tm-bg md:hidden">
-      <summary className="cursor-pointer list-none px-3 py-2 font-tm-mono text-xs uppercase tracking-[0.08em] text-tm-accent">
-        {zh ? "导航菜单 Navigation" : "Navigation 导航菜单"}
-      </summary>
-      <nav className="absolute inset-x-0 top-full grid max-h-[70vh] grid-cols-2 gap-3 overflow-y-auto border-b border-tm-rule bg-tm-bg p-3 shadow-[var(--tm-shadow-floating)]" aria-label={zh ? "导航菜单" : "Navigation menu"}>
-        {NAV_GROUPS.map((group) => (
-          <div key={group.id}>
-            <div className="mb-1 font-tm-mono text-xs tracking-[0.08em] text-tm-muted">
-              {zh ? group.zh : group.en}
+    <div className="shrink-0 border-b border-tm-rule bg-tm-bg md:hidden">
+      <TmRowButton type="button" className="flex min-h-10 w-full items-center gap-2 px-3 py-1 text-left font-tm-mono text-xs text-tm-fg"
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        <Menu aria-hidden className="h-4 w-4 shrink-0 text-tm-accent" />
+        {label}
+        {current && <span className="ml-auto min-w-0 text-right text-tm-fg-2 [overflow-wrap:anywhere]">{current}</span>}
+      </TmRowButton>
+      <TmDrawer open={open} onClose={() => setOpen(false)} side="left" width="md" title={label}
+        closeLabel={zh ? "关闭导航" : "Close navigation"} footer={<SidebarAuthSlot />}>
+        <nav className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(10em,40%)),1fr))] gap-3 font-tm-mono text-xs" aria-label={label}>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.id} className="min-w-0">
+              <div className="mb-1 tracking-[0.08em] text-tm-muted [overflow-wrap:anywhere]">
+                {zh ? group.zh : group.en}
+              </div>
+              {group.items.map((item) => {
+                const active = isNavActive(pathname, item.href);
+                const signal = signals[item.id];
+                const { primary, secondary } = navLabels(item, locale);
+                return (
+                  <Link
+                    key={item.id}
+                    href={signal?.hash ? item.href + "#" + signal.hash : item.href}
+                    prefetch={false}
+                    onNavigate={() => { if (pathname === item.href) setOpen(false); }}
+                    aria-current={active ? "page" : undefined}
+                    className={clsx("flex min-h-11 items-center justify-between gap-2 px-2 py-1.5", active ? "bg-tm-accent-soft text-tm-accent" : "text-tm-fg-2")}
+                  >
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      <span className="block">{primary}</span>
+                      <span className="block text-tm-muted">{secondary}</span>
+                      <MobilePendingRoute message={zh ? "正在打开…" : "Opening…"} />
+                    </span>
+                    {signal ? <span className={clsx("shrink-0 border px-1", TONE[signal.tone])}>{signal.badge}</span> : null}
+                  </Link>
+                );
+              })}
             </div>
-            {group.items.map((item) => {
-              const active = isNavActive(pathname, item.href);
-              const signal = signals[item.id];
-              const { primary, secondary } = navLabels(item, locale);
-              return (
-                <Link key={item.id} href={item.href} prefetch={false} aria-current={active ? "page" : undefined}
-                  className={clsx("flex items-center justify-between gap-2 px-2 py-1.5 font-tm-mono text-xs", active ? "bg-tm-accent-soft text-tm-accent" : "text-tm-fg-2")}>
-                  <span className="min-w-0">
-                    <span className="block truncate">{primary}</span>
-                    <span className="block truncate text-tm-muted">{secondary}</span>
-                  </span>
-                  {signal ? <span className={clsx("shrink-0 border px-1", TONE[signal.tone])}>{signal.badge}</span> : null}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
-      </nav>
-    </details>
+          ))}
+        </nav>
+      </TmDrawer>
+    </div>
   );
+}
+
+function MobilePendingRoute({ message }: { readonly message: string }) {
+  const { pending } = useLinkStatus();
+  return <span role="status" className="block text-tm-accent">{pending ? message : null}</span>;
+}
+
+/** The current route remains marked until the destination actually arrives. */
+function PendingRoute() {
+  const { pending } = useLinkStatus();
+  return pending ? <span aria-hidden className="tm-pending-route absolute inset-y-1 left-0 w-0.5 bg-tm-accent" /> : null;
 }

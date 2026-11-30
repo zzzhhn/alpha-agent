@@ -51,8 +51,8 @@ export function ICTimeseriesChart({ data, loading }: ICTimeseriesChartProps) {
                 />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <ReferenceLine y={0} stroke="var(--tm-rule)" strokeWidth={1.2} />
-                <Bar dataKey="ic" name={t(locale, "signal.ic.legendDaily")} fill="var(--tm-accent)" opacity={0.45} />
-                <Line type="monotone" dataKey="rolling_mean" name={t(locale, "signal.ic.legendRolling")}
+                <Bar isAnimationActive={false} dataKey="ic" name={t(locale, "signal.ic.legendDaily")} fill="var(--tm-accent)" opacity={0.45} />
+                <Line isAnimationActive={false} type="monotone" dataKey="rolling_mean" name={t(locale, "signal.ic.legendRolling")}
                   stroke="var(--tm-accent)" strokeWidth={2} dot={false} connectNulls />
               </ComposedChart>
             </ResponsiveContainer>

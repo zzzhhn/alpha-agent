@@ -15,7 +15,7 @@
  *    set so the order links back to the pick it came from)
  *  - PaperTradePane, the /paper "下单" tab (ticker editable, no attribution)
  */
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { placeOrder, fetchPaperAccount } from "@/lib/api/paper";
 import { t, type Locale } from "@/lib/i18n";
 import { CheckCircle } from "lucide-react";
@@ -23,12 +23,15 @@ import { TmButton } from "@/components/tm/TmButton";
 import { TmInput } from "@/components/tm/TmField";
 import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
 import type { PickOrderSource } from "./paper-order-source";
+import { PaperUserScope } from "./PaperUserScope";
 
 interface Props {
   /** When provided the ticker input is hidden and this value is used. */
   readonly fixedTicker?: string;
   readonly locale: Locale;
-  readonly onPlaced: () => void;
+  readonly onPlaced?: () => void;
+  /** Reports an accepted order to the owning page even after this form closes. */
+  readonly onOrderCommitted?: (receipt: { id: number; ticker: string }) => void;
   /** Attribution (V038): set together by SimOrderDrawer when the order
    *  originates from a picks-row quick action. Omitted from the /paper trade
    *  tab, where orders are manual by definition. */
@@ -86,6 +89,7 @@ export default function SimOrderForm({
   fixedTicker,
   locale,
   onPlaced,
+  onOrderCommitted,
   pickSource,
   latestPrice,
   priceDate,
@@ -96,10 +100,13 @@ export default function SimOrderForm({
   layout = "compact",
   disabled = false,
 }: Props) {
+  const { userId } = useContext(PaperUserScope);
+  const formRef = useRef<HTMLFormElement>(null);
   const [ticker, setTicker] = useState(fixedTicker ?? "");
   const [side, setSide] = useState<"buy" | "sell">(initialSide);
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [qty, setQty] = useState<string>("1");
+  const quantityEdited = useRef(false);
   const [limitPrice, setLimitPrice] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,15 +118,16 @@ export default function SimOrderForm({
       setCash(availableCash);
       return;
     }
+    if (!userId) return;
     let cancelled = false;
-    fetchPaperAccount()
+    fetchPaperAccount(userId)
       .then((a) => { if (!cancelled) setCash(a.available_cash); })
       .catch(() => { /* non-fatal — cash display remains blank */ });
     return () => { cancelled = true; };
-  }, [availableCash]);
+  }, [availableCash, userId]);
 
   useEffect(() => {
-    if (!fixedTicker || typeof latestPrice !== "number" || latestPrice <= 0) return;
+    if (quantityEdited.current || !fixedTicker || typeof latestPrice !== "number" || latestPrice <= 0) return;
     const allocationBase = portfolioValue ?? availableCash;
     if (typeof allocationBase !== "number" || allocationBase <= 0) return;
     const suggested = Math.max(1, Math.floor((allocationBase * targetWeight) / latestPrice));
@@ -136,18 +144,19 @@ export default function SimOrderForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (disabled || submitting) return;
+    if (!userId || disabled || submitting || !formRef.current) return;
     setError(null);
     setPlaced(false);
     const effectiveTicker = (fixedTicker ?? ticker).trim().toUpperCase();
     if (!effectiveTicker) { setError(t(locale, "sim.form.ticker_required")); return; }
     if (qtyNum === null) { setError(t(locale, "sim.form.qty_error")); return; }
-    if (orderType === "limit" && (isNaN(limitNum) || limitNum <= 0)) {
+    if (orderType === "limit" && (!Number.isFinite(limitNum) || limitNum <= 0)) {
       setError(t(locale, "sim.form.limit_error")); return;
     }
     setSubmitting(true);
+    let order;
     try {
-      await placeOrder({
+      order = await placeOrder(userId, {
         ticker: effectiveTicker, side, order_type: orderType, qty: qtyNum,
         ...(orderType === "limit" ? { limit_price: limitNum } : {}),
         ...(pickSource ? {
@@ -158,21 +167,23 @@ export default function SimOrderForm({
           pick_side: pickSource.side,
         } : {}),
       });
-      setPlaced(true);
-      if (availableCash === undefined) {
-        fetchPaperAccount().then((a) => setCash(a.available_cash)).catch(() => {});
-      }
-      onPlaced();
-      setTimeout(() => setPlaced(false), 2000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (formRef.current) setError(err instanceof Error ? err.message : String(err));
+      return;
     } finally {
-      setSubmitting(false);
+      if (formRef.current) setSubmitting(false);
     }
+    onOrderCommitted?.({ id: order.order_id, ticker: effectiveTicker });
+    if (!formRef.current) return;
+    setPlaced(!onOrderCommitted);
+    if (availableCash === undefined) {
+      fetchPaperAccount(userId).then((a) => { if (formRef.current) setCash(a.available_cash); }).catch(() => {});
+    }
+    onPlaced?.();
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+    <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-3">
       {/* Controls row — packs horizontally, wraps in the narrow drawer */}
       <div className={layout === "ticket" ? "grid grid-cols-2 items-start gap-4" : "flex flex-wrap items-end gap-x-5 gap-y-3"}>
         {!fixedTicker && (
@@ -233,7 +244,7 @@ export default function SimOrderForm({
             step={1}
             required
             value={qty}
-            onChange={setQty}
+            onChange={value => { quantityEdited.current = true; setQty(value); }}
             fieldSize="sm"
             className={layout === "ticket" ? "w-full max-w-44" : "w-24"}
           />
@@ -269,18 +280,18 @@ export default function SimOrderForm({
             </>
           )}
         </div>
-        <TmButton type="submit" disabled={submitting || disabled} className={layout === "ticket" ? "ml-auto" : undefined}>
+        <TmButton type="submit" disabled={!userId || submitting || disabled} className={layout === "ticket" ? "ml-auto" : undefined}>
           {submitting ? t(locale, "sim.form.submitting") : t(locale, "sim.place_order")}
         </TmButton>
       </div>
 
       {error && (
-        <p className="border border-tm-neg/40 bg-tm-neg/10 px-3 py-2 font-tm-mono text-xs text-tm-neg">{error}</p>
+        <p role="alert" className="break-words border border-tm-neg/40 bg-tm-neg/10 px-3 py-2 font-tm-mono text-xs text-tm-neg">{error}</p>
       )}
       {placed && (
-        <div className="flex items-center gap-2 border border-tm-pos/40 bg-tm-pos/10 px-3 py-2 font-tm-mono text-xs text-tm-pos">
+        <div role="status" className="flex items-center gap-2 border border-tm-pos/40 bg-tm-pos/10 px-3 py-2 font-tm-mono text-xs text-tm-pos">
           <CheckCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-          {t(locale, "sim.form.order_placed")}
+          {locale === "zh" ? "模拟单已提交，请在订单列表查看状态。" : "Paper order submitted. Check the orders list for its status."}
         </div>
       )}
     </form>

@@ -27,8 +27,8 @@ export function WorkbenchHeader({
   readonly action?: ReactNode;
 }) {
   return (
-    <header className="flex min-h-20 items-center gap-6 border-b border-tm-rule px-6 py-3">
-      <div className="min-w-0 flex-1">
+    <header className="flex min-h-20 shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b border-tm-rule px-3 py-3 sm:px-6">
+      <div className="min-w-0 flex-1 basis-48 md:basis-0">
         {eyebrow ? (
           <p className="mb-1 font-tm-mono text-xs uppercase tracking-[0.16em] text-tm-accent">
             {eyebrow}
@@ -43,13 +43,13 @@ export function WorkbenchHeader({
       </div>
 
       {statuses && statuses.length > 0 ? (
-        <div className="hidden shrink-0 items-stretch divide-x divide-tm-rule border-y border-tm-rule xl:flex">
+        <div className="order-last flex w-full flex-wrap items-stretch gap-x-5 gap-y-1 border-t border-tm-rule pt-2 xl:order-none xl:w-auto xl:gap-0 xl:divide-x xl:divide-tm-rule xl:border-y xl:pt-0">
           {statuses.map((status) => (
-            <div key={status.label} className="min-w-[118px] px-4 py-2 text-right">
+            <div key={status.label} className="min-w-0 xl:min-w-[118px] xl:px-4 xl:py-2 xl:text-right">
               <p className="font-tm-mono text-xs uppercase tracking-[0.1em] text-tm-muted">
                 {status.label}
               </p>
-              <p className={`mt-1 font-tm-mono text-[12px] ${STATUS_TONE[status.tone ?? "default"]}`}>
+              <p className={`break-words font-tm-mono text-[12px] tabular-nums xl:mt-1 ${STATUS_TONE[status.tone ?? "default"]}`}>
                 {status.value}
               </p>
             </div>
@@ -57,7 +57,7 @@ export function WorkbenchHeader({
         </div>
       ) : null}
 
-      {action ? <div className="shrink-0">{action}</div> : null}
+      {action ? <div className="max-w-full">{action}</div> : null}
     </header>
   );
 }

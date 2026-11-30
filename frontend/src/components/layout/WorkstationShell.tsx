@@ -36,7 +36,7 @@ export function WorkstationShell({
         <Sidebar mode={mode} onToggle={toggle} />
         {/* No padding on <main>: pages render edge-to-edge as workstation
             screens (TmScreen establishes the bg-tm-bg floor itself). */}
-        <main className="min-w-0 overflow-y-auto">{children}</main>
+        <main className="tm-workspace min-w-0 overflow-y-auto">{children}</main>
       </div>
     </>
   );

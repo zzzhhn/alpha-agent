@@ -136,7 +136,7 @@ function SubChart({
               }
             />
             <ReferenceLine x={0} stroke="var(--tm-rule-2)" />
-            <Bar dataKey="net_pct" name="Net %">
+            <Bar isAnimationActive={false} dataKey="net_pct" name="Net %">
               {rows.map((r, i) => (
                 <Cell
                   key={i}

@@ -2,6 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { TmButton } from "@/components/tm/TmButton";
 import { TmPane } from "@/components/tm/TmPane";
 import { TmInput, TmSelect } from "@/components/tm/TmField";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -198,9 +199,18 @@ export function UniverseTickers({ universe }: { universe: UniverseInfo }) {
             </li>
           ))}
         </ul>
-      ) : <p role="status" className="px-3 py-6 text-xs text-tm-muted">{rows.length
-        ? (zh ? "未找到匹配的股票。试试其他代码或板块。" : "No matching tickers. Try another symbol or sector.")
-        : (zh ? "该股票池未返回成分股。" : "This universe returned no constituents.")}</p>}
+      ) : (
+        <div className="flex flex-wrap items-center gap-3 px-3 py-6">
+          <p role="status" className="text-xs text-tm-muted">{rows.length
+            ? (zh ? "未找到匹配的股票。" : "No matching tickers.")
+            : (zh ? "该股票池未返回成分股。" : "This universe returned no constituents.")}</p>
+          {rows.length > 0 && <TmButton variant="secondary" size="xs" onClick={() => {
+            setQuery("");
+            setSector("");
+            setPage(1);
+          }}>{zh ? "清除筛选" : "Clear filters"}</TmButton>}
+        </div>
+      )}
       <DataPagination locale={locale} scope={title} page={current} pageSize={ROSTER_PAGE_SIZE} total={matches.length} onChange={setPage} />
       {activeSector === "Unknown" && (
         <p className="border-t border-tm-rule px-3 py-2 text-xs text-tm-muted">

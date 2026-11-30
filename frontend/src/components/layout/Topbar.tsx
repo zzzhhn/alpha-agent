@@ -31,7 +31,7 @@ type Theme = "dark" | "light";
 
 function getStoredTheme(): Theme {
   if (typeof window === "undefined") return "dark";
-  return localStorage.getItem("alphacore-theme") === "light" ? "light" : "dark";
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
 }
 
 function applyTheme(theme: Theme): void {
@@ -52,9 +52,7 @@ export function Topbar() {
   }, []);
 
   const switchTheme = useCallback((next: Theme) => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("alphacore-theme", next);
-    }
+    try { localStorage.setItem("alphacore-theme", next); } catch { /* This tab still applies the preference. */ }
     applyTheme(next);
     setTheme(next);
   }, []);
@@ -66,7 +64,7 @@ export function Topbar() {
 
   return (
     <header
-      className="flex items-center justify-between border-b border-tm-rule bg-tm-bg-2 px-3 py-1.5 font-tm-mono text-xs"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-y-1 border-b border-tm-rule bg-tm-bg-2 px-3 py-1.5 font-tm-mono text-xs"
       role="banner"
     >
       <div className="flex items-center gap-3.5 text-tm-fg-2">
@@ -82,7 +80,7 @@ export function Topbar() {
         </span>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex min-w-0 flex-wrap gap-2">
         <TmToggleGroup<Locale>
           value={locale}
           onChange={switchLocale}
@@ -100,12 +98,12 @@ export function Topbar() {
           options={[
             {
               value: "light",
-              label: "LT",
+              label: locale === "zh" ? "浅色" : "Light",
               ariaLabel: t(locale, "theme.light" as Parameters<typeof t>[1]),
             },
             {
               value: "dark",
-              label: "DK",
+              label: locale === "zh" ? "深色" : "Dark",
               ariaLabel: t(locale, "theme.dark" as Parameters<typeof t>[1]),
             },
           ]}

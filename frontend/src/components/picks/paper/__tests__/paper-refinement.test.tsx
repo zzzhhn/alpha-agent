@@ -10,7 +10,7 @@ import PaperBotScreen from "../PaperBotScreen";
 
 describe("paper workspace refinement", () => {
   it("reserves the bot title while its account name is loading", () => {
-    const html = renderToStaticMarkup(<PaperBotScreen accountTabs={<div>账户切换</div>} />);
+    const html = renderToStaticMarkup(<PaperBotScreen userId="fixture" accountTabs={<div>账户切换</div>} />);
     const heading = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "";
     expect(heading).toContain('aria-hidden="true"');
     expect(heading).toContain("加载中");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { runFactorBacktest, translateHypothesis } from "@/lib/api";
 import type { BacktestDirection, FactorUniverse } from "@/lib/types";
 import { addToHistory } from "@/lib/hypothesis-history";
@@ -72,6 +72,7 @@ function deriveMetrics(s: ChainState): VerdictMetrics {
 }
 
 export function useAlphaChain() {
+  const runLock = useRef(false);
   const [state, setState] = useState<ChainState>({ kind: "idle" });
   const [inputSnapshot, setInputSnapshot] = useState<{ text: string; universe: FactorUniverse } | null>(null);
   const [validationSnapshot, setValidationSnapshot] = useState<AlphaValidationParams | null>(null);
@@ -111,53 +112,52 @@ export function useAlphaChain() {
     universe: FactorUniverse,
     validation: AlphaValidationParams,
   ) => {
+    if (runLock.current) return;
+    runLock.current = true;
     setInputSnapshot({ text, universe });
     setValidationSnapshot({ ...validation });
     setState({ kind: "translating" });
 
-    let translate;
     try {
       const resp = await translateHypothesis({ text, universe });
       if (resp.error || !resp.data) {
         setState({ kind: "translate_error", message: resp.error ?? "Unknown error" });
         return;
       }
-      translate = resp.data;
-      addToHistory({ text, universe }, translate);
-      if (typeof window !== "undefined") {
+      const translate = resp.data;
+      try {
+        addToHistory({ text, universe }, translate);
         window.dispatchEvent(new CustomEvent("alphacore:hypothesis-history"));
+      } catch {
+        // Local history failures should not discard a paid translation.
       }
-    } catch (e) {
+      if (translate.smoke.degenerate) {
+        setState({
+          kind: "translate_error",
+          message: "Factor has zero cross-sectional variance (degenerate). Backtest blocked.",
+        });
+        return;
+      }
+      await runTranslatedBacktest(translate, validation);
+    } catch (error) {
       setState({
         kind: "translate_error",
-        message: e instanceof Error ? e.message : String(e),
+        message: error instanceof Error ? error.message : String(error),
       });
-      return;
+    } finally {
+      runLock.current = false;
     }
-
-    // Block degenerate factors from reaching the backtest engine, consistent
-    // with existing page.tsx behaviour.
-    if (translate.smoke.degenerate) {
-      setState({
-        kind: "translate_error",
-        message: "Factor has zero cross-sectional variance (degenerate). Backtest blocked.",
-      });
-      return;
-    }
-
-    await runTranslatedBacktest(translate, validation);
   }, [runTranslatedBacktest]);
 
   const retryBacktest = useCallback(async (validation: AlphaValidationParams) => {
-    if (state.kind !== "backtest_error" && state.kind !== "done") return;
-    await runTranslatedBacktest(state.translate, validation);
+    if (runLock.current || (state.kind !== "backtest_error" && state.kind !== "done")) return;
+    runLock.current = true;
+    try {
+      await runTranslatedBacktest(state.translate, validation);
+    } finally {
+      runLock.current = false;
+    }
   }, [state, runTranslatedBacktest]);
-
-  const reset = useCallback(() => {
-    setState({ kind: "idle" });
-    setInputSnapshot(null);
-    setValidationSnapshot(null);
-  }, []);
 
   // Derive all computed values inside useMemo so `state` is the only
   // dependency that drives re-computation (rerender-derived-state,
@@ -174,8 +174,7 @@ export function useAlphaChain() {
       thresholds: evalThresholds(m),
       start,
       retryBacktest,
-      reset,
       isLoading: state.kind === "translating" || state.kind === "backtesting",
     };
-  }, [state, inputSnapshot, validationSnapshot, start, retryBacktest, reset]);
+  }, [state, inputSnapshot, validationSnapshot, start, retryBacktest]);
 }

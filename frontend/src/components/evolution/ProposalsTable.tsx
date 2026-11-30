@@ -1,7 +1,7 @@
 "use client";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ArrowRight } from "lucide-react";
 import clsx from "clsx";
 import {
@@ -23,6 +23,7 @@ import {
   TmTableRowHeader,
 } from "@/components/tm/TmTable";
 import { TmButton } from "@/components/tm/TmButton";
+import { TmDialog } from "@/components/tm/TmDialog";
 import { EvolutionPagination } from "./EvolutionPagination";
 import { evolutionPage } from "./review-state";
 
@@ -148,50 +149,62 @@ export function ProposalsTable({
   const isAdmin = useAdminAccess();
   const [requestedPage, setPage] = useState(1);
   const { page, visible } = evolutionPage(proposals, requestedPage);
-  // Track which proposal id is currently awaiting a mutation (null = none)
-  const [pendingId, setPendingId] = useState<number | null>(null);
-  // Per-row error messages
-  const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
+  const zh = locale === "zh";
+  const [target, setTarget] = useState<{ id: number; action: "approve" | "reject" } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [refreshing, startRefresh] = useTransition();
+  const [confirmed, setConfirmed] = useState<Record<number, "approved" | "rejected">>({});
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const actionLock = useRef(false);
+  const receiptRef = useRef<HTMLParagraphElement>(null);
+  // The approved or rejected row no longer has its action button to restore.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (notice && (active === document.body || active?.closest('[data-tm-layer="dialog"][inert]'))) {
+      receiptRef.current?.focus({ preventScroll: true });
+    }
+  }, [notice]);
+  const selected = proposals.find((proposal) => proposal.id === target?.id && proposal.status === "pending");
+  const busy = submitting || refreshing;
 
-  if (proposals.length === 0) {
-    return (
-      <p className="px-3 py-4 font-tm-mono text-xs text-tm-muted text-center">
-        {locale === "zh" ? "没有待审策略参数。" : "No policy parameter changes await review."}
-      </p>
-    );
+  function review(id: number, action: "approve" | "reject") {
+    setError("");
+    setTarget({ id, action });
   }
 
-  async function handleAction(
-    id: number,
-    action: "approve" | "reject",
-  ) {
-    setPendingId(id);
-    setRowErrors((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
+  async function handleAction() {
+    if (!isAdmin || actionLock.current || busy || !target || !selected || confirmed[selected.id]) return;
+    actionLock.current = true;
+    setSubmitting(true);
+    setError("");
+    setNotice("");
     try {
-      if (action === "approve") {
-        await approveProposal(id);
-      } else {
-        await rejectProposal(id);
-      }
-      router.refresh();
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : t(locale, "evolution.proposals.request_failed");
-      setRowErrors((prev) => ({ ...prev, [id]: msg }));
+      const approved = target.action === "approve";
+      if (approved) await approveProposal(selected.id);
+      else await rejectProposal(selected.id);
+      setConfirmed((current) => ({ ...current, [selected.id]: approved ? "approved" : "rejected" }));
+      setNotice(zh
+        ? `提案 #${selected.id} 已${approved ? "批准" : "拒绝"}。`
+        : `Proposal #${selected.id} ${approved ? "approved" : "rejected"}.`);
+      setTarget(null);
+      startRefresh(() => router.refresh());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t(locale, "evolution.proposals.request_failed"));
     } finally {
-      setPendingId(null);
+      actionLock.current = false;
+      setSubmitting(false);
     }
   }
 
   return (
     <>
-    <TmTableFrame>
+    {notice && <p ref={receiptRef} tabIndex={-1} role="status" className="border-b border-tm-rule px-3 py-2 text-xs text-tm-pos">{notice}</p>}
+    {proposals.length === 0 ? (
+      <p className="px-3 py-4 text-center font-tm-mono text-xs text-tm-muted">
+        {zh ? "没有待审策略参数。" : "No policy parameter changes await review."}
+      </p>
+    ) : <TmTableFrame>
       <TmTable
         density="compact"
         caption={t(locale, "evolution.proposals")}
@@ -210,9 +223,8 @@ export function ProposalsTable({
         </TmTableHead>
         <TmTableBody>
           {visible.map((p) => {
-            const isRowPending = pendingId === p.id;
-            const rowError = rowErrors[p.id];
-            const isPending = p.status === "pending";
+            const status = p.status === "pending" ? confirmed[p.id] ?? p.status : p.status;
+            const isPending = status === "pending";
 
             return (
               <TmTableRow key={p.id} className="align-top">
@@ -242,7 +254,7 @@ export function ProposalsTable({
 
                 {/* Status */}
                 <TmTableCell className="px-2 py-1.5">
-                  <StatusBadge status={p.status} locale={locale} />
+                  <StatusBadge status={status} locale={locale} />
                 </TmTableCell>
 
                 {/* Timestamp */}
@@ -257,31 +269,28 @@ export function ProposalsTable({
                       <TmButton
                         variant="secondary"
                         size="xs"
-                        disabled={!isAdmin || isRowPending}
-                        onClick={() => handleAction(p.id, "approve")}
+                        disabled={!isAdmin || busy}
+                        aria-haspopup="dialog"
+                        onClick={() => review(p.id, "approve")}
                         className="text-xs leading-[16px]"
                       >
-                        {isRowPending ? "..." : t(locale, "evolution.proposals.approve")}
+                        {t(locale, "evolution.proposals.approve")}
                       </TmButton>
                       <TmButton
                         variant="danger"
                         size="xs"
-                        disabled={!isAdmin || isRowPending}
-                        onClick={() => handleAction(p.id, "reject")}
+                        disabled={!isAdmin || busy}
+                        aria-haspopup="dialog"
+                        onClick={() => review(p.id, "reject")}
                         className="text-xs leading-[16px]"
                       >
-                        {isRowPending ? "..." : t(locale, "evolution.proposals.reject")}
+                        {t(locale, "evolution.proposals.reject")}
                       </TmButton>
                     </div>
                   ) : (
                     <span className="font-tm-mono text-xs text-tm-muted">
-                      {statusLabel(p.status, locale)}
+                      {statusLabel(status, locale)}
                     </span>
-                  )}
-                  {rowError && (
-                    <p className="mt-0.5 font-tm-mono text-xs text-tm-neg text-center max-w-[120px]">
-                      {rowError}
-                    </p>
                   )}
                 </TmTableCell>
               </TmTableRow>
@@ -289,8 +298,29 @@ export function ProposalsTable({
           })}
         </TmTableBody>
       </TmTable>
-    </TmTableFrame>
+    </TmTableFrame>}
     <EvolutionPagination locale={locale} label={locale === "zh" ? "策略参数提案分页" : "Policy proposals pagination"} page={page} total={proposals.length} onPageChange={setPage} />
+    <TmDialog open={target !== null} onClose={() => { if (!actionLock.current) setTarget(null); }}
+      title={target?.action === "approve" ? (zh ? "批准策略参数变更？" : "Approve policy change?") : (zh ? "拒绝策略参数提案？" : "Reject policy proposal?")}
+      closeLabel={zh ? "取消" : "Cancel"}>
+      {selected ? (
+        <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
+          <p className="font-tm-mono">#{selected.id} · {selected.field}</p>
+          <p className="font-tm-mono">{formatValue(selected.old_value)} → {formatValue(selected.new_value)}</p>
+          <p className="text-tm-muted">{target?.action === "approve"
+            ? (zh ? "这将更新全局策略参数，并写入变更账本。" : "This updates a global policy parameter and records it in the change ledger.")
+            : (zh ? "这将关闭待审提案并保留审批记录。" : "This closes the pending proposal and preserves the review record.")}</p>
+        </div>
+      ) : <p role="status" className="text-sm text-tm-warn">{zh ? "提案已变化，请返回列表重新核对。" : "The proposal changed. Review the list again."}</p>}
+      {error && <p role="alert" className="mt-2 text-xs text-tm-neg [overflow-wrap:anywhere]">{error}</p>}
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <TmButton variant="secondary" disabled={submitting} onClick={() => setTarget(null)}>{zh ? "取消" : "Cancel"}</TmButton>
+        <TmButton variant={target?.action === "reject" ? "danger" : "primary"} loading={submitting}
+          disabled={!isAdmin || busy || !selected} onClick={() => void handleAction()}>
+          {target?.action === "approve" ? (zh ? "确认批准" : "Confirm approval") : (zh ? "确认拒绝" : "Confirm rejection")}
+        </TmButton>
+      </div>
+    </TmDialog>
     </>
   );
 }

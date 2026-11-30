@@ -8,8 +8,11 @@ import SimOrderForm from "./SimOrderForm";
 import { Disclaimer } from "./paper/PaperUi";
 import { t } from "@/lib/i18n";
 import type { PickOrderSource } from "./paper-order-source";
+import { useContext } from "react";
+import { PaperUserScope } from "./PaperUserScope";
 
 interface Props {
+  readonly open: boolean;
   readonly source: PickOrderSource;
   readonly card: RatingCard;
   readonly cash?: number;
@@ -17,12 +20,13 @@ interface Props {
   readonly onOrderPlaced: () => void;
 }
 
-export default function SimOrderDrawer({ source, card, cash, onClose, onOrderPlaced }: Props) {
+export default function SimOrderDrawer({ open, source, card, cash, onClose, onOrderPlaced }: Props) {
   const { locale } = useLocale();
+  const { notifyOrder } = useContext(PaperUserScope);
 
   return (
     <TmDrawer
-      open
+      open={open}
       onClose={onClose}
       closeLabel={t(locale, "sim.close")}
       eyebrow="PAPER.ORDER"
@@ -37,7 +41,11 @@ export default function SimOrderDrawer({ source, card, cash, onClose, onOrderPla
       <SimOrderForm
         fixedTicker={source.ticker}
         locale={locale}
-        onPlaced={() => { onOrderPlaced(); onClose(); }}
+        onOrderCommitted={() => {
+          notifyOrder?.(source.ticker);
+          onOrderPlaced();
+        }}
+        onPlaced={onClose}
         pickSource={source}
         initialSide={card.rating === "SELL" || card.rating === "UW" ? "sell" : "buy"}
         latestPrice={card.latest_price}

@@ -5,10 +5,13 @@ import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchPicks, type PicksResponse } from "@/lib/api/picks";
 import { useFactorMode } from "@/hooks/useFactorMode";
+import { useWorkflowUser } from "@/hooks/useWorkflowUser";
+import { PaperUserScope } from "../PaperUserScope";
 import {
   PAPER_SHORTLIST_SIZE,
   RECOMMENDATION_BOARD_SIZE,
   pickOrderSource,
+  paperOrderKey,
   readPaperPickQuery,
   resolvePaperPick,
 } from "../paper-order-source";
@@ -56,6 +59,7 @@ export default function PaperScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const [preferredMode] = useFactorMode();
+  const { userId, pending } = useWorkflowUser();
   const pickQuery = readPaperPickQuery(searchParams, preferredMode);
   const kind = searchParams.get("account") === "bot" ? "bot" : "human";
   const accountTabs = <SegmentedTabs<"human" | "bot"> className="paper-account-tabs shrink-0" active={kind} ariaLabel={t(locale, "sim.accounts.label")} items={[{key:"human",label:t(locale,"sim.accounts.human")},{key:"bot",label:t(locale,"sim.accounts.bot")}]} onChange={next => {
@@ -67,20 +71,36 @@ export default function PaperScreen() {
     router.replace(`${pathname}?${query}`, { scroll: false });
   }} />;
   const query = searchParams.toString();
-  return kind === "bot" ? <PaperBotScreen accountTabs={accountTabs} /> : (
-    <HumanPaperScreen
-      key={`${pickQuery.mode}:${query}`}
-      accountTabs={accountTabs}
-      pickQuery={pickQuery}
-      returnUrl={query ? `${pathname}?${query}` : pathname}
-    />
-  );
+  const returnUrl = query ? `${pathname}?${query}` : pathname;
+  if (!userId) return <TmScreen>
+    <WorkbenchHeader title={t(locale, "sim.page_title")} subtitle={locale === "zh" ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns."} />
+    {accountTabs}
+    {pending ? <Loading /> : <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />}
+  </TmScreen>;
+  return <PaperUserScope.Provider key={userId} value={{ userId }}>
+    {kind === "bot" ? <PaperBotScreen userId={userId} accountTabs={accountTabs} /> : (
+      <HumanPaperAccount userId={userId} accountTabs={accountTabs} pickQuery={pickQuery} returnUrl={returnUrl} />
+    )}
+  </PaperUserScope.Provider>;
 }
 
-function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
+type OrderReceipt = { id: number; ticker: string };
+interface HumanPaperProps {
+  readonly userId: string;
   readonly accountTabs: ReactNode;
   readonly pickQuery: ReturnType<typeof readPaperPickQuery>;
   readonly returnUrl: string;
+}
+
+function HumanPaperAccount(props: HumanPaperProps) {
+  const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
+  return <HumanPaperScreen key={`${props.pickQuery.mode}:${props.returnUrl}`} {...props}
+    receipt={receipt} onOrderCommitted={setReceipt} />;
+}
+
+function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl, receipt, onOrderCommitted }: HumanPaperProps & {
+  receipt: OrderReceipt | null;
+  onOrderCommitted: (receipt: OrderReceipt | null) => void;
 }) {
   const { locale } = useLocale();
   const { ticker, mode, side } = pickQuery;
@@ -95,37 +115,55 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
-  const [paperError, setPaperError] = useState<string | null>(null);
   const [resourceErrors, setResourceErrors] = useState<Partial<Record<"picks" | "account" | "orders" | "curve" | "attribution" | "l2", string>>>({});
+  const [cancelledOrder, setCancelledOrder] = useState<number | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [researchOpen, setResearchOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const orderTicket = useRef<HTMLDivElement>(null);
+  const ordersSection = useRef<HTMLDivElement>(null);
   const loadGeneration = useRef(0);
   const mounted = useRef(false);
 
   const loadAll = useCallback(async (showLoading = true) => {
     if (!mounted.current) return;
-    const generation = ++loadGeneration.current;
+    const generation = loadGeneration.current + 1;
+    loadGeneration.current = generation;
     if (showLoading) setLoading(true);
     setRefreshing(true);
-    setPaperError(null);
     const [picksResult, accountResult, ordersResult, curveResult, attributionResult, l2Result] = await Promise.allSettled([
       fetchPicks(ticker ? RECOMMENDATION_BOARD_SIZE : PAPER_SHORTLIST_SIZE, undefined, mode, side),
-      fetchPaperAccount(),
-      fetchOrders({ limit: 20 }),
-      fetchEquityCurve(),
-      fetchAttribution(),
+      fetchPaperAccount(userId),
+      fetchOrders(userId, { limit: 20 }),
+      fetchEquityCurve(userId),
+      fetchAttribution(userId),
       fetchL2Summary(),
     ]);
-    if (generation !== loadGeneration.current) return;
+    if (!orderTicket.current || generation !== loadGeneration.current) return;
 
     const nextErrors: typeof resourceErrors = {};
     const reason = (value: unknown) => value instanceof Error ? value.message : String(value);
 
     if (picksResult.status === "fulfilled") setSnapshot(picksResult.value);
     else nextErrors.picks = reason(picksResult.reason);
+    const accountConflict = [accountResult, ordersResult, curveResult, attributionResult].find(result =>
+      result.status === "rejected" && result.reason instanceof PaperApiError && result.reason.status === 409);
+    if (accountConflict?.status === "rejected") {
+      setAccount(null);
+      setOrders([]);
+      setCurve(null);
+      setAttribution([]);
+      setSelection(undefined);
+      setGuideOpen(false);
+      setCancelledOrder(null);
+      setAuthRequired(false);
+      const detail = reason(accountConflict.reason);
+      setResourceErrors({ ...nextErrors, account: detail, orders: detail, curve: detail, attribution: detail });
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     if (accountResult.status === "fulfilled") {
       setAccount(accountResult.value);
       setAuthRequired(false);
@@ -134,9 +172,7 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
       setAccount(null);
     } else {
       setAuthRequired(false);
-      const accountError = accountResult.reason instanceof Error ? accountResult.reason.message : String(accountResult.reason);
-      setPaperError(accountError);
-      nextErrors.account = accountError;
+      nextErrors.account = reason(accountResult.reason);
     }
     if (ordersResult.status === "fulfilled") setOrders(ordersResult.value.orders);
     else nextErrors.orders = reason(ordersResult.reason);
@@ -149,7 +185,7 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
     setResourceErrors(nextErrors);
     setLoading(false);
     setRefreshing(false);
-  }, [mode, side, ticker]);
+  }, [mode, side, ticker, userId]);
 
   useEffect(() => {
     mounted.current = true;
@@ -159,6 +195,12 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
       ++loadGeneration.current;
     };
   }, [loadAll]);
+
+  const lastReceipt = useRef(receipt);
+  useEffect(() => {
+    if (lastReceipt.current !== receipt && receipt) void loadAll(false);
+    lastReceipt.current = receipt;
+  }, [receipt, loadAll]);
 
   const picksRun = snapshot?.run;
   const board = snapshot ? resolvePaperPick(snapshot, pickQuery, null) : null;
@@ -170,24 +212,41 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
   if (selectedPick && !picks.some(pick => pick.ticker === selectedPick.ticker)) picks.push(selectedPick);
 
   async function handleCancel(orderId: number) {
-    await cancelOrder(orderId);
+    const trigger = document.activeElement;
+    setCancelledOrder(null);
+    await cancelOrder(userId, orderId);
+    if (!ordersSection.current) return;
+    if (document.activeElement === trigger || document.activeElement === document.body) {
+      ordersSection.current?.focus({ preventScroll: true });
+    }
+    setCancelledOrder(orderId);
     await loadAll(false);
   }
 
   async function handleReset() {
-    await resetAccount();
+    await resetAccount(userId);
+    if (!orderTicket.current) return;
+    onOrderCommitted(null);
+    setCancelledOrder(null);
     await loadAll(false);
   }
 
   const totalReturn = account?.total_return_pct;
   const zh = locale === "zh";
+  const paperError = resourceErrors.account;
+  const orderReadError = paperError ?? resourceErrors.picks;
+  const equityError = resourceErrors.curve ?? paperError;
   const accountUnavailable = authRequired || !!resourceErrors.account || !account;
   const modeLabel = mode === "long" ? (zh ? "战略" : "Strategic") : (zh ? "战术" : "Tactical");
   const boardLabel = side === "short" ? (zh ? " · 偏空榜" : " · Bearish board") : "";
   const picksHref = `/picks?mode=${mode}&side=${side}`;
   const showOrderTicket = () => {
-    orderTicket.current?.scrollIntoView({ block: "center" });
+    orderTicket.current?.scrollIntoView({ block: "nearest" });
     orderTicket.current?.focus({ preventScroll: true });
+  };
+  const selectRecommendation = (pick: PicksResponse["picks"][number]) => {
+    setSelection(pick.ticker);
+    if (window.matchMedia("(max-width: 1023px)").matches) showOrderTicket();
   };
 
   return (
@@ -235,34 +294,36 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
           }
         >
           {resourceErrors.picks ? <SectionError detail={resourceErrors.picks} onRetry={() => void loadAll(false)} /> : null}
-          {loading && picks.length === 0 ? <Loading /> : <PaperRecommendations picks={picks} selectedTicker={selectedPick?.ticker ?? null} actionable={!picksFrozen && !refreshing && !resourceErrors.picks} onSelect={(pick) => setSelection(pick.ticker)} />}
+          {loading ? <Loading /> : !resourceErrors.picks || picks.length > 0 ? <PaperRecommendations picks={picks} selectedTicker={selectedPick?.ticker ?? null} actionable={!picksFrozen && !refreshing && !resourceErrors.picks} onSelect={selectRecommendation} /> : null}
         </TmPane>
         <TmPane className="min-w-0" title={t(locale, "sim.workspace.order_title")} meta={selectedPick ? <TmButton variant="ghost" onClick={() => setSelection(null)}>{t(locale, "sim.workspace.clear")}</TmButton> : undefined}>
-          <div ref={orderTicket} tabIndex={-1} aria-label={zh ? "模拟下单区" : "Paper order ticket"} className="px-4 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-tm-accent">
+          <div ref={orderTicket} role="region" tabIndex={-1} aria-label={zh ? "模拟下单区" : "Paper order ticket"} className="px-4 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-tm-accent">
+            {receipt && !authRequired && <p role="status" className="mb-3 border-l-2 border-tm-pos pl-2 text-sm text-tm-fg">
+              {zh ? `${receipt.ticker} 模拟单 #${receipt.id} 已提交，可在订单列表查看状态。` : `${receipt.ticker} paper order #${receipt.id} submitted. See the orders list for its status.`}
+            </p>}
             {loading ? <Loading />
-              : resourceErrors.picks ? <p className="py-6 text-sm text-tm-muted">{zh ? "请先重试读取来源推荐。" : "Retry the recommendation panel to load the source snapshot."}</p>
-              : ticket?.status === "frozen" ? <OrderingPaused market={picksRun?.market_date ?? null} picksHref={picksHref} />
-              : ticket && ticket.status !== "ready" && ticket.status !== "unselected" ? (
-                <PickTicketStatus status={ticket.status} ticker={ticker} />
-              ) : authRequired ? <AuthPrompt hint={t(locale, "sim.workspace.order_auth")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
-              : paperError ? <PaperError detail={paperError} />
-              : selectedPick && selectedSource && account ? (
+              : authRequired ? <AuthPrompt hint={t(locale, "sim.workspace.order_auth")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
+              : selectedPick && selectedSource && account ? <>
+                {orderReadError ? <SectionError detail={orderReadError} onRetry={() => void loadAll(false)} /> : null}
                 <SimOrderForm
-                  key={`${selectedSource.runId}:${selectedSource.ticker}`}
+                  key={paperOrderKey(selectedSource)}
                   layout="ticket"
-                  disabled={refreshing}
+                  disabled={refreshing || !!orderReadError}
                   fixedTicker={selectedPick.ticker}
                   locale={locale}
-                  onPlaced={() => { void loadAll(false); }}
+                  onOrderCommitted={onOrderCommitted}
                   pickSource={selectedSource}
                   latestPrice={selectedPick.latest_price}
                   priceDate={selectedPick.price_date}
-                  availableCash={account.available_cash}
-                  portfolioValue={account.portfolio_value ?? undefined}
+                  availableCash={paperError ? null : account.available_cash}
+                  portfolioValue={paperError ? null : account.portfolio_value}
                   targetWeight={0.02}
                   initialSide={selectedPick.rating === "SELL" || selectedPick.rating === "UW" ? "sell" : "buy"}
                 />
-              ) : <p className="py-6 text-sm leading-6 text-tm-muted">{zh ? "从左侧选择一个标的，核对数量后再提交模拟单。" : "Choose a ticker on the left, then review the quantity before submitting."}</p>}
+              </> : orderReadError ? <SectionError detail={orderReadError} onRetry={() => void loadAll(false)} />
+              : ticket?.status === "frozen" ? <OrderingPaused market={picksRun?.market_date ?? null} picksHref={picksHref} />
+              : ticket && ticket.status !== "ready" && ticket.status !== "unselected" ? <PickTicketStatus status={ticket.status} ticker={ticker} />
+              : <p className="py-6 text-sm leading-6 text-tm-muted">{zh ? "从推荐列表选择一个标的，核对数量后再提交模拟单。" : "Choose a ticker from the recommendations, then review the quantity before submitting."}</p>}
           </div>
         </TmPane>
       </div>
@@ -275,13 +336,18 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
           </> : null}
         </TmPane>
         <TmPane className="min-w-0" title={zh ? "我的模拟净值" : "My paper equity"} meta={curve?.base_date ?? (zh ? "按日估值" : "Daily marks")}>
-          {loading ? <Loading /> : authRequired ? <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} /> : resourceErrors.curve ? <SectionError detail={resourceErrors.curve} onRetry={() => void loadAll(false)} /> : shouldChartPaperCurve(account) ? <PaperCurvePane curve={curve} compact showDisclaimer={false} /> : <TmStatePane state="empty" title={zh ? "尚无持仓，暂不比较收益" : "No holdings yet, so no return comparison"} description={zh ? "账户一直是现金，净值固定在起点。产生持仓后才与 SPY 在同一起点比较。" : "The account has only held cash, so its value is flat by construction. SPY is compared once a position exists."} className="!min-h-[148px] rounded-none border-0 !bg-transparent" />}
+          {loading ? <Loading /> : authRequired ? <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} /> : equityError ? <SectionError detail={equityError} onRetry={() => void loadAll(false)} /> : shouldChartPaperCurve(account) ? <PaperCurvePane curve={curve} compact showDisclaimer={false} /> : <TmStatePane state="empty" title={zh ? "尚无持仓，暂不比较收益" : "No holdings yet, so no return comparison"} description={zh ? "账户一直是现金，净值固定在起点。产生持仓后才与 SPY 在同一起点比较。" : "The account has only held cash, so its value is flat by construction. SPY is compared once a position exists."} className="!min-h-[148px] rounded-none border-0 !bg-transparent" />}
           {!loading && !authRequired ? <><TmDisclosureButton expanded={sourceOpen} onClick={() => setSourceOpen(v => !v)} aria-controls="paper-source-details" label={t(locale, "sim.workspace.source_record")} />{sourceOpen ? <div id="paper-source-details">{resourceErrors.attribution ? <SectionError detail={resourceErrors.attribution} onRetry={() => void loadAll(false)} /> : <PaperSourceSummary rows={attribution} />}</div> : null}</> : null}
         </TmPane>
       </div>
 
       <TmPane title={t(locale, "sim.workspace.recent_orders")} meta={zh ? "最近 20 笔 · 市价单下一交易日收盘撮合" : "Latest 20 · Market orders fill at the next session's close"}>
-        {loading ? <Loading /> : authRequired ? <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} /> : resourceErrors.orders ? <SectionError detail={resourceErrors.orders} onRetry={() => void loadAll(false)} /> : <PaperOrdersPane orders={orders} onCancel={handleCancel} attribution={attribution} attributionStatus={resourceErrors.attribution ? "unavailable" : "ready"} showAttribution={false} showDisclaimer={false} />}
+        <div ref={ordersSection} role="region" tabIndex={-1} aria-label={t(locale, "sim.workspace.recent_orders")} className="focus-visible:outline focus-visible:outline-tm-accent">
+          <div role="status" className={cancelledOrder === null ? undefined : "border-b border-tm-rule px-4 py-2 text-xs text-tm-pos"}>
+            {cancelledOrder !== null ? (zh ? `已撤销模拟订单 #${cancelledOrder}` : `Paper order #${cancelledOrder} cancelled`) : null}
+          </div>
+          {loading ? <Loading /> : authRequired ? <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} /> : resourceErrors.orders ? <SectionError detail={resourceErrors.orders} onRetry={() => void loadAll(false)} /> : <PaperOrdersPane orders={orders} onCancel={handleCancel} attribution={attribution} attributionStatus={resourceErrors.attribution ? "unavailable" : "ready"} showAttribution={false} showDisclaimer={false} />}
+        </div>
       </TmPane>
       <div>
         <TmDisclosureButton expanded={researchOpen} onClick={() => setResearchOpen(v => !v)} aria-controls="paper-system-evidence" label={zh ? "系统策略验证" : "System policy validation"} meta={zh ? "独立研究账户，不计入我的收益" : "Independent research books, excluded from my returns"} />
@@ -293,7 +359,7 @@ function HumanPaperScreen({ accountTabs, pickQuery, returnUrl }: {
 
 function Loading() {
   const { locale } = useLocale();
-  return <div className="px-3 py-10 font-tm-mono text-xs text-tm-muted">{t(locale, "common.loading")}</div>;
+  return <div role="status" className="px-3 py-10 font-tm-mono text-xs text-tm-muted">{t(locale, "common.loading")}</div>;
 }
 
 function AuthPrompt({ hint, cta, returnUrl }: {
@@ -302,12 +368,6 @@ function AuthPrompt({ hint, cta, returnUrl }: {
   readonly returnUrl: string;
 }) {
   return <div className="flex flex-col items-start gap-3 px-3 py-8"><p className="font-tm-mono text-xs text-tm-muted">{hint}</p><Link href={`/signin?${new URLSearchParams({ callbackUrl: returnUrl })}`} className="border border-tm-accent px-3 py-1.5 font-tm-mono text-xs text-tm-accent hover:bg-tm-accent hover:text-tm-bg">{cta}</Link></div>;
-}
-
-function PaperError({ detail }: { readonly detail: string }) {
-  const { locale } = useLocale();
-  void detail;
-  return <p className="font-tm-mono text-xs leading-5 text-tm-neg">{t(locale, "sim.load_error_hint")}</p>;
 }
 
 function SectionError({ detail, onRetry }: { readonly detail: string; readonly onRetry: () => void }) {

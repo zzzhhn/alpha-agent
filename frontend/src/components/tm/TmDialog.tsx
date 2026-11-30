@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import clsx from "clsx";
 import { TmIconButton } from "./TmButton";
+import { useTmPresence } from "./useTmPresence";
 import { useTmModalFocus } from "./useTmModalFocus";
 
 interface TmDialogProps {
@@ -37,13 +38,18 @@ export function TmDialog({
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const present = useTmPresence(open, surfaceRef);
   useTmModalFocus(open, onClose, dialogRef, closeRef);
 
-  if (!open || typeof document === "undefined") return null;
+  if (!present || typeof document === "undefined") return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[var(--tm-scrim)] p-6 sm:p-10"
+      ref={surfaceRef}
+      data-open={open}
+      data-tm-layer="dialog"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[var(--tm-scrim)] p-2 sm:p-10"
       onMouseDown={(event) => {
         if (event.currentTarget === event.target) onClose();
       }}
@@ -56,7 +62,7 @@ export function TmDialog({
         aria-describedby={description === undefined ? undefined : descriptionId}
         tabIndex={-1}
         className={clsx(
-          "flex max-h-[84vh] w-full max-w-[1040px] flex-col border border-tm-rule-2 bg-tm-bg shadow-[var(--tm-shadow-modal)] outline-none",
+          "flex max-h-[calc(100dvh-1rem)] sm:max-h-[84vh] w-full max-w-[1040px] flex-col border border-tm-rule-2 bg-tm-bg shadow-[var(--tm-shadow-modal)] outline-none",
           className,
         )}
       >
@@ -71,7 +77,7 @@ export function TmDialog({
               {title}
             </h2>
             {description !== undefined && description !== null ? (
-              <p id={descriptionId} className="mt-1 truncate text-xs text-tm-muted">
+              <p id={descriptionId} className="mt-1 break-words text-xs text-tm-muted">
                 {description}
               </p>
             ) : null}

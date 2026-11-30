@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowRight } from "lucide-react";
-import { clearPicksView, loadPicksView } from "@/lib/picks-view-state";
+import { useSearchParams } from "next/navigation";
+import { stockReturnHref } from "./stock-navigation";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
 import { formatZonedDateTime } from "@/lib/format-datetime";
 import type {
@@ -86,6 +87,10 @@ export default function StockCardLayout({
   }, []);
   const watched = isWatched(card.ticker);
   const { locale } = useLocale();
+  const returnHref = stockReturnHref(useSearchParams());
+  const returnLabel = returnHref === "/alerts"
+    ? (locale === "zh" ? "返回警报" : "Back to alerts")
+    : (locale === "zh" ? "返回今日推荐" : "Back to picks");
   // Personal weight override (settings → WeightsEditor): recompute the header
   // rating + composite from the saved weights. null = no override = backend
   // canonical card untouched. confidence/agreement are weight-independent so
@@ -119,7 +124,7 @@ export default function StockCardLayout({
             tone: typeof agreement === "number" && agreement < 0.5 ? "warning" : "default",
           },
         ]}
-        action={<TmLinkButton href="/picks" variant="secondary" size="md" className="!h-[56px] !items-end pb-2" onClick={() => { if (loadPicksView()?.ticker !== card.ticker) clearPicksView(); }}><ArrowRight aria-hidden="true" className="h-4 w-4 rotate-180" strokeWidth={1.75} />{locale === "zh" ? "返回今日推荐" : "Back to picks"}</TmLinkButton>}
+        action={<TmLinkButton href={returnHref} variant="secondary" size="md" className="!h-[56px] !items-end pb-2"><ArrowRight aria-hidden="true" className="h-4 w-4 rotate-180" strokeWidth={1.75} />{returnLabel}</TmLinkButton>}
       />
       {/* P3-5: single column on mobile, 3+9 split from lg up. The sidebar is
           only sticky on lg; when stacked above the main column on mobile,

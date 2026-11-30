@@ -2,7 +2,7 @@
 import { EventInbox } from "@/components/research/ForwardEvidence";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BellRing,
@@ -23,6 +23,7 @@ import { TmPagination } from "@/components/tm/TmPagination";
 import { TmStatePane } from "@/components/tm/TmStatePane";
 import { TmScreen } from "@/components/tm/TmPane";
 import { ApiException } from "@/lib/api/client";
+import { useWorkflowUser } from "@/hooks/useWorkflowUser";
 import {
   fetchAlertInbox,
   appendAlertInboxPage,
@@ -47,6 +48,8 @@ import {
   type AlertQueue,
 } from "./alertPresentation";
 import { AlertGroupReadWindow } from "./AlertGroupReadWindow";
+import { ALERT_INBOX_PAGE_SIZE, fetchAlertWindow } from "./alert-inbox-window";
+import { alertStockHref } from "@/components/stock/stock-navigation";
 import "./alerts-workbench.css";
 
 const QUEUES: Array<{
@@ -58,6 +61,8 @@ const QUEUES: Array<{
   { id: "record", icon: Inbox },
   { id: "resolved", icon: CheckCircle2 },
 ];
+const SEVERITIES = ["all", "critical", "warning", "info"] as const;
+const RELEVANCES = ["all", "position", "recommendation", "watchlist", "market", "record"] as const;
 
 const SEVERITY_CLASS = {
   critical: "border-tm-neg text-tm-neg",
@@ -67,7 +72,23 @@ const SEVERITY_CLASS = {
 
 type SeverityFilter = "all" | AlertInboxItem["severity"];
 type RelevanceFilter = "all" | AlertInboxItem["relevance"];
-const SAVED_VIEW_KEY = "alphacore.alerts.saved-view.v1";
+const SAVED_VIEW_KEY = "alphacore.alerts.saved-view.v2";
+const RETURN_VIEW_KEY = "alphacore.alerts.return-view.v2";
+
+type QueueFilters = { queue: AlertQueue; severity: SeverityFilter; relevance: RelevanceFilter; search: string };
+type ReturnView = QueueFilters & {
+  userId: string;
+  selectedId: number; selectedGroup?: string | null; page: number; loadedPages: number;
+  mainScroll: number; listScroll: number; inspectorScroll: number;
+};
+
+function readView<T>(storage: Storage, key: string): Partial<T> | null {
+  try {
+    return JSON.parse(storage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
 
 function queueLabel(queue: AlertQueue, zh: boolean): string {
   return {
@@ -83,7 +104,41 @@ function queueCount(data: AlertInboxResponse | null, queue: AlertQueue): number 
   return data.alerts.filter((item) => queueFor(item) === queue).length;
 }
 
+function alertHeading(zh: boolean) {
+  return {
+    eyebrow: zh ? "每日工作流" : "Daily workflow",
+    title: zh ? "警报" : "Alerts",
+    subtitle: zh ? "先看变化，再决定如何处理。" : "Review the change, then decide what to do.",
+  };
+}
+
 export default function AlertWorkbench() {
+  const { locale } = useLocale();
+  const zh = locale === "zh";
+  const { userId, pending } = useWorkflowUser();
+  const confirmedUser = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!pending) confirmedUser.current = userId;
+  }, [pending, userId]);
+  const viewUser = pending ? confirmedUser.current : userId;
+
+  return <>
+    {pending || !userId ? <TmScreen className="alerts-workbench font-tm-mono text-tm-fg">
+      <WorkbenchHeader {...alertHeading(zh)} />
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm text-tm-muted">
+        <p role="status">{pending
+          ? (zh ? "正在确认登录账户…" : "Checking your session…")
+          : (zh ? "登录后查看警报" : "Sign in to view alerts")}</p>
+        {pending ? null : <TmLinkButton href="/signin?callbackUrl=%2Falerts">{zh ? "前往登录" : "Sign in"}</TmLinkButton>}
+      </div>
+    </TmScreen> : null}
+    {viewUser ? <div hidden={pending} className={pending ? "hidden" : "contents"}>
+      <AlertWorkbenchView key={viewUser} userId={viewUser} pending={pending} />
+    </div> : null}
+  </>;
+}
+
+function AlertWorkbenchView({ userId, pending }: { userId: string; pending: boolean }) {
   const { locale } = useLocale();
   const zh = locale === "zh";
   const { toast } = useToast();
@@ -93,66 +148,86 @@ export default function AlertWorkbench() {
   const [relevanceFilter, setRelevanceFilter] = useState<RelevanceFilter>("all");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailure, setLoadFailure] = useState<{ message: string; offset: number } | null>(null);
+  const error = loadFailure?.message;
   const [authRequired, setAuthRequired] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [receipt, setReceipt] = useState<{ message: string; undo?: () => Promise<AlertTriageState>; item: AlertInboxItem; queue: AlertQueue; page: number } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const pageSize = 5;
-  const inboxRef = useRef(data);
-  useEffect(() => { inboxRef.current = data; }, [data]);
+  const locked = useRef(false);
+  const loadedPages = useRef(1);
+  const returnView = useRef<Partial<ReturnView> | null>(null);
+  const loaded = useRef(false);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
+  const researchRef = useRef<HTMLDivElement>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (offset = 0) => {
+    if (pending || locked.current || !listScrollRef.current) return;
+    locked.current = true;
     setLoading(true);
-    setError(null);
+    setLoadFailure(null);
     setAuthRequired(false);
     try {
-      const next = await fetchAlertInbox(50, offset);
       if (offset > 0) {
+        const next = await fetchAlertInbox(userId, ALERT_INBOX_PAGE_SIZE, offset);
+        if (!listScrollRef.current) return;
+        loadedPages.current++;
         setData(current => current ? appendAlertInboxPage(current, next) : next);
         return;
       }
+      const { data: next, pages } = await fetchAlertWindow(userId, loadedPages.current);
+      if (!listScrollRef.current) return;
+      loadedPages.current = pages;
       setData(next);
-      setPage(1);
-      const first = next.alerts.find((item) => queueFor(item) === "needs_action")
-        ?? next.alerts.find((item) => item.state.status !== "resolved")
-        ?? next.alerts[0];
-      setSelectedId((current) =>
-        current && next.alerts.some((item) => item.id === current)
-          ? current
-          : first?.id ?? null,
-      );
     } catch (cause) {
-      if (cause instanceof ApiException && cause.status === 401) {
+      if (cause instanceof ApiException && (cause.status === 401 || cause.status === 409)) {
         setData(null);
-        setAuthRequired(true);
-        return;
+        setReceipt(null);
+        setActionError(null);
+        loadedPages.current = 1;
+        if (cause.status === 401) {
+          setAuthRequired(true);
+          return;
+        }
       }
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setLoadFailure({ message: cause instanceof Error ? cause.message : String(cause), offset });
     } finally {
+      locked.current = false;
       setLoading(false);
     }
-  }, []);
+  }, [pending, userId]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (pending || loaded.current) return;
+    loaded.current = true;
     try {
-      const raw = window.localStorage.getItem(SAVED_VIEW_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as { queue?: AlertQueue; severity?: SeverityFilter; relevance?: RelevanceFilter };
-      if (saved.queue) setQueue(saved.queue);
-      if (saved.severity) setSeverityFilter(saved.severity);
-      if (saved.relevance) setRelevanceFilter(saved.relevance);
+      const snapshot = readView<ReturnView>(window.sessionStorage, RETURN_VIEW_KEY);
+      window.sessionStorage.removeItem(RETURN_VIEW_KEY);
+      const restored = snapshot?.userId === userId ? snapshot : null;
+      returnView.current = restored;
+      if (restored) {
+        setSelectedId(restored.selectedId ?? null);
+        if (typeof restored.page === "number" && Number.isInteger(restored.page) && restored.page > 0) setPage(restored.page);
+        if (typeof restored.loadedPages === "number" && Number.isInteger(restored.loadedPages) && restored.loadedPages > 0) {
+          loadedPages.current = restored.loadedPages;
+        }
+      }
+      const saved = restored ?? readView<QueueFilters>(window.localStorage, `${SAVED_VIEW_KEY}:${userId}`);
+      if (saved?.queue && QUEUES.some(item => item.id === saved.queue)) setQueue(saved.queue);
+      if (saved?.severity && SEVERITIES.includes(saved.severity)) setSeverityFilter(saved.severity);
+      if (saved?.relevance && RELEVANCES.includes(saved.relevance)) setRelevanceFilter(saved.relevance);
+      if (typeof saved?.search === "string") setSearch(saved.search);
     } catch {
       // A malformed browser-local view must never block the real inbox.
     }
-  }, []);
+    void load();
+  }, [load, pending, userId]);
 
   const visible = useMemo(
     () => data?.alerts.filter((item) =>
@@ -174,6 +249,9 @@ export default function AlertWorkbench() {
     [auditCandidates, auditExpanded],
   );
   const currentPage = Math.min(page, Math.max(1, Math.ceil(visible.length / pageSize)));
+  const navigation = useMemo(() => ({ queue, page, severityFilter, relevanceFilter, search }), [queue, page, severityFilter, relevanceFilter, search]);
+  const latestNavigation = useRef(navigation);
+  useLayoutEffect(() => { latestNavigation.current = navigation; }, [navigation]);
   const pageItems = useMemo(() => visible.slice((currentPage - 1) * pageSize, currentPage * pageSize), [visible, currentPage]);
   const selected = selectedAlert(pageItems, selectedId);
 
@@ -187,89 +265,131 @@ export default function AlertWorkbench() {
   }, [selected?.id]);
 
   useEffect(() => {
-    setSelectedId(selected?.id ?? null);
-  }, [selected?.id]);
+    const saved = returnView.current;
+    if (pending || !data || !saved) return;
+    const index = visible.findIndex(item =>
+      saved.selectedGroup ? item.group_id === saved.selectedGroup : item.id === saved.selectedId);
+    if (index >= 0) {
+      const targetPage = Math.floor(index / pageSize) + 1;
+      if (currentPage !== targetPage || selected?.id !== visible[index].id) {
+        setPage(targetPage);
+        setSelectedId(visible[index].id);
+        return;
+      }
+    }
+    const frame = requestAnimationFrame(() => {
+      returnView.current = null;
+      const main = inspectorRef.current?.closest("main");
+      if (main) main.scrollTop = saved.mainScroll ?? 0;
+      if (listScrollRef.current) listScrollRef.current.scrollTop = saved.listScroll ?? 0;
+      if (inspectorRef.current) inspectorRef.current.scrollTop = saved.inspectorScroll ?? 0;
+      if (index >= 0) researchRef.current?.querySelector("a")?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [currentPage, data, pending, selected?.id, visible]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, a, [contenteditable=true]")) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (pending || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || (event.key !== "j" && event.key !== "k") || pageItems.length === 0) return;
+      if (target?.closest("input, textarea, select, a, [contenteditable], [role=listbox], [role=menu], [role=dialog], [role=combobox]")) return;
       if (target?.closest("button") && !target.closest("[data-alert-row]")) return;
-      if ((event.key !== "j" && event.key !== "k") || pageItems.length === 0) return;
       event.preventDefault();
-      const index = Math.max(0, pageItems.findIndex((item) => item.id === selectedId));
+      const index = Math.max(0, pageItems.findIndex((item) => item.id === selected?.id));
       const nextIndex = event.key === "j"
         ? Math.min(pageItems.length - 1, index + 1)
         : Math.max(0, index - 1);
       setSelectedId(pageItems[nextIndex].id);
+      listScrollRef.current?.querySelector<HTMLButtonElement>(`[data-alert-row="${pageItems[nextIndex].id}"]`)?.focus();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedId, pageItems]);
+  }, [pending, selected?.id, pageItems]);
 
   function applySavedState(item: AlertInboxItem, saved: AlertTriageState) {
-    const displayed = inboxRef.current?.alerts.find(row =>
-      item.group_id ? row.group_id === item.group_id : row.id === item.id,
-    );
-    if (displayed && displayed.group_token !== item.group_token) {
-      // A refreshed page can include new members whose states were outside this decision.
-      void load();
-      return;
-    }
+    const displayed = data?.alerts.find(row =>
+      item.group_id ? row.group_id === item.group_id : row.id === item.id);
+    // A refreshed group may contain members outside the receipt's read window.
+    if (!displayed || displayed.group_token !== item.group_token) return false;
     setData(current => current ? {
       ...current,
       alerts: current.alerts.map(row =>
-        row.id === item.id && row.group_token === item.group_token ? { ...row, state: saved } : row),
+        row.id === displayed.id ? { ...row, state: saved } : row),
     } : current);
+    return true;
   }
 
   async function persistState(
     item: AlertInboxItem,
     status: AlertWorkflowStatus,
     snoozeUntil: string | null = null,
+    undoReceipt?: NonNullable<typeof receipt>,
   ) {
+    if (pending || locked.current || !listScrollRef.current) return;
+    locked.current = true;
     setBusyId(item.id);
+    setActionError(null);
+    let reload = false;
+    const trigger = document.activeElement;
+    if (trigger instanceof HTMLElement && (inspectorRef.current?.contains(trigger) || feedbackRef.current?.contains(trigger))) {
+      feedbackRef.current?.focus();
+    }
     try {
-      const receipt = await applyInboxAlertState(item, { status, snooze_until: snoozeUntil });
-      applySavedState(item, receipt.state);
-      const undo = receipt.undo;
-      if (undo) {
-        const count = receipt.updated;
-        const label = status === "resolved"
-          ? (count > 1 ? (zh ? `已处理本次读取的 ${count} 条` : `Resolved ${count} observed alerts`)
-            : (zh ? "已标记为已处理" : "Marked resolved"))
-          : status === "open" ? (zh ? "已重新打开" : "Reopened")
-            : (zh ? "已稍后提醒" : "Snoozed");
-        toast.success(label, {
-          duration: 8000,
-          action: {
-            label: zh ? "撤销" : "Undo",
-            onClick: async () => {
-              setBusyId(item.id);
-              try {
-                applySavedState(item, await undo());
-              } catch (cause) {
-                toast.error(zh ? `撤销失败：${String(cause)}` : `Undo failed: ${String(cause)}`);
-              } finally {
-                setBusyId(null);
-              }
-            },
-          },
-        });
+      if (undoReceipt?.undo) {
+        const state = await undoReceipt.undo();
+        if (!listScrollRef.current) return;
+        reload = !applySavedState(item, state);
+        if (latestNavigation.current === navigation && latestNavigation.current.queue === undoReceipt.queue && !reload) {
+          setSelectedId(item.id);
+          setPage(undoReceipt.page);
+        }
+        setReceipt({ ...undoReceipt, undo: undefined, message: zh ? `已撤销 ${item.ticker} 的处理` : `Undid action on ${item.ticker}` });
+      } else {
+        const result = await applyInboxAlertState(userId, item, { status, snooze_until: snoozeUntil });
+        if (!listScrollRef.current) return;
+        reload = !applySavedState(item, result.state);
+        const message = status === "resolved"
+          ? (zh ? `已处理 ${item.ticker}（${result.updated} 条）` : `Resolved ${item.ticker} (${result.updated})`)
+          : status === "open" ? (zh ? `已重新打开 ${item.ticker}` : `Reopened ${item.ticker}`)
+            : (zh ? `已将 ${item.ticker} 推迟 4 小时` : `Snoozed ${item.ticker} for 4 hours`);
+        setReceipt({ item, message, undo: result.undo ?? undefined, queue, page: currentPage });
       }
     } catch (cause) {
-      toast.error(zh ? `状态保存失败：${String(cause)}` : `Failed to save state: ${String(cause)}`);
+      const conflict = cause instanceof ApiException && [403, 404, 409, 410, 422].includes(cause.status);
+      if (undoReceipt && conflict) setReceipt(null);
+      reload = conflict;
+      setActionError(undoReceipt
+        ? (zh ? `撤销失败：${String(cause)}` : `Undo failed: ${String(cause)}`)
+        : (zh ? `状态保存失败：${String(cause)}` : `Failed to save state: ${String(cause)}`));
     } finally {
+      locked.current = false;
       setBusyId(null);
+      if (reload) void load();
+    }
+  }
+
+  function rememberResearch(event: React.MouseEvent, item: AlertInboxItem) {
+    if (pending || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const saved: ReturnView = { userId, queue, severity: severityFilter, relevance: relevanceFilter, search,
+      page: currentPage, selectedId: item.id, selectedGroup: item.group_id, loadedPages: loadedPages.current,
+      mainScroll: inspectorRef.current?.closest("main")?.scrollTop ?? 0,
+      listScroll: listScrollRef.current?.scrollTop ?? 0,
+      inspectorScroll: inspectorRef.current?.scrollTop ?? 0 };
+    try {
+      window.sessionStorage.setItem(RETURN_VIEW_KEY, JSON.stringify(saved));
+    } catch {
+      // Navigation still works without browser storage.
     }
   }
 
   function saveView() {
+    if (pending) return;
     try {
-      window.localStorage.setItem(SAVED_VIEW_KEY, JSON.stringify({
+      window.localStorage.setItem(`${SAVED_VIEW_KEY}:${userId}`, JSON.stringify({
         queue,
         severity: severityFilter,
         relevance: relevanceFilter,
+        search,
       }));
       toast.success(zh ? "当前队列视图已保存到此浏览器" : "Queue view saved in this browser");
     } catch {
@@ -285,29 +405,27 @@ export default function AlertWorkbench() {
     (item) => queueFor(item) === "needs_action" && item.relevance === "recommendation",
   ).length ?? 0;
   const newest = data?.alerts.reduce<string | null>((latest, item) => !latest || item.created_at > latest ? item.created_at : latest, null);
-  const hasFilters = severityFilter !== "all" || relevanceFilter !== "all" || !!search;
+  const hasFilters = severityFilter !== "all" || relevanceFilter !== "all" || !!search.trim();
   const stamp = (value: string | null | undefined) => value ? new Date(value).toLocaleString(zh ? "zh-CN" : "en-US", {month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit"}) : "—";
   function clearFilters() { setSeverityFilter("all"); setRelevanceFilter("all"); setSearch(""); setPage(1); }
 
   return (
     <TmScreen className="alerts-workbench font-tm-mono text-tm-fg">
       <WorkbenchHeader
-        eyebrow={zh ? "每日工作流" : "Daily workflow"}
-        title={zh ? "警报" : "Alerts"}
-        subtitle={zh ? "先看变化，再决定如何处理。" : "Review the change, then decide what to do."}
+        {...alertHeading(zh)}
         statuses={[
           { label: zh ? "最新事件" : "Latest event", value: stamp(newest), tone: data?.source_status === "stale" ? "warning" : "default" },
           { label: zh ? "队列更新" : "Inbox fetched", value: stamp(data?.as_of) },
         ]}
         action={(
-          <TmButton variant="secondary" loading={loading} loadingLabel={zh ? "刷新中" : "Refreshing"} onClick={() => void load()}>
+          <TmButton variant="secondary" disabled={pending || busyId !== null} loading={loading} loadingLabel={zh ? "刷新中" : "Refreshing"} onClick={() => void load()}>
             <RefreshCw className="h-3 w-3" /> {zh ? "刷新" : "Refresh"}
           </TmButton>
         )}
       />
 
       <DecisionStrip
-        headline={<span className="inline-flex items-center gap-2"><AlertTriangle className={`h-5 w-5 ${needsAction > 0 ? "text-tm-warn" : "text-tm-muted"}`} />{data ? (zh ? `${needsAction} 组待复核` : `${needsAction} to review`) : (zh ? "正在读取警报" : "Loading alerts")}</span>}
+        headline={<span className="inline-flex items-center gap-2"><AlertTriangle className={`h-5 w-5 ${needsAction > 0 ? "text-tm-warn" : "text-tm-muted"}`} />{data ? (zh ? `${needsAction} 组待复核` : `${needsAction} to review`) : authRequired ? (zh ? "登录后查看队列" : "Sign in to view queues") : error ? (zh ? "警报暂不可用" : "Alerts unavailable") : (zh ? "正在读取警报" : "Loading alerts")}</span>}
         description={data?.source_status === "stale"
           ? (zh ? "最新事件已超过 24 小时，以下为历史记录，并非今日新增。" : "Latest event is over 24 hours old. These are historical records, not new alerts today.")
           : data?.source_status === "empty" ? (zh ? "尚无事件记录，不能据此判断没有风险。" : "No events recorded yet; this does not establish an absence of risk.")
@@ -320,7 +438,7 @@ export default function AlertWorkbench() {
         action={<TmLinkButton href="/methodology#alerts" variant="secondary" size="md">{zh ? "规则与阈值" : "Rules & thresholds"}</TmLinkButton>}
       />
 
-      <EventInbox />
+      <EventInbox userId={userId} />
       <div className="alerts-body">
         <div className="alerts-grid">
           <aside className="alerts-filters border-r border-tm-rule bg-tm-bg-2 p-3" aria-label={zh ? "警报队列与筛选" : "Alert queues and filters"}>
@@ -345,12 +463,12 @@ export default function AlertWorkbench() {
               })}
             </nav>
 
-            <div className="mt-4 space-y-4 border-t border-tm-rule pt-4">
+            {!pending ? <div className="mt-4 space-y-4 border-t border-tm-rule pt-4">
                 <TmSelect
                   label={zh ? "严重性" : "Severity"}
                   value={severityFilter}
                   onChange={value => {setSeverityFilter(value as SeverityFilter);setPage(1);}}
-                  options={(["all", "critical", "warning", "info"] as SeverityFilter[]).map((value) => ({
+                  options={SEVERITIES.map((value) => ({
                     value,
                     label: value === "all" ? (zh ? "全部" : "All") : severityLabel(value, locale),
                   }))}
@@ -359,16 +477,16 @@ export default function AlertWorkbench() {
                   label={zh ? "关联对象" : "Relevance"}
                   value={relevanceFilter}
                   onChange={value => {setRelevanceFilter(value as RelevanceFilter);setPage(1);}}
-                  options={(["all", "position", "recommendation", "watchlist", "market", "record"] as RelevanceFilter[]).map((value) => ({
+                  options={RELEVANCES.map((value) => ({
                     value,
                     label: value === "all" ? (zh ? "全部关联" : "All relevance") : relevanceLabel(value, locale),
                   }))}
                 />
-            </div>
+            </div> : null}
 
             <div className="mt-5 border-t border-tm-rule px-2 pt-3 text-xs leading-5 text-tm-muted">
               {hasFilters ? <TmButton variant="ghost" size="sm" onClick={clearFilters} className="w-full">{zh ? "清除筛选" : "Clear filters"}</TmButton> : null}
-              <TmButton variant="secondary" size="sm" onClick={saveView} className="mt-3 w-full">
+              <TmButton variant="secondary" size="sm" disabled={pending} onClick={saveView} className="mt-3 w-full">
                 {zh ? "保存当前视图" : "Save view"}
               </TmButton>
               <p className="mt-2">{zh ? "仅保存到此浏览器" : "Saved only in this browser"}</p>
@@ -381,12 +499,14 @@ export default function AlertWorkbench() {
               <span className="font-semibold text-tm-fg">{queueLabel(queue, zh)} · {data ? visible.length : "—"}</span>
               <TmInput aria-label={zh ? "搜索警报" : "Search alerts"} placeholder={zh ? "搜索标的或变化" : "Search ticker or change"} value={search} onChange={value=>{setSearch(value);setPage(1);}} className="w-56 max-w-full" />
             </div>
-            <div className="flex min-h-7 shrink-0 items-center justify-between gap-3 border-b border-tm-rule px-4 text-xs text-tm-muted"><span>{zh ? "按决策优先级排序" : "Ranked by decision priority"}</span><span>{zh ? "选择一条，右侧查看与处理" : "Select to inspect and act"}</span></div>
-            <div ref={listScrollRef} className="alerts-list-scroll">
-            {error && data ? (
+            <div className="flex min-h-7 shrink-0 items-center justify-between gap-3 border-b border-tm-rule px-4 text-xs text-tm-muted"><span>{zh ? "按决策优先级排序" : "Ranked by decision priority"}</span><span>{zh ? "选择一条，查看详情并处理" : "Select to inspect and act"}</span></div>
+            <div ref={listScrollRef} aria-busy={loading} className="alerts-list-scroll">
+            {loadFailure && data ? (
               <div role="alert" className="flex items-center justify-between gap-3 border-b border-tm-neg/50 bg-tm-neg/5 px-4 py-2 text-xs">
-                <span className="text-tm-neg">{zh ? "刷新失败，显示上次可用队列。" : "Refresh failed; showing the last available queue."}</span>
-                <TmButton type="button" onClick={() => void load()} variant="danger" size="xs">
+                <span className="text-tm-neg">{loadFailure.offset > 0
+                  ? (zh ? "更早的警报加载失败。" : "Earlier alerts failed to load.")
+                  : (zh ? "刷新失败，显示上次可用队列。" : "Refresh failed; showing the last available queue.")}</span>
+                <TmButton type="button" onClick={() => void load(loadFailure.offset)} disabled={busyId !== null} variant="danger" size="xs">
                   {zh ? "重试" : "Retry"}
                 </TmButton>
               </div>
@@ -399,7 +519,7 @@ export default function AlertWorkbench() {
                   <p className="mt-2 text-xs leading-5 text-tm-muted">
                     {zh ? "持仓、今日候选、关注列表与处理状态都属于你的账户上下文。" : "Positions, picks, watchlists, and triage state belong to your account context."}
                   </p>
-                  <TmLinkButton href="/login" variant="primary" size="sm" className="mt-4">
+                  <TmLinkButton href="/signin?callbackUrl=%2Falerts" variant="primary" size="sm" className="mt-4">
                     {zh ? "前往登录" : "Sign in"}
                   </TmLinkButton>
                 </div>
@@ -426,10 +546,10 @@ export default function AlertWorkbench() {
                 title={hasFilters ? (zh ? "没有符合筛选条件的警报" : "No alerts match your filters") : queue === "needs_action"
                   ? (zh ? "当前没有需要立即处理的警报" : "Nothing needs immediate action")
                   : (zh ? "这个队列目前为空" : "This queue is empty")}
-                description={zh
-                  ? "更改筛选条件或刷新队列以检查新变化。"
-                  : "Change the filters or refresh the queue to check for new changes."}
-                action={{
+                description={data.next_offset != null
+                  ? (zh ? "已载入的警报中没有匹配项，可以继续加载更早的警报。" : "No matches among loaded alerts. You can load earlier alerts.")
+                  : (zh ? "更改筛选条件或刷新队列以检查新变化。" : "Change the filters or refresh the queue to check for new changes.")}
+                action={loading ? undefined : {
                   label: hasFilters ? (zh ? "清除筛选" : "Clear filters") : (zh ? "刷新队列" : "Refresh queue"),
                   onClick: hasFilters ? clearFilters : () => void load(),
                   variant: "secondary",
@@ -443,10 +563,16 @@ export default function AlertWorkbench() {
                   return (
                     <TmRowButton
                       key={item.group_id ?? item.id}
-                      data-alert-row
+                      data-alert-row={item.id}
                       aria-pressed={active}
                       aria-controls="alert-inspector"
-                      onClick={() => setSelectedId(item.id)}
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        if (window.matchMedia("(max-width: 1279px)").matches) {
+                          inspectorRef.current?.focus({ preventScroll: true });
+                          inspectorRef.current?.scrollIntoView({ block: "start" });
+                        }
+                      }}
                       className={`alerts-inbox-row w-full border-l-2 px-4 py-3 text-left transition-colors ${active ? "border-tm-accent bg-tm-accent-soft" : "border-transparent hover:bg-tm-bg-2"}`}
                     >
                       <div className="flex flex-wrap items-center gap-2"><span className="min-w-16 font-semibold text-lg">{item.ticker}</span><span className={`border px-1.5 py-0.5 text-xs ${SEVERITY_CLASS[item.severity]}`}>{severityLabel(item.severity, locale)}</span><span className="text-xs text-tm-muted">{alertTypeLabel(item, locale)}</span>{(item.occurrences ?? 1) > 1 ? <span className="border border-tm-rule px-1.5 py-0.5 text-xs text-tm-fg-2" title={zh ? `同一标的同类警报在美东同一天出现 ${item.occurrences} 次，已合并显示` : `${item.occurrences} same-type alerts for this ticker on one New York date, shown as one`}>{zh ? `同日 ${item.occurrences} 次` : `${item.occurrences}× that day`}</span> : null}<time dateTime={item.created_at} className="ml-auto shrink-0 text-xs tabular-nums text-tm-muted">{stamp(item.created_at)} · {relativeTime(item.created_at, locale)}</time></div>
@@ -460,7 +586,7 @@ export default function AlertWorkbench() {
             </div>
             {data?.next_offset != null ? (
               <div className="flex justify-end border-t border-tm-rule px-3 py-2">
-                <TmButton size="xs" variant="secondary" loading={loading} onClick={() => void load(data.next_offset ?? 0)}>
+                <TmButton size="xs" variant="secondary" disabled={busyId !== null} loading={loading} onClick={() => void load(data.next_offset ?? 0)}>
                   {zh ? "加载更早的警报组" : "Load older alert groups"}
                 </TmButton>
               </div>
@@ -468,7 +594,17 @@ export default function AlertWorkbench() {
             <TmPagination page={currentPage} pageSize={pageSize} totalItems={visible.length} pageSizeOptions={[5]} onPageChange={setPage} onPageSizeChange={()=>{}} disabled={!data || authRequired} labels={{navigation:zh ? "警报分页" : "Alert pagination",previous:zh ? "上一页" : "Previous",previousAriaLabel:zh ? "上一页警报" : "Previous alerts",next:zh ? "下一页" : "Next",nextAriaLabel:zh ? "下一页警报" : "Next alerts",page:(current,total)=>`${current} / ${total}`,pageSize:zh ? "每页" : "Per page",total:total=>zh ? `共 ${total} 组 · 每页 5 组` : `${total} groups · 5 per page`}} className="shrink-0" />
           </section>
 
-          <aside ref={inspectorRef} id="alert-inspector" className="alerts-inspector min-w-0 bg-tm-bg-2" aria-label={zh ? "警报详情" : "Alert details"}>
+          <aside ref={inspectorRef} tabIndex={-1} id="alert-inspector" className="alerts-inspector min-w-0 bg-tm-bg-2" aria-label={zh ? "警报详情" : "Alert details"}>
+            <div ref={feedbackRef} role="group" tabIndex={-1} aria-label={zh ? "警报处理反馈" : "Alert action feedback"} className={receipt || actionError || busyId !== null ? "sticky top-0 z-10 border-b border-tm-rule bg-tm-bg-2 px-4 py-2 text-xs" : undefined}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span role="status">{busyId !== null ? (zh ? "正在保存处理结果…" : "Saving alert action…") : receipt?.message}</span>
+                {receipt?.undo ? <TmButton variant="secondary" size="sm" disabled={loading || busyId !== null}
+                  onClick={() => void persistState(receipt.item, receipt.item.state.status, null, receipt)}>
+                  {zh ? "撤销" : "Undo"}
+                </TmButton> : null}
+              </div>
+              {actionError ? <p role="alert" className="break-words text-tm-neg">{actionError}</p> : null}
+            </div>
             {!selected ? (
               <div className="flex h-full items-center justify-center p-6 text-center text-xs text-tm-muted">
                 {zh ? "选择一条警报查看证据和关联对象。" : "Select an alert to inspect its evidence and linked objects."}
@@ -484,11 +620,11 @@ export default function AlertWorkbench() {
                 <section className="border-b border-tm-rule px-4 py-3">
                   <p className="text-sm leading-6 text-tm-fg">{changeSummary(selected,locale)}</p>
                   <div className="mt-3 grid grid-cols-2 gap-2">
-                    <TmButton disabled={busyId !== null} loading={busyId === selected.id} onClick={()=>void persistState(selected,selected.state.status === "resolved" ? "open" : "resolved")} className="col-span-2">
+                    <TmButton disabled={loading || busyId !== null} loading={busyId === selected.id} onClick={()=>void persistState(selected,selected.state.status === "resolved" ? "open" : "resolved")} className="col-span-2">
                       <CheckCircle2 className="h-3.5 w-3.5" />{selected.state.status === "resolved" ? (zh ? "重新打开" : "Reopen alert") : (selected.occurrences ?? 1) > 1 ? (zh ? `一并处理本组 ${selected.occurrences} 条` : `Resolve all ${selected.occurrences} in group`) : (zh ? "标记已处理" : "Mark resolved")}
                     </TmButton>
-                    <TmButton disabled={busyId !== null} onClick={()=>void persistState(selected,"snoozed",new Date(Date.now()+4*3600_000).toISOString())} variant="secondary" size="sm"><Clock3 className="h-3 w-3" />{zh ? "稍后 4 小时" : "Snooze 4h"}</TmButton>
-                    <TmLinkButton href={`/stock/${selected.ticker}#news`} variant="secondary" size="sm"><ExternalLink className="h-3 w-3" />{zh ? "打开研究" : "Research"}</TmLinkButton>
+                    <TmButton disabled={loading || busyId !== null} onClick={()=>void persistState(selected,"snoozed",new Date(Date.now()+4*3600_000).toISOString())} variant="secondary" size="sm"><Clock3 className="h-3 w-3" />{zh ? "稍后 4 小时" : "Snooze 4h"}</TmButton>
+                    <div ref={researchRef} className="min-w-0"><TmLinkButton href={alertStockHref(selected.ticker)} onClick={event => rememberResearch(event, selected)} variant="secondary" size="sm" className="w-full"><ExternalLink className="h-3 w-3" />{zh ? "打开研究" : "Research"}</TmLinkButton></div>
                   </div>
                   <AlertGroupReadWindow item={selected} locale={locale} formatTime={stamp} />
                 </section>

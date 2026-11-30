@@ -51,7 +51,7 @@ export interface TmRowButtonProps extends ButtonHTMLAttributes<HTMLButtonElement
 
 const VARIANTS: Record<Variant, string> = {
   primary:
-    "bg-tm-accent text-tm-bg hover:opacity-90 disabled:bg-tm-bg-3 disabled:text-tm-muted disabled:cursor-progress",
+    "bg-tm-accent text-tm-bg hover:opacity-90 disabled:bg-tm-bg-3 disabled:text-tm-muted",
   secondary:
     "border border-tm-rule bg-tm-bg text-tm-fg-2 hover:border-tm-rule-2 hover:bg-tm-bg-2 hover:text-tm-fg disabled:text-tm-muted",
   ghost:
@@ -73,7 +73,7 @@ const ICON_BUTTON_SIZES: Record<Size, string> = {
 };
 
 const BUTTON_BASE =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap font-tm-mono font-semibold tracking-[0.06em] transition-colors disabled:cursor-not-allowed disabled:opacity-60";
+  "tm-press inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap font-tm-mono font-semibold tracking-[0.06em] transition-colors disabled:cursor-not-allowed disabled:opacity-60";
 
 function buttonClassName(
   variant: Variant,
