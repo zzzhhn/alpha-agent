@@ -71,7 +71,15 @@ function sameQuery(a: PicksQuery, b: PicksQuery) {
 
 export default function PicksBrowser(props: PicksBrowserProps) {
   const { userId, pending } = useWorkflowUser();
-  return <PicksBrowserView key={userId === null ? String(pending) : `user:${userId}`} {...props} userId={userId} pending={pending} />;
+  const [account, setAccount] = useState<{ owner: string | null | undefined; generation: number }>({
+    owner: undefined, generation: 0,
+  });
+  // The first session response adds account controls to the public board.
+  // Only an actual change of owner should discard the board and its drafts.
+  if (!pending && account.owner !== userId) {
+    setAccount({ owner: userId, generation: account.generation + (account.owner === undefined ? 0 : 1) });
+  }
+  return <PicksBrowserView key={account.generation} {...props} userId={userId} pending={pending} />;
 }
 
 function PicksBrowserView({
@@ -103,6 +111,7 @@ function PicksBrowserView({
   const paginationRef = useRef(pagination);
   paginationRef.current = pagination;
   const restoreRef = useRef<SavedView | null>(null);
+  const editedView = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const [viewReady, setViewReady] = useState(false);
   const entry = picksEntryHref(initialMode, initialSide);
@@ -196,6 +205,11 @@ function PicksBrowserView({
 
   useEffect(() => {
     if (pending) return;
+    if (editedView.current) {
+      clearPicksView();
+      setViewReady(true);
+      return;
+    }
     const saved: SavedView | null = restoreRef.current ?? loadPicksView(userId);
     if (saved && (saved.entry ?? "/picks") === entry) {
       clearPicksView();
@@ -250,11 +264,13 @@ function PicksBrowserView({
   }, [viewReady, requestedSearch, factorMode, side, runSearch, initialData.stale]);
 
   const onModeToggle = useCallback(() => {
+    editedView.current = true;
     setLinkedMode(undefined);
     setFactorMode(factorMode === "short" ? "long" : "short");
   }, [factorMode, setFactorMode]);
 
   const onSideToggle = useCallback(() => {
+    editedView.current = true;
     setSide((s) => (s === "long" ? "short" : "long"));
   }, []);
 
@@ -606,7 +622,7 @@ function PicksBrowserView({
               <TmInput
                 aria-label={copy.placeholder}
                 value={search}
-                onChange={setSearch}
+                onChange={(value) => { editedView.current = true; setSearch(value); }}
                 placeholder={copy.placeholder}
                 maxLength={12}
                 fieldSize="sm"
@@ -641,8 +657,8 @@ function PicksBrowserView({
                 onResearchOpen={card => setRecords({ card })}
                 pending={queryPending}
                 isWatched={isWatched}
-                simPositions={simPositions}
-                cash={paperCash}
+                simPositions={userId ? simPositions : undefined}
+                cash={userId ? paperCash : undefined}
                 onOrderPlaced={loadSimPositions}
                 ranked={data.ranked && !resultQuery.search}
                 side={resultQuery.side}

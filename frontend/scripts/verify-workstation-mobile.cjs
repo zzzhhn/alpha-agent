@@ -151,9 +151,32 @@ async function checkNavigation(page, guide) {
   await dialog.waitFor({ state: "hidden" });
 }
 
+async function checkDelayedSession(page) {
+  let release;
+  const waiting = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/auth/session", async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await open(page, "/picks");
+    const input = page.getByRole("textbox", { name: /Search.*NVDA/ });
+    await input.fill("NVDA");
+    const filtered = page.waitForResponse((r) =>
+      new URL(r.url()).pathname === "/api/picks/lean" && r.url().includes("NVDA"));
+    release();
+    await filtered;
+    assert.equal(await input.inputValue(), "NVDA", "Session resolution preserves an active search");
+  } finally {
+    release();
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
+    await withPage(browser, { width: 390, height: 844 }, checkDelayedSession);
+    console.log("PASS search started before session resolution");
     for (const [width, height] of [[320, 568], [390, 844], [1440, 900]]) {
       await withPage(browser, { width, height }, async (page) => {
         await checkHeader(page);
