@@ -1,4 +1,4 @@
-import type { BrainAlpha, BrainMiningRun, BrainSubmitResult } from "@/lib/api/brain";
+import type { BrainAlpha, BrainMiningRun, BrainSubmitResult, MineStatus } from "@/lib/api/brain";
 import type { Locale } from "@/lib/i18n";
 
 /** Localize recognized diagnostics only; preserve the original for unknown text. */
@@ -122,4 +122,29 @@ export function runFailureAction(run: BrainMiningRun, zh: boolean): string {
   return zh
     ? "本轮未正常完成。请先查看运行诊断，再决定是否载入参数重试。"
     : "The run did not finish normally. Check Run diagnostics before reusing its settings.";
+}
+
+export function miningBudget(simulations: string, generationPool: string) {
+  const n = Number(simulations);
+  const pool = Number(generationPool);
+  if (!/^\d+$/.test(simulations.trim()) || !Number.isInteger(n) || n < 1 || n > 30) return null;
+  if (!/^\d+$/.test(generationPool.trim()) || !Number.isInteger(pool) || pool < n || pool > 60) return null;
+  return { n, pool };
+}
+
+export function trackedMiningRunStatus(
+  runId: number | null | undefined,
+  status: Pick<MineStatus, "run">,
+) {
+  const run = status.run;
+  if (runId == null || run?.id !== runId) return "unknown";
+  switch (run.status) {
+    case "queued":
+    case "running":
+    case "completed":
+    case "failed":
+      return run.status;
+    default:
+      return "unknown";
+  }
 }

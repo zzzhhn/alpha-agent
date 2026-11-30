@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { RatingCard } from "@/lib/api/picks";
 import PicksTable from "../PicksTable";
 import { PicksEvidenceDetails } from "../PicksEvidenceDialog";
+import { picksStockHref } from "@/components/stock/stock-navigation";
+import PicksCards from "../PicksCards";
 
 const card: RatingCard = {
   ticker: "TEST", rating: "HOLD", confidence: null, agreement: null,
@@ -33,6 +35,17 @@ describe("candidate browsing", () => {
     expect(html).not.toContain("50%");
     expect(html).not.toContain(">0%</");
     expect(html).toContain("历史一致度不代表未来胜率或收益");
+  });
+
+  it("carries the source board on desktop and compact detail links", () => {
+    const stockHref = (ticker: string) => picksStockHref(ticker, "long", "short");
+    const expected = "/stock/TEST?from=picks&amp;mode=long&amp;side=short";
+    const table = renderToStaticMarkup(<PicksTable picks={[card]} stockHref={stockHref} />);
+    expect(table).toContain(`href="${expected}"`);
+    const compact = renderToStaticMarkup(
+      <PicksCards picks={[card]} stockHref={stockHref} ranked={false} ordersDisabled onEvidenceOpen={() => {}} />,
+    );
+    expect(compact.split(`href="${expected}"`)).toHaveLength(3);
   });
 
   it("does not treat legacy unknown sample counts as reliable evidence", () => {

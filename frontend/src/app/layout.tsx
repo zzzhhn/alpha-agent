@@ -37,6 +37,10 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${jetbrainsMono.variable} ${interTight.variable}`}
     >
+      <head>
+        {/* Apply an existing local preference before the first visible frame. */}
+        <script dangerouslySetInnerHTML={{ __html: 'try{if(localStorage.getItem("alphacore-theme")==="light")document.documentElement.dataset.theme="light"}catch{}' }} />
+      </head>
       <body className="font-sans antialiased">
         <SessionProvider>{children}</SessionProvider>
       </body>

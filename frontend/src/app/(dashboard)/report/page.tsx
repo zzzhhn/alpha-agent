@@ -2,7 +2,7 @@
 
 /** Report composer → current-run verdict and equity → optional comparison / diagnostics. */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ResponsiveContainer,
   LineChart,
@@ -75,6 +75,7 @@ import {
   signalIcTimeseries,
 } from "@/lib/api";
 import type {
+  FactorBacktestRequest,
   FactorBacktestResponse,
   SignalSpec,
   SignalTodayResponse,
@@ -87,6 +88,7 @@ interface FactorReport {
   readonly expression: string;
   readonly intuition: string;
   readonly backtest: FactorBacktestResponse;
+  readonly request: FactorBacktestRequest;
   readonly today: SignalTodayResponse;
   readonly exposure: ExposureResponse;
   readonly icTs: ICTimeseriesResponse;
@@ -146,12 +148,7 @@ function clipHypothesis(s: string): string {
   return s.slice(0, MAX_HYPOTHESIS_CHARS - 1) + "…";
 }
 
-async function fetchAll(
-  name: string,
-  expression: string,
-  hypothesis: string,
-  cfg: ReportConfig,
-) {
+function reportBacktestRequest(name: string, expression: string, hypothesis: string, config: ReportConfig): FactorBacktestRequest {
   const spec: SignalSpec = {
     name: name || "factor",
     hypothesis: clipHypothesis(hypothesis || expression),
@@ -161,22 +158,25 @@ async function fetchAll(
     universe: "SP500",
     justification: "tear sheet generation",
   };
-  return Promise.all([
-    runFactorBacktest({
-      spec,
-      train_ratio: 0.7,
-      direction: cfg.direction,
-      top_pct: 0.30,
-      bottom_pct: 0.30,
-      transaction_cost_bps: cfg.transactionCostBps,
-      neutralize: cfg.neutralize,
-      benchmark_ticker: cfg.benchmarkTicker,
-    }),
-    signalToday(spec, 10, cfg.neutralize),
-    signalExposure(spec, 10, cfg.neutralize),
-    // IC timeseries folded in from the merged /signal page (252d window).
-    signalIcTimeseries(spec, 252, cfg.neutralize),
-  ]);
+  return {
+    spec,
+    train_ratio: 0.7,
+    direction: config.direction,
+    top_pct: 0.30,
+    bottom_pct: 0.30,
+    transaction_cost_bps: config.transactionCostBps,
+    neutralize: config.neutralize,
+    benchmark_ticker: config.benchmarkTicker,
+  };
+}
+
+function savedReportConfig(entry: ZooEntry, fallback: ReportConfig): ReportConfig {
+  return {
+    direction: entry.direction ?? fallback.direction,
+    neutralize: entry.neutralize ?? fallback.neutralize,
+    benchmarkTicker: entry.benchmarkTicker ?? fallback.benchmarkTicker,
+    transactionCostBps: entry.transactionCostBps ?? fallback.transactionCostBps,
+  };
 }
 
 export default function ReportPage() {
@@ -184,18 +184,19 @@ export default function ReportPage() {
   const [factorName, setFactorName] = useState<string>("");
   const [expr, setExpr] = useState<string>("");
   const [intuition, setIntuition] = useState<string>("");
-  const [running, setRunning] = useState(false);
+  const [pending, setPending] = useState<{ name: string; slot: "primary" | "compare" } | null>(null);
+  const runLock = useRef(false);
+  const running = pending !== null;
+  const [exporting, setExporting] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const exportLock = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [primary, setPrimary] = useState<FactorReport | null>(null);
   const [compare, setCompare] = useState<FactorReport | null>(null);
   const [zoo, setZoo] = useState<readonly ZooEntry[]>([]);
-  // #4c: seed direction from localStorage (lazy init) so the user's last
-  // choice is reused on the next run. SSR-safe: readPersistedDirection
-  // returns null on the server, falling back to the default.
-  const [config, setConfig] = useState<ReportConfig>(() => ({
-    ...DEFAULT_REPORT_CONFIG,
-    direction: readPersistedDirection() ?? DEFAULT_REPORT_CONFIG.direction,
-  }));
+  const [config, setConfig] = useState(DEFAULT_REPORT_CONFIG);
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  const preferencesRestored = useRef(false);
   // #4d: name of the example staged (loaded but not yet run). Highlights
   // its row in the list and the Run button; cleared once a report runs or
   // the user edits the expression by hand.
@@ -205,20 +206,6 @@ export default function ReportPage() {
   const [deepOpen, setDeepOpen] = useState(false);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [compareDetailsOpen, setCompareDetailsOpen] = useState(false);
-
-  useEffect(() => {
-    seedZooIfFirstRun();
-    setZoo(listZoo());
-    // Client-only: re-sync direction from storage in case lazy init ran
-    // before hydration with a server default.
-    const stored = readPersistedDirection();
-    if (stored) setConfig((c) => ({ ...c, direction: stored }));
-  }, []);
-
-  // #4c: persist DIRECTION whenever it changes.
-  useEffect(() => {
-    persistDirection(config.direction);
-  }, [config.direction]);
 
   // generate accepts hypothesis (short, ≤200 chars, sent to backend)
   // and an optional intuitionForCover (display-only, can be longer).
@@ -233,19 +220,27 @@ export default function ReportPage() {
       intuitionForCover?: string,
       requestedConfig: ReportConfig = config,
     ) => {
+      if (runLock.current) return;
       const costError = researchNumberError("transactionCostBps", requestedConfig.transactionCostBps, locale);
       if (costError) { setError(costError); return; }
-      setRunning(true);
+      runLock.current = true;
+      setPending({ name, slot });
       setError(null);
       try {
-        const [bt, td, ex, ic] = await fetchAll(name, expression, hypothesis, requestedConfig);
+        const request = reportBacktestRequest(name, expression, hypothesis, requestedConfig);
+        const [bt, td, ex, ic] = await Promise.all([
+          runFactorBacktest(request),
+          signalToday(request.spec, 10, requestedConfig.neutralize),
+          signalExposure(request.spec, 10, requestedConfig.neutralize),
+          signalIcTimeseries(request.spec, 252, requestedConfig.neutralize),
+        ]);
         if (bt.error || td.error || ex.error || ic.error || !bt.data || !td.data || !ex.data || !ic.data) {
           setError(bt.error ?? td.error ?? ex.error ?? ic.error ?? "Missing report evidence");
           return;
         }
         const built: FactorReport = {
           name, expression, intuition: intuitionForCover ?? hypothesis,
-          backtest: bt.data, today: td.data, exposure: ex.data, icTs: ic.data,
+          request, backtest: bt.data, today: td.data, exposure: ex.data, icTs: ic.data,
           config: { ...requestedConfig }, generatedAt: new Date().toISOString(),
         };
         if (slot === "primary") {
@@ -259,7 +254,8 @@ export default function ReportPage() {
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
-        setRunning(false);
+        runLock.current = false;
+        setPending(null);
       }
     },
     [config, locale],
@@ -267,13 +263,25 @@ export default function ReportPage() {
 
   // P6.D — read /factors zoo handoff (if any) and auto-generate.
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (preferencesRestored.current) return;
+    preferencesRestored.current = true;
+    seedZooIfFirstRun();
+    setZoo(listZoo());
+    const initialConfig = {
+      ...DEFAULT_REPORT_CONFIG,
+      direction: readPersistedDirection() ?? DEFAULT_REPORT_CONFIG.direction,
+    };
+    setConfig(initialConfig);
+    setPreferencesReady(true);
+
     try {
       const raw = window.sessionStorage.getItem(REPORT_PREFILL_KEY);
       if (!raw) return;
       window.sessionStorage.removeItem(REPORT_PREFILL_KEY);
       const e = JSON.parse(raw) as ZooEntry;
-      if (!e?.expression) return;
+      if (typeof e?.expression !== "string" || !e.expression.trim()) return;
+      const requestedConfig = savedReportConfig(e, initialConfig);
+      setConfig(requestedConfig);
       setFactorName(e.name);
       setExpr(e.expression);
       setIntuition(e.intuition ?? "");
@@ -283,12 +291,16 @@ export default function ReportPage() {
         e.hypothesis ?? "",
         "primary",
         e.intuition ?? e.hypothesis ?? "",
+        requestedConfig,
       );
     } catch {
       /* malformed handoff — ignore */
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [generate]);
+
+  useEffect(() => {
+    if (preferencesReady) persistDirection(config.direction);
+  }, [config.direction, preferencesReady]);
 
   // Source selection loads a draft; only Generate computes evidence.
   // Preserve the existing fixed 30% sleeves, not the fixtures' historical returns.
@@ -329,23 +341,49 @@ export default function ReportPage() {
     setIntuition(entry.intuition ?? entry.hypothesis ?? "");
     setStagedExample(null);
     setStagedZoo(entry);
+    setConfig((current) => savedReportConfig(entry, current));
     setStagedName(entry.name);
   }
 
-  function loadZooEntry(e: ZooEntry, slot: "primary" | "compare") {
-    if (slot === "primary") {
-      setFactorName(e.name);
-      setExpr(e.expression);
-      setIntuition(e.intuition ?? "");
+  function compareZooEntry(entry: ZooEntry) {
+    if (!primary) return;
+    void generate(entry.name, entry.expression, entry.hypothesis ?? "", "compare", entry.intuition ?? entry.hypothesis ?? "", primary.config);
+  }
+
+  async function exportHtml() {
+    if (!primary || exportLock.current) return;
+    exportLock.current = true;
+    setExporting(true);
+    setExportFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/v1/factor/backtest/export?factor_name=${encodeURIComponent(primary.name)}&lang=${locale}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ ...primary.request, include_breakdown: false }),
+        },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${primary.name}_tearsheet.html`;
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      setExportFeedback({ ok: true, message: locale === "zh" ? `${primary.name} 的下载已发起。` : `Download started for ${primary.name}.` });
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "";
+      setExportFeedback({ ok: false, message: locale === "zh" ? `无法导出 ${primary.name}，请重试。${detail ? `（${detail}）` : ""}` : `Could not export ${primary.name}. Retry the download.${detail ? ` (${detail})` : ""}` });
+    } finally {
+      exportLock.current = false;
+      setExporting(false);
     }
-    void generate(
-      e.name,
-      e.expression,
-      e.hypothesis ?? "",
-      slot,
-      e.intuition ?? e.hypothesis ?? "",
-      slot === "compare" && primary ? primary.config : config,
-    );
   }
 
   function runCustom() {
@@ -368,7 +406,7 @@ export default function ReportPage() {
   const draftDirty = isReportDraftDirty(factorName, expr, config, primary);
 
   return (
-    <TmScreen>
+    <TmScreen className="[&>*]:shrink-0">
       <WorkbenchHeader
         eyebrow={locale === "zh" ? "研究 · 证据报告" : "Research · Evidence report"}
         title={locale === "zh" ? "报告" : "Report"}
@@ -426,7 +464,7 @@ export default function ReportPage() {
           <TmButton
             variant="ghost"
             onClick={() => window.print()}
-            className="-my-1 px-2"
+            className="px-2"
           >
             {t(locale, "report.exportPdf")}
           </TmButton>
@@ -434,56 +472,22 @@ export default function ReportPage() {
         {primary && (
           <TmButton
             variant="ghost"
-            onClick={async () => {
-              // B6 (2026-05-19): self-contained HTML tearsheet download.
-              // Export the displayed report's immutable inputs, not a new draft.
-              // streamed HTML body, trigger browser save dialog. Works
-              // offline once the user has Chart.js cached.
-              const res = await fetch(
-                `/api/v1/factor/backtest/export?factor_name=${encodeURIComponent(primary.name)}&lang=${locale}`,
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  credentials: "include",
-                  body: JSON.stringify({
-                    spec: {
-                      name: primary.name,
-                      hypothesis: primary.name,
-                      expression: primary.expression,
-                      operators_used: [...extractOps(primary.expression)],
-                      lookback: 12,
-                      universe: "SP500",
-                      justification: "tearsheet export",
-                    },
-                    direction: primary.config.direction,
-                    train_ratio: 0.7,
-                    top_pct: 0.30,
-                    bottom_pct: 0.30,
-                    transaction_cost_bps: primary.config.transactionCostBps,
-                    neutralize: primary.config.neutralize,
-                    benchmark_ticker: primary.config.benchmarkTicker,
-                    include_breakdown: false,
-                  }),
-                },
-              );
-              if (!res.ok) {
-                alert(`Export failed: HTTP ${res.status}`);
-                return;
-              }
-              const blob = await res.blob();
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `${primary.name}_tearsheet.html`;
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
-            className="-my-1 px-2"
+            onClick={() => void exportHtml()}
+            loading={exporting}
+            loadingLabel={locale === "zh" ? "准备下载…" : "Preparing download…"}
+            className="px-2"
           >
             {locale === "zh" ? "下载 HTML" : "Export HTML"}
           </TmButton>
         )}
       </TmSubbar>}
+
+      {exportFeedback && <p role={exportFeedback.ok ? "status" : "alert"} className={`border-b border-tm-rule px-4 py-2 text-xs [overflow-wrap:anywhere] ${exportFeedback.ok ? "text-tm-pos" : "text-tm-neg"}`}>{exportFeedback.message}</p>}
+      {pending && <p role="status" className="border-b border-tm-rule px-4 py-2 text-xs text-tm-muted [overflow-wrap:anywhere]">
+        {pending.slot === "compare"
+          ? (locale === "zh" ? `正在计算对比因子 ${pending.name}，主报告可继续查阅。` : `Calculating comparison for ${pending.name}. The primary report remains available.`)
+          : (locale === "zh" ? `正在生成 ${pending.name} 的报告。` : `Generating the report for ${pending.name}.`)}
+      </p>}
 
       <ReportComposer
         factorName={factorName}
@@ -517,7 +521,7 @@ export default function ReportPage() {
 
       {error && (
         <TmPane title={locale === "zh" ? "报告生成失败" : "Report generation failed"} meta={locale === "zh" ? "输入与已有报告已保留" : "Inputs and previous evidence retained"}>
-          <p role="alert" className="px-4 py-3 font-tm-mono text-xs text-tm-neg">
+          <p role="alert" className="px-4 py-3 font-tm-mono text-xs text-tm-neg [overflow-wrap:anywhere]">
             {error}
           </p>
         </TmPane>
@@ -554,7 +558,7 @@ export default function ReportPage() {
       {primary && <div className="min-w-0">
         <TmDisclosureButton expanded={comparisonOpen} onClick={() => setComparisonOpen((open) => !open)} label={locale === "zh" ? "因子对比" : "Factor comparison"} meta={compare ? primary.name + " / " + compare.name : locale === "zh" ? "可选 · 单独计算第二个因子" : "Optional · computes a second factor"} className="report-chrome" aria-controls="report-comparison" />
         <section id="report-comparison" className={comparisonOpen ? "min-w-0" : "hidden print:block"}>
-          <ReportCompareBar zoo={zoo} examples={FACTOR_EXAMPLES} primaryExpression={primary.expression} compareName={compare?.name ?? null} onCompare={(entry) => loadZooEntry(entry, "compare")} onCompareExample={(example) => void generate(example.name, example.expression, locale === "zh" ? example.hypothesisZh : example.hypothesisEn, "compare", locale === "zh" ? example.hypothesisZh : example.hypothesisEn, primary.config)} onClear={() => setCompare(null)} running={running} />
+          <ReportCompareBar zoo={zoo} examples={FACTOR_EXAMPLES} primaryExpression={primary.expression} compareName={compare?.name ?? null} onCompare={compareZooEntry} onCompareExample={(example) => void generate(example.name, example.expression, locale === "zh" ? example.hypothesisZh : example.hypothesisEn, "compare", locale === "zh" ? example.hypothesisZh : example.hypothesisEn, primary.config)} onClear={() => setCompare(null)} running={running} />
           {compare && <>
             <TmPane title="COMPARE.OVERLAY" meta={primary.name + " / " + compare.name + " · " + primary.backtest.benchmark_ticker}>
               <TmCompareEquityChart factor1Name={primary.name} factor1={primary.backtest.equity_curve} factor2Name={compare.name} factor2={compare.backtest.equity_curve} benchmark={primary.backtest.benchmark_curve} benchmarkTicker={primary.backtest.benchmark_ticker} />

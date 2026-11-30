@@ -272,6 +272,7 @@ export default function FactorsPage() {
           operators_used: [...extractOps(e.expression)],
           lookback: 12,
           hypothesis: e.hypothesis,
+          justification: e.intuition,
           direction: e.direction,
           neutralize: e.neutralize,
           benchmarkTicker: e.benchmarkTicker,
@@ -329,7 +330,9 @@ export default function FactorsPage() {
   const corrError = currentCorrelation?.error;
   const corrEntries = entries.slice(0, MAX_CORRELATION_FACTORS);
 
-  const [zooTransfer, setZooTransfer] = useState<string | null>(null);
+  const [zooTransfer, setZooTransfer] = useState<{ ok: boolean; message: string } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const importLock = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
 
   function downloadZoo() {
@@ -340,17 +343,33 @@ export default function FactorsPage() {
     link.download = `alphacore-factor-zoo-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    setZooTransfer(zh ? `已导出 ${entries.length} 个因子` : `Exported ${entries.length} factors`);
+    setZooTransfer({ ok: true, message: zh ? `已发起 ${entries.length} 个因子的下载` : `Download started for ${entries.length} factors` });
   }
 
   async function uploadZoo(file: File) {
+    if (importLock.current) return;
+    importLock.current = true;
+    setImporting(true);
+    setZooTransfer(null);
     try {
-      const { added, skipped } = importZooJson(await file.text());
-      setEntries(listZoo());
+      const source = await file.text();
+      const known = new Set(listZoo().map((entry) => entry.expression));
+      const { added, skipped } = importZooJson(source);
+      const next = listZoo();
+      const stored = next.filter((entry) => !known.has(entry.expression)).length;
+      setEntries(next);
       setCorrSnapshot(null);
-      setZooTransfer(zh ? `已导入 ${added} 个，跳过 ${skipped} 个（重复或格式不符）` : `Imported ${added}, skipped ${skipped} (duplicate or malformed)`);
+      setZooTransfer({
+        ok: stored === added,
+        message: zh
+          ? `已导入 ${stored} 个，跳过 ${skipped} 个（重复或格式不符）${added > stored ? `，${added - stored} 个未能写入本地库` : ""}`
+          : `Imported ${stored}, skipped ${skipped} (duplicate or malformed)${added > stored ? `, and could not store ${added - stored} in this browser` : ""}`,
+      });
     } catch {
-      setZooTransfer(zh ? "文件不是有效的因子库 JSON，未做任何改动" : "Not a valid factor library JSON; nothing changed");
+      setZooTransfer({ ok: false, message: zh ? "无法读取并导入因子库 JSON，请检查文件与浏览器存储。" : "Could not import the factor library JSON. Check the file and browser storage." });
+    } finally {
+      importLock.current = false;
+      setImporting(false);
     }
   }
 
@@ -421,16 +440,16 @@ export default function FactorsPage() {
           className="min-w-0 !border-b-0 [&_button]:focus-visible:ring-1 [&_button]:focus-visible:ring-inset [&_button]:focus-visible:ring-tm-accent"
         />
         <div className="flex flex-wrap items-center gap-2 px-3 py-1">
-          <TmButton size="sm" variant="secondary" onClick={downloadZoo} disabled={entries.length === 0}
+          <TmButton size="sm" variant="secondary" onClick={downloadZoo} disabled={entries.length === 0 || importing}
             title={zh ? "因子库只存在本浏览器，账户导出不包含它；可在此下载 JSON 备份。" : "The library lives only in this browser and is not part of the account export; download a JSON backup here."}>
             {zh ? "导出 JSON" : "Export JSON"}
           </TmButton>
-          <TmButton size="sm" variant="secondary" onClick={() => importInput.current?.click()}>
+          <TmButton size="sm" variant="secondary" onClick={() => importInput.current?.click()} loading={importing} loadingLabel={zh ? "导入中…" : "Importing…"}>
             {zh ? "导入 JSON" : "Import JSON"}
           </TmButton>
           {/* File pickers have no TM primitive; the visible control is the TmButton above. */}
           <input ref={importInput} type="file" accept="application/json,.json" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadZoo(file); }} />
-          {zooTransfer ? <span role="status" className="text-xs text-tm-muted">{zooTransfer}</span> : null}
+          {zooTransfer ? <span role={zooTransfer.ok ? "status" : "alert"} className={`text-xs ${zooTransfer.ok ? "text-tm-muted" : "text-tm-neg"}`}>{zooTransfer.message}</span> : null}
           <TmButton
             size="sm"
             onClick={() => {

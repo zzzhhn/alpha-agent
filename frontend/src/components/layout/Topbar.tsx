@@ -31,7 +31,7 @@ type Theme = "dark" | "light";
 
 function getStoredTheme(): Theme {
   if (typeof window === "undefined") return "dark";
-  return localStorage.getItem("alphacore-theme") === "light" ? "light" : "dark";
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
 }
 
 function applyTheme(theme: Theme): void {
@@ -52,9 +52,7 @@ export function Topbar() {
   }, []);
 
   const switchTheme = useCallback((next: Theme) => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("alphacore-theme", next);
-    }
+    try { localStorage.setItem("alphacore-theme", next); } catch { /* This tab still applies the preference. */ }
     applyTheme(next);
     setTheme(next);
   }, []);
@@ -100,12 +98,12 @@ export function Topbar() {
           options={[
             {
               value: "light",
-              label: "LT",
+              label: locale === "zh" ? "浅色" : "Light",
               ariaLabel: t(locale, "theme.light" as Parameters<typeof t>[1]),
             },
             {
               value: "dark",
-              label: "DK",
+              label: locale === "zh" ? "深色" : "Dark",
               ariaLabel: t(locale, "theme.dark" as Parameters<typeof t>[1]),
             },
           ]}

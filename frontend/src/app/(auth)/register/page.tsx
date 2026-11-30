@@ -28,6 +28,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [registered, setRegistered] = useState(false);
   const [errorKey, setErrorKey] = useState<Parameters<typeof t>[1] | null>(null);
 
   useEffect(() => {
@@ -36,6 +37,7 @@ export default function RegisterPage() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || registered) return;
     setSubmitting(true);
     setErrorKey(null);
 
@@ -44,68 +46,99 @@ export default function RegisterPage() {
     fd.set("password", password);
     fd.set("confirmPassword", confirmPassword);
 
-    const result = await registerAction(fd);
-    if (!result.ok) {
-      setErrorKey(ERROR_KEY[result.error]);
-      setSubmitting(false);
+    try {
+      const result = await registerAction(fd);
+      if (!result.ok) {
+        setErrorKey(ERROR_KEY[result.error]);
+        return;
+      }
+    } catch {
+      setErrorKey("register.error_server");
       return;
+    } finally {
+      setSubmitting(false);
     }
-    // Registered: log straight in. signIn handles the redirect to /picks.
-    await signIn("credentials", { email, password, callbackUrl: "/picks" });
+
+    setRegistered(true);
+    setPassword("");
+    setConfirmPassword("");
+    try {
+      const result = await signIn("credentials", { email, password, redirectTo: "/picks", redirect: false });
+      if (result?.ok && result.url) window.location.assign(result.url);
+      else setErrorKey("signin.error_default");
+    } catch {
+      setErrorKey("signin.error_default");
+    }
   };
 
   return (
-    <div className="mx-auto mt-24 max-w-sm rounded border border-tm-rule bg-tm-bg-2 p-6">
+    <div className="mx-auto mt-8 w-[calc(100%-2rem)] max-w-sm sm:mt-24 rounded border border-tm-rule bg-tm-bg-2 p-6">
       <h1 className="mb-4 text-lg font-semibold text-tm-fg">
         {t(locale, "register.title")}
       </h1>
-      <form onSubmit={onSubmit} className="space-y-3">
-        <TmInput
-          label={t(locale, "register.email_label")}
-          type="email"
-          required
-          value={email}
-          onChange={setEmail}
-          placeholder={t(locale, "register.email_placeholder")}
-        />
-        <TmInput
-          label={t(locale, "register.password_label")}
-          type="password"
-          required
-          minLength={8}
-          maxLength={32}
-          value={password}
-          onChange={setPassword}
-          placeholder={t(locale, "register.password_placeholder")}
-        />
-        <TmInput
-          label={t(locale, "register.confirm_label")}
-          type="password"
-          required
-          minLength={8}
-          maxLength={32}
-          value={confirmPassword}
-          onChange={setConfirmPassword}
-          placeholder={t(locale, "register.confirm_placeholder")}
-        />
-        {errorKey && (
-          <p className="text-xs text-tm-neg">{t(locale, errorKey)}</p>
-        )}
-        <TmButton
-          type="submit"
-          loading={submitting}
-          loadingLabel={t(locale, "register.submitting")}
-          className="w-full"
-        >
-          {t(locale, "register.submit_button")}
-        </TmButton>
-      </form>
-      <p className="mt-4 text-center text-xs text-tm-muted">
-        {t(locale, "register.have_account")}{" "}
-        <Link href="/signin" className="text-tm-accent hover:underline">
-          {t(locale, "register.signin_link")}
-        </Link>
-      </p>
+      {registered ? (
+        <div className="space-y-2 text-sm">
+          <p role="status">{locale === "zh" ? "账户已创建。" : "Account created."}</p>
+          {errorKey && <p role="alert" className="text-tm-neg">{t(locale, errorKey)}</p>}
+          <Link href="/signin" className="text-tm-accent hover:underline">{t(locale, "register.signin_link")}</Link>
+        </div>
+      ) : (
+        <>
+          <form onSubmit={onSubmit} className="space-y-3">
+            <TmInput
+              label={t(locale, "register.email_label")}
+              type="email"
+              required
+              autoComplete="email"
+              disabled={submitting}
+              value={email}
+              onChange={setEmail}
+              placeholder={t(locale, "register.email_placeholder")}
+            />
+            <TmInput
+              label={t(locale, "register.password_label")}
+              type="password"
+              required
+              minLength={8}
+              maxLength={32}
+              autoComplete="new-password"
+              disabled={submitting}
+              value={password}
+              onChange={setPassword}
+              placeholder={t(locale, "register.password_placeholder")}
+            />
+            <TmInput
+              label={t(locale, "register.confirm_label")}
+              type="password"
+              required
+              minLength={8}
+              maxLength={32}
+              autoComplete="new-password"
+              disabled={submitting}
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              placeholder={t(locale, "register.confirm_placeholder")}
+            />
+            {errorKey && (
+              <p role="alert" className="text-xs text-tm-neg">{t(locale, errorKey)}</p>
+            )}
+            <TmButton
+              type="submit"
+              loading={submitting}
+              loadingLabel={t(locale, "register.submitting")}
+              className="w-full"
+            >
+              {t(locale, "register.submit_button")}
+            </TmButton>
+          </form>
+          <p className="mt-4 text-center text-xs text-tm-muted">
+            {t(locale, "register.have_account")}{" "}
+            <Link href="/signin" className="text-tm-accent hover:underline">
+              {t(locale, "register.signin_link")}
+            </Link>
+          </p>
+        </>
+      )}
     </div>
   );
 }

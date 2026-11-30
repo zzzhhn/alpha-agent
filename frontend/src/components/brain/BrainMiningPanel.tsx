@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSession } from "next-auth/react";
 import {
   CheckCircle2,
   Loader2,
@@ -20,7 +21,7 @@ import { BrainCandidateAudit, BrainStatusLegend } from "@/components/brain/Brain
 import { TmPagination } from "@/components/tm/TmPagination";
 import { TmSelectMenu } from "@/components/tm/TmSelectMenu";
 import { TmStatePane } from "@/components/tm/TmStatePane";
-import { TmButton, TmRowButton } from "@/components/tm/TmButton";
+import { TmButton, TmLinkButton, TmRowButton } from "@/components/tm/TmButton";
 import { TmInput } from "@/components/tm/TmField";
 import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
 import { TmTooltip } from "@/components/tm/TmTooltip";
@@ -55,7 +56,7 @@ import {
   type YearlyRow,
 } from "@/lib/api/brain";
 import { ApiException } from "@/lib/api/client";
-import { DEFAULT_BRAIN_PAGE_SIZE, brainSubmissionState, familyLabel, hasUnsimulatedCandidates, nextExpandedAlpha, runFailureAction, translateBrainDiagnostic, type BrainSubmissionState } from "./brain-review";
+import { DEFAULT_BRAIN_PAGE_SIZE, brainSubmissionState, familyLabel, hasUnsimulatedCandidates, miningBudget, nextExpandedAlpha, runFailureAction, trackedMiningRunStatus, translateBrainDiagnostic, type BrainSubmissionState } from "./brain-review";
 
 type WorkbenchView = "results" | "audit";
 
@@ -78,21 +79,20 @@ type ActiveJob = {
   n: number;
   generationTarget?: number;
   dispatchedAt: number;
-  /** Optional so jobs saved by the pre-run-ledger UI still resume safely. */
+  /** Older dispatch responses may omit the ledger ID. */
   runId?: number | null;
 };
-const LS_ACTIVE_MINING = "brain.activeMining.v1";
+const LS_ACTIVE_MINING_PREFIX = "brain.activeMining.v2:";
 const POLL_MS = 25_000;
-// Before this grace window we don't trust running=false (the GH run may not have
-// appeared yet). After it, "no active run" means the round is done.
+// Allow older dispatches without a run ID time to appear in GitHub Actions.
 const GRACE_MS = 3 * 60_000;
 // Hard safety cap so a failed/stuck run can never lock the button forever.
 const MAX_TRACK_MS = 75 * 60_000;
 
-function loadActiveJob(): ActiveJob | null {
+function loadActiveJob(userId: string): ActiveJob | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(LS_ACTIVE_MINING);
+    const raw = window.localStorage.getItem(LS_ACTIVE_MINING_PREFIX + userId);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<ActiveJob>;
     if (
@@ -115,11 +115,11 @@ function loadActiveJob(): ActiveJob | null {
   }
 }
 
-function saveActiveJob(job: ActiveJob | null): void {
+function saveActiveJob(userId: string, job: ActiveJob | null): void {
   if (typeof window === "undefined") return;
   try {
-    if (job) window.localStorage.setItem(LS_ACTIVE_MINING, JSON.stringify(job));
-    else window.localStorage.removeItem(LS_ACTIVE_MINING);
+    if (job) window.localStorage.setItem(LS_ACTIVE_MINING_PREFIX + userId, JSON.stringify(job));
+    else window.localStorage.removeItem(LS_ACTIVE_MINING_PREFIX + userId);
   } catch {
     /* private mode / quota — tracking just won't persist across reloads */
   }
@@ -1057,10 +1057,12 @@ function ProgressSegments({ filled, total }: { filled: number; total: number }) 
 
 // ── manual mining trigger + live tracker (dispatches the GitHub Actions round) ─
 function MineButton({
+  userId,
   onStarted,
   onComplete,
   selectedRun,
 }: {
+  userId: string;
   onStarted?: (runId: number | null) => void;
   onComplete?: (runId: number | null) => void;
   selectedRun?: BrainMiningRun | null;
@@ -1074,19 +1076,18 @@ function MineButton({
   const [state, setState] = useState<"idle" | "sending" | "error">("idle");
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
-  const requestedSimulations = Math.trunc(Math.max(1, Math.min(30, Number(n) || 12)));
+  const budget = miningBudget(n, generationTarget);
+  const dispatchLock = useRef(false);
 
   const [job, setJob] = useState<ActiveJob | null>(null);
   const [mined, setMined] = useState(0);
-  const [status, setStatus] = useState<{ running: boolean | null } | null>(null);
+  const [phase, setPhase] = useState<"queued" | "running" | "unknown">("queued");
+  const [restored, setRestored] = useState(false);
 
-  // Resume tracking any in-flight round after a refresh / navigation.
   useEffect(() => {
-    setJob(loadActiveJob());
-  }, []);
-  useEffect(() => {
-    saveActiveJob(job);
-  }, [job]);
+    setJob(loadActiveJob(userId));
+    setRestored(true);
+  }, [userId]);
 
   const finish = useCallback(
     (
@@ -1095,8 +1096,8 @@ function MineButton({
       detail?: string | null,
     ) => {
       const runId = completedJob?.runId ?? null;
+      saveActiveJob(userId, null);
       setJob(null);
-      setStatus(null);
       if (result === "failed") {
         setState("error");
         setDoneMsg(null);
@@ -1110,18 +1111,18 @@ function MineButton({
         setState("idle");
         setDoneMsg(
           zh
-            ? "已停止本页跟踪，后台任务不受影响"
-            : "page tracking stopped; the remote run continues",
+            ? "已停止本页跟踪。请在运行账本确认任务状态。"
+            : "Tracking stopped. Check the run ledger for its status.",
         );
       } else {
         setState("idle");
         setDoneMsg(
-          zh ? "本轮挖矿完成，结果已刷新" : "mining round complete, results refreshed",
+          zh ? "本轮挖矿已完成，正在刷新结果" : "Mining round completed. Refreshing results.",
         );
       }
       onComplete?.(runId);
     },
-    [onComplete, zh],
+    [onComplete, userId, zh],
   );
 
   // Poll the round's progress while a job is active.
@@ -1134,22 +1135,21 @@ function MineButton({
       try {
         const s = await fetchMineStatus(current.startedAt, current.runId);
         if (!alive) return;
-        setStatus({ running: s.running });
-        setMined(s.mined);
-        if (s.run?.status === "failed") {
-          finish(current, "failed", s.run.error_detail);
+        const status = trackedMiningRunStatus(current.runId, s);
+        if (status === "failed") {
+          finish(current, "failed", s.run?.error_detail);
+          return;
+        }
+        if (status === "completed") {
+          finish(current);
           return;
         }
         const elapsed = Date.now() - current.dispatchedAt;
-        const done =
-          // GH says nothing is queued/running (past the startup grace) → done.
-          (s.running === false && elapsed > GRACE_MS) ||
-          // GH unavailable → fall back to the raw count reaching the target.
-          (s.running === null && s.mined >= current.n) ||
-          // The ledger is authoritative when this UI has a run id.
-          s.run?.status === "completed";
-        if (done) {
-          finish(current);
+        const legacy = current.runId == null;
+        setPhase(status === "unknown" && legacy && s.running === true ? "running" : status);
+        if (status !== "unknown" || legacy) setMined(s.mined);
+        if (legacy && s.running === false && elapsed > GRACE_MS) {
+          finish(current, "stopped");
           return;
         }
         if (elapsed > MAX_TRACK_MS) {
@@ -1157,6 +1157,7 @@ function MineButton({
           return;
         }
       } catch {
+        if (alive) setPhase("unknown");
         if (alive && Date.now() - current.dispatchedAt > MAX_TRACK_MS) {
           finish(current, "stopped");
           return;
@@ -1173,36 +1174,37 @@ function MineButton({
   }, [job, finish]);
 
   async function go() {
+    if (dispatchLock.current || !restored || job || !budget) return;
+    dispatchLock.current = true;
     setState("sending");
     setErrMsg(null);
     setDoneMsg(null);
     try {
-      const nc = Math.max(1, Math.min(30, Number(n) || 12));
-      const poolSize = Math.max(
-        nc,
-        Math.min(60, Number(generationTarget) || nc * 2),
-      );
-      const r = await triggerMining({
-        nCandidates: nc,
-        generationTarget: poolSize,
+      const response = await triggerMining({
+        nCandidates: budget.n,
+        generationTarget: budget.pool,
         familyFocus: family,
         parentRunId,
       });
-      setMined(0);
-      setStatus(null);
-      const runId = typeof r.run_id === "number" ? r.run_id : null;
-      setJob({
-        startedAt: r.started_at,
-        n: r.n_candidates,
-        generationTarget: r.generation_target_n ?? poolSize,
+      const runId = typeof response.run_id === "number" ? response.run_id : null;
+      const nextJob = {
+        startedAt: response.started_at,
+        n: response.n_candidates,
+        generationTarget: response.generation_target_n ?? budget.pool,
         dispatchedAt: Date.now(),
         runId,
-      });
+      };
+      saveActiveJob(userId, nextJob);
+      setMined(0);
+      setPhase("queued");
+      setJob(nextJob);
       onStarted?.(runId);
       setState("idle");
     } catch (e) {
       setState("error");
       setErrMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      dispatchLock.current = false;
     }
   }
 
@@ -1225,24 +1227,17 @@ function MineButton({
   // Active round: show the live segmented progress + a guard against re-dispatch.
   if (job) {
     const filled = Math.min(mined, job.n);
-    const phase =
-      status?.running === true
-        ? zh
-          ? "仿真中"
-          : "simulating"
-        : status?.running === false
-          ? zh
-            ? "收尾中"
-            : "finishing"
-          : zh
-            ? "已派发"
-            : "dispatched";
+    const phaseLabel = {
+      queued: zh ? "已排队" : "queued",
+      running: zh ? "执行中" : "running",
+      unknown: zh ? "等待状态回执" : "awaiting status",
+    }[phase];
     return (
       <div className="flex flex-col gap-2 px-3 py-2.5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-tm-accent" strokeWidth={1.75} />
-          <span className="font-tm-mono text-xs text-tm-fg-2">
-            {zh ? "挖矿进行中" : "mining in progress"} · {phase}
+          <span className="font-tm-mono text-xs text-tm-fg-2" role="status">
+            {job.runId != null ? `RUN #${job.runId} · ` : ""}{zh ? "跟踪挖矿任务" : "Tracking mining run"} · {phaseLabel}
           </span>
           <span className="font-tm-mono text-xs tabular-nums text-tm-accent">
             {filled} / {job.n}
@@ -1273,6 +1268,7 @@ function MineButton({
           label={zh ? "仿真预算" : "Simulation budget"}
           value={n}
           onChange={setN}
+          disabled={state === "sending"}
           inputMode="numeric"
           aria-label={zh ? "真实仿真预算" : "Real simulation budget"}
           fieldSize="sm"
@@ -1284,6 +1280,7 @@ function MineButton({
           label={zh ? "生成池" : "Generation pool"}
           value={generationTarget}
           onChange={setGenerationTarget}
+          disabled={state === "sending"}
           inputMode="numeric"
           aria-label={zh ? "候选表达式生成池" : "Generated expression pool"}
           fieldSize="sm"
@@ -1294,16 +1291,17 @@ function MineButton({
         <span className="text-xs font-semibold uppercase tracking-[0.06em] text-tm-muted">
           {zh ? "因子家族" : "alpha family"}
         </span>
-        <FamilySelect value={family} onChange={setFamily} zh={zh} />
+        <FamilySelect value={family} onChange={setFamily} zh={zh} disabled={state === "sending"} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {selectedRun ? (
-          <TmButton onClick={reuseSelectedRun} variant="secondary" size="sm">
+          <TmButton onClick={reuseSelectedRun} disabled={state === "sending"} variant="secondary" size="sm">
             {zh ? `载入 #${selectedRun.id} 参数` : `Load #${selectedRun.id} settings`}
           </TmButton>
         ) : null}
         <TmButton
           onClick={go}
+          disabled={!restored || !budget}
           loading={state === "sending"}
           loadingLabel={zh ? "派发中" : "dispatching"}
           variant="primary"
@@ -1314,9 +1312,11 @@ function MineButton({
         </TmButton>
       </div>
       <p className="basis-full font-tm-mono text-xs leading-relaxed text-tm-muted">
-        {zh
-          ? `本次请求 ${requestedSimulations} 次仿真预算，消耗你的 BRAIN 账户仿真配额，由 GitHub Actions 执行；金额成本未知，此处不追踪。`
-          : `Requests a budget of ${requestedSimulations} simulations from your BRAIN account quota, run on GitHub Actions; monetary cost is unknown and not tracked here.`}
+        {!budget
+          ? (zh ? "仿真预算须为 1–30 的整数，生成池须为不低于预算且不超过 60 的整数。" : "Enter a whole simulation budget from 1 to 30 and a whole generation pool between the budget and 60.")
+          : zh
+          ? `本次请求 ${budget.n} 次仿真预算，消耗你的 BRAIN 账户仿真配额，由 GitHub Actions 执行；金额成本未知，此处不追踪。`
+          : `Requests a budget of ${budget.n} simulations from your BRAIN account quota, run on GitHub Actions; monetary cost is unknown and not tracked here.`}
       </p>
       <div className="min-w-0 max-w-lg self-end pb-1 text-xs leading-4">
         {state === "error" && errMsg ? (
@@ -1428,10 +1428,12 @@ function FamilySelect({
   value,
   onChange,
   zh,
+  disabled,
 }: {
   value: string;
   onChange: (v: string) => void;
   zh: boolean;
+  disabled: boolean;
 }) {
   const labelOf = (v: string) => {
     const f = FAMILIES.find((x) => x[0] === v) ?? FAMILIES[0];
@@ -1440,6 +1442,7 @@ function FamilySelect({
   return (
     <TmSelectMenu
       value={value}
+      disabled={disabled}
       onChange={onChange}
       ariaLabel={zh ? "选择挖矿家族" : "Select mining family"}
       size="sm"
@@ -1826,6 +1829,21 @@ export function BrainRunSummaryStrip({ summary, loading, error, zh }: {
 }
 
 export function BrainMiningPanel() {
+  const { data: session, status } = useSession();
+  const { locale } = useLocale();
+  const zh = locale === "zh";
+  const userId = session?.user?.id;
+  if (status === "loading") {
+    return <TmScreen><TmStatePane state="loading" title={zh ? "正在读取账户…" : "Loading account…"} /></TmScreen>;
+  }
+  if (!userId) {
+    return <TmScreen><TmStatePane state="unauthorized" title={zh ? "登录以查看 BRAIN 研究记录" : "Sign in to view BRAIN research"}
+      description={<TmLinkButton href="/signin?callbackUrl=%2Fbrain" variant="secondary">{zh ? "登录" : "Sign in"}</TmLinkButton>} /></TmScreen>;
+  }
+  return <AccountBrainMiningPanel key={userId} userId={userId} />;
+}
+
+function AccountBrainMiningPanel({ userId }: { readonly userId: string }) {
   const { locale } = useLocale();
   const zh = locale === "zh";
   const [page, setPage] = useState(0);
@@ -1871,7 +1889,7 @@ export function BrainMiningPanel() {
     }
   }, []);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(
-    () => loadActiveJob()?.runId ?? null,
+    () => loadActiveJob(userId)?.runId ?? null,
   );
   // A run chosen by the user or by a just-dispatched manual job must not be
   // replaced by a later refresh's default selection.
@@ -2036,6 +2054,7 @@ export function BrainMiningPanel() {
       <BrainRunSummaryStrip summary={summary} loading={summaryLoading} error={summaryError} zh={zh} />
       <TmPane title={zh ? "新建挖矿运行" : "New mining run"}>
         <MineButton
+          userId={userId}
           selectedRun={selectedRun}
           onStarted={handleMiningStarted}
           onComplete={handleMiningComplete}

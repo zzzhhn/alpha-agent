@@ -53,22 +53,14 @@ export default function OnboardingBanner() {
     locale === "zh"
       ? {
           title: "欢迎使用 AlphaCore",
-          steps: [
-            "在 因子 Alpha (Hypothesis Lab) 用自然语言研究因子",
-            "回测 → 保存到 Zoo → 选股 / 浏览今日推荐",
-            "Rich Brief、分析师视角等 LLM 功能需在 Settings 配置 API Key",
-          ],
-          settings: "去 Settings 配置 Key",
+          detail: "查看推荐后可在模拟仓验证。需要生成个股解读时，再连接模型。",
+          settings: "连接模型",
           dismiss: "知道了",
         }
       : {
           title: "Welcome to AlphaCore",
-          steps: [
-            "Research factors in natural language in Alpha (Hypothesis Lab)",
-            "Backtest → save to Zoo → screen stocks / browse Picks",
-            "LLM features (Rich Brief, Personas) need an API key in Settings",
-          ],
-          settings: "Configure key in Settings",
+          detail: "Explore the picks, then test them in paper trading. Connect a model when you want a stock brief.",
+          settings: "Connect a model",
           dismiss: "Got it",
         };
 
@@ -82,11 +74,7 @@ export default function OnboardingBanner() {
         />
         <div className="flex-1 space-y-1.5">
           <div className="text-sm font-semibold text-tm-fg">{copy.title}</div>
-          <ol className="list-decimal space-y-0.5 pl-4 text-xs text-tm-fg-2">
-            {copy.steps.map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ol>
+          <p className="text-xs leading-5 text-tm-fg-2">{copy.detail}</p>
           <Link
             href="/settings"
             className="inline-block text-xs text-tm-accent hover:underline"

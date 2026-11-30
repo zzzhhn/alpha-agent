@@ -20,11 +20,11 @@
  * and their helpers are gone.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
 import { useToast } from "@/components/ui/toast";
-import { useBacktestSession } from "@/components/backtest/useBacktestSession";
+import { DEFAULT_PARAMS, useBacktestSession } from "@/components/backtest/useBacktestSession";
 import { BacktestFormSticky } from "@/components/backtest/BacktestFormSticky";
 import { BacktestVerdictBar } from "@/components/backtest/BacktestVerdictBar";
 import { BacktestEvidenceGrid } from "@/components/backtest/BacktestEvidenceGrid";
@@ -34,7 +34,7 @@ import { BacktestEmptyState } from "@/components/backtest/BacktestEmptyState";
 import { BacktestContextHeader } from "@/components/backtest/BacktestContextHeader";
 import { BacktestComparisonTray } from "@/components/backtest/BacktestComparisonTray";
 import { parseFactorError } from "@/lib/factor-errors";
-import { addToZoo, removeFromZoo } from "@/lib/factor-zoo";
+import { saveZooEntry } from "@/components/zoo/zoo-save";
 import type { BacktestParams, Run } from "@/components/backtest/types";
 
 /**
@@ -48,6 +48,7 @@ interface PrefillPayload {
   readonly operators_used: readonly string[];
   readonly lookback: number;
   readonly hypothesis?: string;
+  readonly justification?: string;
   readonly direction?: "long_short" | "long_only" | "short_only";
   readonly neutralize?: "none" | "sector";
   readonly benchmarkTicker?: "SPY" | "RSP";
@@ -92,113 +93,70 @@ function persistBacktestForm(params: BacktestParams): void {
 export default function BacktestPage() {
   const { locale } = useLocale();
   const { toast } = useToast();
-  // Seed the form from persisted localStorage on first render (priority below:
-  // a sessionStorage prefill handoff still overrides this in the mount effect).
-  const session = useBacktestSession(readBacktestForm);
-
-  // Hold name/hypothesis from the prefill so Save-to-Zoo can attach them
-  // even after the user has fiddled with the form (specMeta in the hook is
-  // already updated; this ref is just a stable handle for the save callback).
-  const prefillNameRef = useRef<string | null>(null);
-  const prefillHypothesisRef = useRef<string | null>(null);
-
-  // Auto-run guard: prefill triggers exactly one runOnce after params land.
+  const session = useBacktestSession();
+  const [formReady, setFormReady] = useState(false);
+  const [pendingAutoRun, setPendingAutoRun] = useState(false);
+  const formRestored = useRef(false);
   const autoRanRef = useRef(false);
-  const pendingAutoRunRef = useRef(false);
 
   // Toast dedupe: store the last error message we surfaced via toast so
   // unrelated re-renders (locale toggle, recentRuns mutation, etc.) don't
   // re-fire the same toast.
   const lastErrorToastedRef = useRef<string | null>(null);
 
-  // 1) On mount, resolve the form source by priority: explicit one-shot
-  //    sessionStorage prefill (a /alpha or /factors handoff) > localStorage
-  //    form memory > DEFAULT_PARAMS. The prefill must win, so localStorage is
-  //    only restored when there is no prefill.
+  const { setParams, setSource, params, runOnce } = session;
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    let parsed: PrefillPayload | null = null;
+    if (formRestored.current) return;
+    formRestored.current = true;
+    const stored = { ...DEFAULT_PARAMS, ...readBacktestForm() };
+    let prefill: PrefillPayload | null = null;
     try {
       const raw = window.sessionStorage.getItem(PREFILL_KEY);
       if (raw) {
         window.sessionStorage.removeItem(PREFILL_KEY);
-        parsed = JSON.parse(raw) as PrefillPayload;
+        prefill = JSON.parse(raw) as PrefillPayload;
       }
     } catch {
-      parsed = null;
+      // An unreadable handoff leaves the last-used form available.
     }
 
-    // No prefill handoff → the localStorage form was already restored in the
-    // hook's useState initializer (readBacktestForm), so there is nothing to do.
-    if (!parsed?.expression) return;
-
-    prefillNameRef.current = parsed.name ?? null;
-    prefillHypothesisRef.current = parsed.hypothesis ?? null;
-
-    // Map prefill → BacktestParams. UI carries top/bottomPct as 0–100 percentages;
-    // legacy PrefillPayload sent fractions (0.01–0.50), so multiply by 100.
-    session.setParams((prev) => ({
-      ...prev,
-      expression: parsed!.expression,
-      operatorsUsed: parsed!.operators_used,
-      lookback: parsed!.lookback,
-      direction: parsed!.direction ?? prev.direction,
-      neutralize:
-        parsed!.neutralize !== undefined
-          ? parsed!.neutralize === "sector"
-          : prev.neutralize,
-      benchmark: parsed!.benchmarkTicker ?? prev.benchmark,
-      mode: parsed!.mode ?? prev.mode,
-      topPct: parsed!.topPct !== undefined ? parsed!.topPct * 100 : prev.topPct,
-      bottomPct:
-        parsed!.bottomPct !== undefined
-          ? parsed!.bottomPct * 100
-          : prev.bottomPct,
-      transactionCostBps:
-        parsed!.transactionCostBps ?? prev.transactionCostBps,
-    }));
-    session.setSpecMeta((prev) => ({
-      name: parsed!.name ?? prev.name,
-      hypothesis: parsed!.hypothesis ?? prev.hypothesis,
-      justification: prev.justification,
-    }));
-
-    pendingAutoRunRef.current = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // mount-only — session setters are stable
-
-  // 1b) Persist the form on every change so the next visit restores it. On
-  //     mount params already equal the restored localStorage value (seeded in
-  //     the hook initializer), so the first write is a harmless no-op; a prefill
-  //     override re-persists itself, becoming the new last-used config.
-  useEffect(() => {
-    persistBacktestForm(session.params);
-  }, [session.params]);
-
-  // 1c) Reconcile controlled <select> elements to the localStorage-restored
-  //     value. React does NOT apply a client-only initial value to a <select>
-  //     on the hydration pass (it keeps the SSR-selected option), so direction
-  //     / benchmark / mode would visually show defaults even though state is
-  //     restored. One forced post-mount re-render (params → identical copy)
-  //     runs a normal commit that sets each select's value correctly.
-  useEffect(() => {
-    session.setParams((p) => ({ ...p }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 2) Once the params reflect the prefill, fire runOnce exactly once.
-  useEffect(() => {
-    if (
-      pendingAutoRunRef.current &&
-      !autoRanRef.current &&
-      session.params.expression !== "" &&
-      session.runState.kind === "idle"
-    ) {
-      autoRanRef.current = true;
-      pendingAutoRunRef.current = false;
-      void session.runOnce();
+    if (typeof prefill?.expression === "string" && prefill.expression.trim()) {
+      setParams({
+        ...stored,
+        expression: prefill.expression,
+        operatorsUsed: prefill.operators_used,
+        lookback: prefill.lookback,
+        direction: prefill.direction ?? stored.direction,
+        neutralize: prefill.neutralize === undefined ? stored.neutralize : prefill.neutralize === "sector",
+        benchmark: prefill.benchmarkTicker ?? stored.benchmark,
+        mode: prefill.mode ?? stored.mode,
+        topPct: prefill.topPct === undefined ? stored.topPct : prefill.topPct * 100,
+        bottomPct: prefill.bottomPct === undefined ? stored.bottomPct : prefill.bottomPct * 100,
+        transactionCostBps: prefill.transactionCostBps ?? stored.transactionCostBps,
+      });
+      setSource({
+        expression: prefill.expression,
+        name: prefill.name || "user_factor",
+        hypothesis: prefill.hypothesis ?? "user-supplied factor",
+        justification: prefill.justification ?? "interactive backtest",
+      });
+      setPendingAutoRun(true);
+    } else {
+      setParams(stored);
     }
-  }, [session.params.expression, session.runState.kind, session.runOnce, session]);
+    setFormReady(true);
+  }, [setParams, setSource]);
+
+  useEffect(() => {
+    if (formReady) persistBacktestForm(params);
+  }, [formReady, params]);
+
+  // Wait for the handoff parameters and source metadata to commit together.
+  useEffect(() => {
+    if (!pendingAutoRun || autoRanRef.current) return;
+    autoRanRef.current = true;
+    void runOnce();
+  }, [pendingAutoRun, runOnce]);
 
   // 3) Surface backtest errors as a toast — but only the parsed summary,
   //    NOT the full 422 envelope (which now lives behind <details> in the
@@ -228,15 +186,11 @@ export default function BacktestPage() {
 
       const totalReturn = run.raw.test_metrics?.total_return;
       try {
-        const saved = addToZoo({
-          name:
-            prefillNameRef.current ??
-            session.specMeta.name ??
-            run.params.expression.slice(0, 60),
+        const saved = saveZooEntry({
+          name: run.specMeta.name,
           expression: run.params.expression,
-          hypothesis:
-            prefillHypothesisRef.current ?? session.specMeta.hypothesis ?? "",
-          intuition: session.specMeta.justification,
+          hypothesis: run.specMeta.hypothesis,
+          intuition: run.specMeta.justification,
           direction: run.params.direction,
           neutralize: run.params.neutralize ? "sector" : "none",
           benchmarkTicker: run.params.benchmark,
@@ -250,22 +204,20 @@ export default function BacktestPage() {
             testIc: run.metrics.ic ?? undefined,
           },
         });
+        const zh = locale === "zh";
         toast.success(
-          t(locale, "backtest.runs.savedToast" as Parameters<typeof t>[1]),
-          {
+          saved.updated ? (zh ? "已更新因子库条目" : "Factor library entry updated") : t(locale, "backtest.runs.savedToast"),
+          saved.undo ? {
             action: {
-              label: t(
-                locale,
-                "backtest.runs.undo" as Parameters<typeof t>[1],
-              ),
-              onClick: () => removeFromZoo(saved.id),
+              label: t(locale, "backtest.runs.undo"),
+              onClick: () => {
+                if (!saved.undo?.()) toast.error(zh ? "无法撤销，条目可能已变更。" : "Could not undo. The entry may have changed.");
+              },
             },
-          },
+          } : undefined,
         );
-      } catch (e) {
-        toast.error(
-          (e instanceof Error ? e.message : String(e)) || "Save failed",
-        );
+      } catch {
+        toast.error(locale === "zh" ? "浏览器未确认因子库保存成功。" : "The browser could not confirm the factor library save.");
       }
     },
     [session, toast, locale],
@@ -291,6 +243,12 @@ export default function BacktestPage() {
         setParams={session.setParams}
         isRunning={session.isRunning}
         onRun={session.runOnce}
+        onZooSource={(entry) => setSource(entry ? {
+          expression: entry.expression,
+          name: entry.name || "user_factor",
+          hypothesis: entry.hypothesis ?? "user-supplied factor",
+          justification: entry.intuition ?? "interactive backtest",
+        } : null)}
       />
       <div className="flex flex-col">
         {session.currentRun && (draftChanged || session.isRunning) && <p role="status" className="border-b border-tm-rule bg-tm-warn/5 px-6 py-2 text-xs text-tm-warn">{session.isRunning ? (locale === "zh" ? "正在重新计算，下方暂保留上次运行的证据。" : "Recalculating. Evidence below is from the previous run.") : (locale === "zh" ? "参数已修改，下方仍为上次运行结果。请重新运行以验证当前设置。" : "Setup changed. Results below are from the previous run; rerun to validate this setup.")}</p>}

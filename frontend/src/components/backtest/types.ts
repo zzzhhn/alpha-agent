@@ -1,4 +1,4 @@
-import type { FactorBacktestResponse, FactorUniverse } from "@/lib/types";
+import type { FactorBacktestResponse, FactorSpec, FactorUniverse } from "@/lib/types";
 
 /**
  * State machine for a single backtest run. `result` is unwrapped from the
@@ -54,10 +54,13 @@ export interface RunMetrics {
   annReturn: number | null;
 }
 
+export type SpecMetadata = Pick<FactorSpec, "name" | "hypothesis" | "justification">;
+
 export interface Run {
   id: string;
   ts: number;
   params: BacktestParams;
+  specMeta: SpecMetadata;
   metrics: RunMetrics;
   raw: FactorBacktestResponse;
 }

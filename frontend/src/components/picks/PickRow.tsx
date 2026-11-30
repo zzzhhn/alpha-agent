@@ -30,7 +30,7 @@ const TIER_COLOR: Record<string, string> = {
 
 export default function PickRow({
   rank,
-  card, gradeMethod, onResearchOpen,
+  card, gradeMethod, onResearchOpen, stockHref,
   watched = false,
   locale = "zh",
   hiddenDims,
@@ -46,6 +46,7 @@ export default function PickRow({
   card: RatingCard;
   gradeMethod?: GradeMethod;
   onResearchOpen?: (card: RatingCard) => void;
+  stockHref?: (ticker: string) => string;
   watched?: boolean;
   locale?: Locale;
   hiddenDims?: ReadonlySet<string>;
@@ -120,7 +121,7 @@ export default function PickRow({
           <WatchlistStar className="mr-1 inline-block h-2.5 w-2.5 align-middle text-tm-accent" />
         ) : null}
         <Link
-          href={`/stock/${card.ticker}`}
+          href={stockHref?.(card.ticker) ?? `/stock/${card.ticker}`}
           className="text-tm-accent hover:underline"
         >
           {card.ticker}

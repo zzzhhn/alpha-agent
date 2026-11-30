@@ -48,12 +48,11 @@ export default async function DashboardLayout({
     <ToastProvider>
       <LocaleProvider initialLocale={locale}>
         <SystemHealthProvider>
-        <div className="flex h-screen flex-col bg-tm-bg text-tm-fg">
+        <div className="flex h-dvh flex-col bg-tm-bg text-tm-fg">
           <Topbar />
           <WorkstationShell initialSidebar={sidebar}>{children}</WorkstationShell>
         </div>
-        <VersionWatcher />
-        <ToastViewport />
+        <ToastViewport><VersionWatcher /></ToastViewport>
         </SystemHealthProvider>
       </LocaleProvider>
     </ToastProvider>

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
+import { useTmPresence } from "./useTmPresence";
 import clsx from "clsx";
 
 export interface TmSelectMenuOption {
@@ -106,6 +107,7 @@ export function TmSelectMenu({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
+  const present = useTmPresence(open, listRef);
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState({ top: 0, left: 0, width: 0, maxHeight: MENU_MAX_HEIGHT });
 
@@ -155,7 +157,7 @@ export function TmSelectMenu({
 
   const closeMenu = useCallback((restoreFocus = false) => {
     setOpen(false);
-    if (restoreFocus) buttonRef.current?.focus();
+    if (restoreFocus) buttonRef.current?.focus({ preventScroll: true });
   }, []);
 
   const choose = useCallback((index: number) => {
@@ -168,7 +170,7 @@ export function TmSelectMenu({
   useLayoutEffect(() => {
     if (!open) return;
     place();
-    listRef.current?.focus();
+    listRef.current?.focus({ preventScroll: true });
   }, [open, place]);
 
   useLayoutEffect(() => {
@@ -242,11 +244,13 @@ export function TmSelectMenu({
           strokeWidth={1.75}
         />
       </button>
-      {open && typeof document !== "undefined"
+      {present && typeof document !== "undefined"
         ? createPortal(
             <ul
               ref={listRef}
               id={listboxId}
+              data-tm-popup=""
+              data-open={open}
               role="listbox"
               tabIndex={0}
               aria-labelledby={buttonId}

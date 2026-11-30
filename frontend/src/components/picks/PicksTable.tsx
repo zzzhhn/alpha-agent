@@ -26,7 +26,7 @@ import styles from "./PicksTable.module.css";
 const HEADER_CLASS = "text-[12px] select-none";
 
 export default function PicksTable({
-  picks, gradeMethod, rankMethod, pagination, onPaginationChange, onResearchOpen,
+  picks, gradeMethod, rankMethod, pagination, onPaginationChange, onResearchOpen, stockHref,
   isWatched,
   simPositions,
   cash,
@@ -42,6 +42,7 @@ export default function PicksTable({
   pagination?: { page: number; pageSize: number };
   onPaginationChange?: (next: { page: number; pageSize: number }) => void;
   onResearchOpen?: (card: RatingCard) => void;
+  stockHref?: (ticker: string) => string;
   isWatched?: (ticker: string) => boolean;
   simPositions?: ReadonlyMap<string, number>;
   cash?: number;
@@ -70,7 +71,7 @@ export default function PicksTable({
   useLayoutEffect(() => {
     const frame = viewportRef.current?.querySelector<HTMLElement>("[data-picks-scroll]");
     if (frame) frame.scrollTop = 0;
-  }, [page, pageSize, picks]);
+  }, [page, pageSize]);
   useEffect(() => {
     const query = window.matchMedia("(max-width: 767px)");
     const sync = () => setCompact(query.matches);
@@ -101,7 +102,7 @@ export default function PicksTable({
     <div className="border-b border-tm-rule px-3 py-2 text-xs text-tm-muted">
       {zh ? "点击方向一致度数值，查看样本与统计说明" : "Select direction-hit values for sample details and definitions"}
     </div>
-    {compact ? <div key={pageKey} className={styles.pageEnter}><PicksCards onResearchOpen={onResearchOpen} picks={visiblePicks} rankOffset={offset} ranked={ranked} ordersDisabled={ordersDisabled} side={side} onEvidenceOpen={card => setEvidence({ source: picks, card })} /></div> : <TmTableFrame data-picks-scroll role="region" aria-label={zh ? "候选表滚动区" : "Candidate table scroll area"} tabIndex={0} className="max-h-[min(68vh,44rem)] overflow-y-auto overscroll-contain">
+    {compact ? <div key={pageKey} className={styles.pageEnter}><PicksCards onResearchOpen={onResearchOpen} stockHref={stockHref} picks={visiblePicks} rankOffset={offset} ranked={ranked} ordersDisabled={ordersDisabled} side={side} onEvidenceOpen={card => setEvidence({ source: picks, card })} /></div> : <TmTableFrame data-picks-scroll role="region" aria-label={zh ? "候选表滚动区" : "Candidate table scroll area"} tabIndex={0} className="max-h-[min(68vh,44rem)] overflow-y-auto overscroll-contain">
     <TmTable density="standard" caption={locale === "zh" ? "今日推荐明细" : "Today's recommendations"} className="w-full">
       <TmTableHead className="sticky top-0 z-10 shadow-[0_1px_0_var(--tm-rule)]">
         <TmTableRow>
@@ -156,6 +157,7 @@ export default function PicksTable({
             card={card}
             gradeMethod={gradeMethod}
             onResearchOpen={onResearchOpen}
+            stockHref={stockHref}
             watched={isWatched?.(card.ticker) ?? false}
             locale={locale}
             hiddenDims={hiddenDims}

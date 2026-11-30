@@ -6,6 +6,7 @@ import {
   Fragment,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -46,7 +47,11 @@ import {
   TmTableRowHeader,
 } from "@/components/tm/TmTable";
 import { GlossaryTip } from "@/components/zoo/GlossaryTip";
-import { isClassifiedScreenerSector, screenerDraftKey, screenerSectorLabel } from "./screener-state";
+import { useDataRequest } from "@/components/data/DataControls";
+import { isClassifiedScreenerSector, screenerCapRange, screenerDraftKey, screenerSectorLabel } from "./screener-state";
+
+const loadSectors = () => fetchSectors();
+const loadUniverses = () => fetchUniverses();
 
 const PREFILL_KEY = "alphacore.screener.prefill.v1";
 const CONCENTRATION_THRESHOLD = 0.5; // ≥50% of top N in one sector → warn
@@ -71,7 +76,11 @@ export default function ScreenerPage() {
   const [zoo, setZoo] = useState<readonly ZooEntry[]>([]);
   const [selections, setSelections] = useState<readonly FactorSelection[]>([]);
   // Sectors: chip multi-select. Set<string> for O(1) toggle + dedup.
-  const [availableSectors, setAvailableSectors] = useState<readonly string[]>([]);
+  const sectorRequest = useDataRequest("sectors", 0, loadSectors);
+  const universeRequest = useDataRequest("universes", 0, loadUniverses);
+  const availableSectors = sectorRequest.data?.sectors.filter(isClassifiedScreenerSector) ?? [];
+  const universeSize = universeRequest.data?.universes.find((universe) => universe.id === "SP500_subset")?.ticker_count ?? null;
+  const restored = useRef(false);
   const [selectedSectors, setSelectedSectors] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -83,21 +92,28 @@ export default function ScreenerPage() {
   const [combineMethod, setCombineMethod] = useState<CombineMethod>("equal_z");
   const [asOfDate, setAsOfDate] = useState("");
   const [neutralize, setNeutralize] = useState<"none" | "sector">("none");
-  const [running, setRunning] = useState(false);
+  const [pending, setPending] = useState<{ topN: number; factors: number; date: string } | null>(null);
+  const running = pending !== null;
+  const runLock = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ScreenerResponse | null>(null);
   const [resultDraftKey, setResultDraftKey] = useState<string | null>(null);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
-  const [universeSize, setUniverseSize] = useState<number | null>(null);
+  const capRange = screenerCapRange(minCap, maxCap);
+  const zh = locale === "zh";
+  const validationError = !capRange
+    ? (zh ? "市值上下限须为有限非负数，且下限不能大于上限。" : "Market caps must be finite and non-negative, with minimum at or below maximum.")
+    : selections.length > 10 ? (zh ? "每次最多选择 10 个因子。" : "Select at most 10 factors per screen.") : null;
   const draftKey = screenerDraftKey({
     selections, selectedSectors, excludeInput, minCap, maxCap,
     lookback, topN, combineMethod, asOfDate, neutralize,
   });
   const draftChanged = result !== null && resultDraftKey !== draftKey;
 
-  // Initial Zoo load + sectors fetch + universe count + handoff prefill.
+  // Restore the one-time factor selection after the Zoo loads.
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (restored.current) return;
+    restored.current = true;
     seedZooIfFirstRun();
     const entries = listZoo();
     setZoo(entries);
@@ -114,7 +130,7 @@ export default function ScreenerPage() {
       /* malformed prefill — ignore */
     }
 
-    const validPreselect = preselectIds
+    const validPreselect = [...new Set(preselectIds)]
       .filter((id) => entries.some((e) => e.id === id))
       .map<FactorSelection>((id) => {
         const e = entries.find((x) => x.id === id)!;
@@ -122,17 +138,6 @@ export default function ScreenerPage() {
       });
     setSelections(validPreselect);
 
-    // Fetch sectors + universe count in parallel; both feed UI signage
-    // (sector chip strip + N_UNIVERSE KPI). Failures are non-fatal.
-    void (async () => {
-      const [s, u] = await Promise.all([fetchSectors(), fetchUniverses()]);
-      if (s.data) {
-        setAvailableSectors(s.data.sectors.filter(isClassifiedScreenerSector));
-      }
-      if (u.data && u.data.universes.length > 0) {
-        setUniverseSize(u.data.universes[0].ticker_count);
-      }
-    })();
   }, []);
 
   const selectedById = useMemo(() => {
@@ -168,61 +173,55 @@ export default function ScreenerPage() {
   }
 
   async function run() {
-    if (selections.length === 0) {
-      setError(t(locale, "screener.factors.empty"));
-      return;
-    }
-    setRunning(true);
+    if (runLock.current || selections.length === 0 || validationError || !capRange) return;
+    runLock.current = true;
+    setPending({ topN, factors: selections.length, date: asOfDate });
     setError(null);
-
-    const factors: ScreenerFactorInput[] = selections.map((sel) => {
-      const entry = zoo.find((e) => e.id === sel.id)!;
-      return {
-        spec: {
-          name: entry.name,
-          hypothesis: entry.hypothesis ?? "",
-          expression: entry.expression,
-          operators_used: [...extractOps(entry.expression)],
-          lookback: 12,
-          universe: "SP500",
-          justification:
-            entry.intuition ?? entry.hypothesis ?? "screener factor",
+    try {
+      const factors: ScreenerFactorInput[] = selections.map((sel) => {
+        const entry = zoo.find((item) => item.id === sel.id)!;
+        return {
+          spec: {
+            name: entry.name,
+            hypothesis: entry.hypothesis ?? "",
+            expression: entry.expression,
+            operators_used: [...extractOps(entry.expression)],
+            lookback: 12,
+            universe: "SP500",
+            justification: entry.intuition ?? entry.hypothesis ?? "screener factor",
+          },
+          direction: sel.direction,
+          weight: sel.weight,
+        };
+      });
+      const exclude = excludeInput.split(/[,，\s]+/).map((ticker) => ticker.trim().toUpperCase()).filter(Boolean);
+      const sectors = Array.from(selectedSectors);
+      const res = await runScreener({
+        factors,
+        universe_filter: {
+          sectors: sectors.length ? sectors : undefined,
+          ...capRange,
+          exclude_tickers: exclude.length ? exclude : undefined,
         },
-        direction: sel.direction,
-        weight: sel.weight,
-      };
-    });
-
-    const exclude = excludeInput
-      .split(/[,，\s]+/)
-      .map((s) => s.trim().toUpperCase())
-      .filter(Boolean);
-
-    const sectors = Array.from(selectedSectors);
-
-    const res = await runScreener({
-      factors,
-      universe_filter: {
-        sectors: sectors.length > 0 ? sectors : undefined,
-        min_cap: minCap.trim() ? Number(minCap) : undefined,
-        max_cap: maxCap.trim() ? Number(maxCap) : undefined,
-        exclude_tickers: exclude.length > 0 ? exclude : undefined,
-      },
-      lookback_days: lookback,
-      top_n: topN,
-      combine_method: combineMethod,
-      as_of_date: asOfDate.trim() || null,
-      neutralize,
-    });
-
-    if (res.error || !res.data) {
-      setError(res.error ?? "unknown error");
-    } else {
+        lookback_days: lookback,
+        top_n: topN,
+        combine_method: combineMethod,
+        as_of_date: asOfDate.trim() || null,
+        neutralize,
+      });
+      if (res.error || !res.data) {
+        setError(res.error ?? (zh ? "未收到选股结果。" : "No screening result returned."));
+        return;
+      }
       setResult(res.data);
       setResultDraftKey(draftKey);
       setExpandedTicker(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      runLock.current = false;
+      setPending(null);
     }
-    setRunning(false);
   }
 
   function exportCsv() {
@@ -287,12 +286,18 @@ export default function ScreenerPage() {
           { label: locale === "zh" ? "合格股票" : "Eligible", value: result?.metadata.n_eligible_tickers ?? "—", detail: locale === "zh" ? "上次成功筛选" : "last successful screen" },
           { label: locale === "zh" ? "最大行业占比" : "Max sector", value: aggregates && result?.recommendations.length ? `${(aggregates.maxSectorShare * 100).toFixed(0)}%` : "—", detail: aggregates ? screenerSectorLabel(aggregates.maxSectorLabel, locale) : undefined, tone: concentrationWarn ? "warning" : "default" },
         ]}
-        action={<TmButton variant="primary" onClick={run} loading={running} loadingLabel={t(locale, "screener.running")} disabled={selections.length === 0} className="h-11 px-5">{t(locale, "screener.run")}</TmButton>}
+        action={<TmButton variant="primary" onClick={run} loading={running} loadingLabel={t(locale, "screener.running")} disabled={selections.length === 0 || Boolean(validationError)} className="h-11 px-5">{t(locale, "screener.run")}</TmButton>}
       />
 
+      {validationError && <p role="alert" className="border-b border-tm-rule px-4 py-2 text-xs text-tm-warn">{validationError}</p>}
+      {pending && <p role="status" className="border-b border-tm-rule px-4 py-2 text-xs text-tm-muted">
+        {zh
+          ? `正在筛选 · ${pending.factors} 个因子，目标 ${pending.topN} 只 · ${pending.date || "最新面板交易日"}`
+          : `Screening · ${pending.factors} factors, target ${pending.topN} · ${pending.date || "Latest panel session"}`}
+      </p>}
       {error && (
         <TmPane title={locale === "zh" ? "选股失败" : "Screening failed"} meta={locale === "zh" ? "配置已保留" : "Configuration preserved"}>
-          <p role="alert" className="px-3 py-2.5 font-tm-mono text-xs text-tm-neg">
+          <p role="alert" className="px-3 py-2.5 font-tm-mono text-xs text-tm-neg [overflow-wrap:anywhere]">
             {error}
           </p>
         </TmPane>
@@ -314,6 +319,9 @@ export default function ScreenerPage() {
         </div>
         <UniverseFilterPane
           availableSectors={availableSectors}
+          sectorLoading={sectorRequest.pending}
+          sectorFailed={sectorRequest.error !== null}
+          onRetrySectors={sectorRequest.retry}
           selectedSectors={selectedSectors}
           onToggleSector={toggleSector}
           onClearSectors={() => setSelectedSectors(new Set())}
@@ -700,6 +708,9 @@ function ScreenerDirBadge({ direction }: { readonly direction: ZooDirection }) {
 
 function UniverseFilterPane({
   availableSectors,
+  sectorLoading,
+  sectorFailed,
+  onRetrySectors,
   selectedSectors,
   onToggleSector,
   onClearSectors,
@@ -713,6 +724,9 @@ function UniverseFilterPane({
   onAsOfDate,
 }: {
   readonly availableSectors: readonly string[];
+  readonly sectorLoading: boolean;
+  readonly sectorFailed: boolean;
+  readonly onRetrySectors: () => void;
   readonly selectedSectors: ReadonlySet<string>;
   readonly onToggleSector: (s: string) => void;
   readonly onClearSectors: () => void;
@@ -731,9 +745,10 @@ function UniverseFilterPane({
 
   const sectorTags = Array.from(selectedSectors);
   const sectorAvail = availableSectors.filter((s) => !selectedSectors.has(s));
-  const sectorMeta =
-    availableSectors.length === 0
-      ? (zh ? "行业列表未就绪" : "Sector list unavailable")
+  const sectorMeta = sectorLoading ? (zh ? "正在读取行业" : "Loading sectors")
+    : sectorFailed ? (zh ? "行业读取失败" : "Could not load sectors")
+    : availableSectors.length === 0
+      ? (zh ? "暂无可筛选行业" : "No sectors available")
       : sectorTags.length > 0
         ? (zh ? `已选 ${sectorTags.length} / ${availableSectors.length} 个行业` : `${sectorTags.length} / ${availableSectors.length} sectors`)
         : zh
@@ -785,22 +800,15 @@ function UniverseFilterPane({
               </TmButton>
             )}
           </div>
+          {sectorFailed && <TmButton variant="secondary" size="xs" className="mb-2" onClick={onRetrySectors}>{zh ? "重试读取行业" : "Retry sectors"}</TmButton>}
           <div className="flex max-h-36 flex-wrap items-center gap-2 overflow-y-auto">
             <TmSelectMenu
               value=""
               onChange={onToggleSector}
               ariaLabel={zh ? "添加行业" : "Add sector"}
-              placeholder={
-                availableSectors.length === 0
-                  ? zh
-                    ? "行业列表未就绪"
-                    : "Sector list unavailable"
-                  : zh
-                    ? "+ 添加行业…"
-                    : "+ Add sector…"
-              }
+              placeholder={!sectorAvail.length ? sectorMeta : (zh ? "+ 添加行业…" : "+ Add sector…")}
               options={sectorAvail.map((sector) => ({ value: sector, label: screenerSectorLabel(sector, locale) }))}
-              disabled={availableSectors.length === 0}
+              disabled={sectorLoading || !sectorAvail.length}
               size="md"
               buttonClassName="text-tm-accent"
             />
@@ -852,7 +860,7 @@ function UniverseFilterPane({
               value={tickerAdd}
               onChange={setTickerAdd}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   addTicker();
                 }

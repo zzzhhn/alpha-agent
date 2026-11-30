@@ -17,16 +17,22 @@ export default function WeightsEditor() {
   const { locale } = useLocale();
   const zh = locale === "zh";
   const [text, setText] = useState(DEFAULT_JSON);
+  const [readFailed, setReadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const stored = localStorage.getItem(KEY);
-    if (stored) setText(stored);
+    try {
+      const stored = localStorage.getItem(KEY);
+      if (stored) setText(stored);
+    } catch {
+      setReadFailed(true);
+    }
   }, []);
 
   function handleSave() {
+    setReceipt(null);
     try {
       const parsed: unknown = JSON.parse(text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -67,7 +73,8 @@ export default function WeightsEditor() {
         new StorageEvent("storage", { key: KEY, oldValue: prev, newValue: text }),
       );
       setError(null);
-      setSavedAt(new Date().toLocaleTimeString(zh ? "zh-CN" : "en"));
+      setReadFailed(false);
+      setReceipt(zh ? "权重已保存在本浏览器。" : "Weights saved in this browser.");
     } catch (e) {
       setError(e instanceof SyntaxError
         ? (zh ? "JSON 格式有误，请检查引号、逗号和括号。" : "Invalid JSON. Check quotes, commas, and braces.")
@@ -76,12 +83,7 @@ export default function WeightsEditor() {
   }
 
   function handleReset() {
-    setText(DEFAULT_JSON);
-    setError(null);
-    setSavedAt(null);
-    // Clearing the stored override reverts every card to the backend-canonical
-    // composite/rating (readWeightsOverride returns null when the key is gone).
-    if (typeof window !== "undefined") {
+    try {
       const prev = localStorage.getItem(KEY);
       if (prev !== null) {
         localStorage.removeItem(KEY);
@@ -89,6 +91,13 @@ export default function WeightsEditor() {
           new StorageEvent("storage", { key: KEY, oldValue: prev, newValue: null }),
         );
       }
+      setText(DEFAULT_JSON);
+      setError(null);
+      setReadFailed(false);
+      setReceipt(zh ? "已恢复默认权重。" : "Default weights restored.");
+    } catch {
+      setReceipt(null);
+      setError(zh ? "未能恢复默认权重。当前输入已保留。" : "Could not restore defaults. Your draft is still available.");
     }
   }
 
@@ -97,13 +106,13 @@ export default function WeightsEditor() {
       <TmTextarea
         label={zh ? "信号权重（JSON）" : "Signal weights (JSON)"}
         hint={zh ? "仅本机预览：只改变本浏览器里卡片的显示排序，不影响线上权重、推荐快照、机器人或回测。系统自动归一化，只比较相对大小。" : "Local preview only: changes how cards are ordered in this browser; live weights, recommendation snapshots, the bot and backtests are unaffected. Weights are normalized, so only relative values matter."}
-        error={error ?? undefined}
+        error={error ?? (readFailed ? (zh ? "无法读取本地权重。" : "Could not load local weights.") : undefined)}
         id="settings-weight-json"
         value={text}
         onChange={(next) => {
           setText(next);
           setError(null);
-          setSavedAt(null);
+          setReceipt(null);
         }}
         spellCheck={false}
         textareaClassName="h-52 min-h-0 resize-none p-2 text-xs"
@@ -111,8 +120,8 @@ export default function WeightsEditor() {
       <div className="flex flex-wrap items-center gap-2 border-t border-tm-rule pt-2">
         <TmButton variant="primary" onClick={handleSave}>{zh ? "保存权重" : "Save weights"}</TmButton>
         <TmButton variant="ghost" onClick={handleReset}>{zh ? "恢复默认" : "Restore defaults"}</TmButton>
-        {savedAt ? (
-          <span role="status" className="font-tm-mono text-xs text-tm-pos">{zh ? "已保存" : "Saved"} {savedAt}</span>
+        {receipt ? (
+          <span role="status" className="font-tm-mono text-xs text-tm-pos">{receipt}</span>
         ) : null}
       </div>
     </div>

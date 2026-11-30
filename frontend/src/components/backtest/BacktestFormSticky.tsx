@@ -67,6 +67,7 @@ interface BacktestFormStickyProps {
   readonly setParams: React.Dispatch<React.SetStateAction<BacktestParams>>;
   readonly isRunning: boolean;
   readonly onRun: () => void;
+  readonly onZooSource: (entry: ZooEntry | null) => void;
 }
 
 // The web backtest engine is hard-fixed to the pre-cached SP500 panel
@@ -92,6 +93,7 @@ export function BacktestFormSticky({
   setParams,
   isRunning,
   onRun,
+  onZooSource,
 }: BacktestFormStickyProps) {
   const { locale } = useLocale();
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -108,6 +110,7 @@ export function BacktestFormSticky({
   // the /alpha · /factors prefill mapping; topPct/bottomPct are stored as
   // fractions, the form carries 0–100 percentages). Does NOT auto-run.
   function loadFromZoo(entry: ZooEntry) {
+    onZooSource(entry);
     setParams((p) => ({
       ...p,
       expression: entry.expression,
@@ -126,6 +129,7 @@ export function BacktestFormSticky({
   // Reset to defaults; the page's persist effect then overwrites the saved
   // localStorage form with defaults, so "memory" is cleared too (Forgiveness).
   function resetForm() {
+    onZooSource(null);
     setParams(DEFAULT_PARAMS);
   }
 

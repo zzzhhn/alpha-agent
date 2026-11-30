@@ -158,6 +158,7 @@ export function WinLossDistributionPane({ currentRun }: Props) {
               allowDecimals={false}
             />
             <Tooltip
+              isAnimationActive={false}
               contentStyle={{
                 background: "var(--tm-bg-2)",
                 border: "1px solid var(--tm-rule)",
@@ -166,7 +167,7 @@ export function WinLossDistributionPane({ currentRun }: Props) {
                 color: "var(--tm-fg)",
               }}
             />
-            <Bar dataKey="count">
+            <Bar isAnimationActive={false} dataKey="count">
               {dist.map((d, i) => (
                 <Cell
                   key={i}

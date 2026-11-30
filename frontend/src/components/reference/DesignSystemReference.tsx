@@ -52,7 +52,7 @@ export function DesignSystemReference() {
           },
           {
             label: t(locale, "reference.status.version"),
-            value: "2026.09.1",
+            value: "2026.11.30",
           },
           {
             label: t(locale, "reference.status.theme"),

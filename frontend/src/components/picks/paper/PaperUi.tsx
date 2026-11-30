@@ -8,7 +8,7 @@
  *   - Disclaimer: persistent honesty label (fix #6), lucide icon not emoji
  *   - TwoStepConfirm: inline two-step confirm, replaces window.confirm (fix #3)
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
@@ -88,23 +88,52 @@ export function TwoStepConfirm({
   const { locale } = useLocale();
   const [state, setState] = useState<ConfirmState>("idle");
   const [err, setErr] = useState<string | null>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const feedbackRef = useRef<HTMLSpanElement>(null);
+  const focusNext = useRef(false);
+  const pending = useRef(false);
+
+  useEffect(() => {
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    (state === "done" ? feedbackRef.current : actionRef.current)?.focus({ preventScroll: true });
+  }, [state]);
+
+  useEffect(() => {
+    if (state !== "done") return;
+    const timer = setTimeout(() => {
+      focusNext.current = document.activeElement === feedbackRef.current;
+      setState("idle");
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [state]);
+
+  function dismiss() {
+    focusNext.current = true;
+    setState("idle");
+  }
 
   async function confirm() {
+    if (pending.current) return;
+    pending.current = true;
     setState("sending");
     setErr(null);
     try {
       await onConfirm();
+      focusNext.current = document.activeElement === actionRef.current || document.activeElement === document.body;
       setState("done");
-      setTimeout(() => setState("idle"), 2000);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
+      focusNext.current = document.activeElement === actionRef.current || document.activeElement === document.body;
       setState("error");
+    } finally {
+      pending.current = false;
     }
   }
 
   if (state === "done") {
     return (
-      <span className="inline-flex items-center gap-1.5 font-tm-mono text-xs text-tm-pos">
+      <span ref={feedbackRef} role="status" tabIndex={-1} className="inline-flex items-center gap-1.5 font-tm-mono text-xs text-tm-pos">
         <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
         {doneText}
       </span>
@@ -113,9 +142,15 @@ export function TwoStepConfirm({
 
   if (state === "confirm" || state === "sending" || state === "error") {
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" onKeyDown={event => {
+        if (event.key === "Escape" && !pending.current) {
+          event.preventDefault();
+          dismiss();
+        }
+      }}>
         <span className="font-tm-mono text-xs text-tm-muted">{warnText}</span>
         <TmButton
+          ref={actionRef}
           variant={tone === "neg" ? "danger" : "secondary"}
           size="xs"
           onClick={() => void confirm()}
@@ -127,12 +162,13 @@ export function TwoStepConfirm({
         <TmButton
           variant="ghost"
           size="xs"
-          onClick={() => setState("idle")}
+          disabled={state === "sending"}
+          onClick={dismiss}
         >
           {t(locale, "sim.cancel_btn")}
         </TmButton>
         {state === "error" && err ? (
-          <span className="font-tm-mono text-xs text-tm-neg">{err}</span>
+          <span role="alert" className="break-words font-tm-mono text-xs text-tm-neg">{err}</span>
         ) : null}
       </div>
     );
@@ -140,9 +176,10 @@ export function TwoStepConfirm({
 
   return (
     <TmButton
+      ref={actionRef}
       variant="secondary"
       size="xs"
-      onClick={() => setState("confirm")}
+      onClick={() => { focusNext.current = true; setState("confirm"); }}
       className="hover:border-tm-neg hover:text-tm-neg"
     >
       {idleLabel}

@@ -75,10 +75,11 @@ export default function SettingsPage() {
   const { locale } = useLocale();
   const userId = session?.user?.id;
   if (status === "loading") return <TmScreen><p role="status" className="p-5">{t(locale, "common.loading")}</p></TmScreen>;
-  return <AccountSettings key={userId ?? "signed-out"} userId={userId ?? null} />;
+  if (!userId) return <TmScreen><div className="p-5"><TmLinkButton href="/signin?callbackUrl=%2Fsettings">{locale === "zh" ? "登录后管理设置" : "Sign in to manage settings"}</TmLinkButton></div></TmScreen>;
+  return <AccountSettings key={userId} userId={userId} />;
 }
 
-function AccountSettings({ userId }: { readonly userId: string | null }) {
+function AccountSettings({ userId }: { readonly userId: string }) {
   const { locale } = useLocale();
   const zh = locale === "zh";
   const [section, setSection] = useState<SettingsSection>("llm");
@@ -87,8 +88,12 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
   const [connectionError, setConnectionError] = useState("");
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const connectionLock = useRef(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [accountError, setAccountError] = useState("");
+  const [accountNotice, setAccountNotice] = useState("");
+  const [accountDeleted, setAccountDeleted] = useState(false);
+  const accountLock = useRef(false);
   const [showDelete, setShowDelete] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [localCleanupWarning, setLocalCleanupWarning] = useState(false);
@@ -187,12 +192,13 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
     setRevealKey(false);
     clearLocalCredential();
     setShowImportBanner(false);
-    setSavedAt(new Date().toLocaleTimeString());
+    setSavedAt(new Date().toLocaleTimeString(zh ? "zh-CN" : "en-US"));
     if (userId) announceConnectionChange(userId);
   }
 
   async function handleSave() {
-    if (!canSave || connectionBusy) return;
+    if (!canSave || connectionBusy || connectionLock.current) return;
+    connectionLock.current = true;
     resetFeedback();
     setSaving(true);
     // Store server-side; clear the editing field after a successful save.
@@ -206,33 +212,40 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
       recordSaved(resp);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
-    } finally { setSaving(false); }
+    } finally {
+      connectionLock.current = false;
+      setSaving(false);
+    }
   }
 
   async function handleImport() {
-    if (connectionBusy || connectionLoading) return;
+    if (connectionBusy || connectionLoading || connectionLock.current) return;
     const local = loadByok();
     if (!local) {
       setShowImportBanner(false);
       return;
     }
     resetFeedback();
+    connectionLock.current = true;
     setImportBusy(true);
     try {
-      await saveByokServer({
+      const resp = await saveByokServer({
         provider: local.provider,
         api_key: local.apiKey,
         base_url: local.baseUrl,
         model: local.model,
       });
       if (!mounted.current) return;
-      if (userId) announceConnectionChange(userId);
+      if (resp.scope && resp.scope.userId !== userId) throw new Error("Signed-in account changed");
+      announceConnectionChange(userId);
       clearLocalCredential();
       setShowImportBanner(false);
-      await loadConnection();
+      const saved = await loadConnection();
+      if (saved) setSavedAt(new Date().toLocaleTimeString(zh ? "zh-CN" : "en-US"));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : zh ? "导入失败" : "Import failed");
     } finally {
+      connectionLock.current = false;
       setImportBusy(false);
     }
   }
@@ -243,41 +256,62 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
   }
 
   async function handleExport() {
+    if (accountLock.current || accountDeleted) return;
+    accountLock.current = true;
     setExportInProgress(true);
     setAccountError("");
+    setAccountNotice("");
     try {
       const data = await exportAccount();
-      const blob = new Blob([JSON.stringify(data, null, 2)], {
-        type: "application/json",
-      });
+      if (!mounted.current) return;
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "alpha-agent-export.json";
-      a.click();
-      URL.revokeObjectURL(url);
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "alpha-agent-export.json";
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      setAccountNotice(zh ? "账户数据包的下载已发起。" : "Account data download started.");
     } catch (err) {
       setAccountError(err instanceof Error ? err.message : zh ? "导出失败" : "Export failed");
     } finally {
+      accountLock.current = false;
       setExportInProgress(false);
     }
   }
 
   async function handleDeleteAccount() {
-    if (deleteConfirm !== "DELETE") return;
+    if (accountLock.current || (!accountDeleted && deleteConfirm !== "DELETE")) return;
+    accountLock.current = true;
     setDeleteInProgress(true);
     setAccountError("");
+    setAccountNotice("");
+    let deleted = accountDeleted;
     try {
-      await deleteAccount();
-      await signOut({ callbackUrl: "/signin" });
+      if (!deleted) {
+        await deleteAccount();
+        deleted = true;
+        if (!mounted.current) return;
+        setAccountDeleted(true);
+        setDeleteConfirm("");
+      }
+      if (mounted.current) await signOut({ redirectTo: "/signin" });
     } catch (err) {
-      setAccountError(err instanceof Error ? err.message : zh ? "账号删除失败" : "Account deletion failed");
+      setAccountError(deleted
+        ? (zh ? "账户已删除，退出登录失败，请重试退出。" : "Account deleted. Sign-out failed; retry sign-out.")
+        : err instanceof Error ? err.message : zh ? "账号删除失败" : "Account deletion failed");
+    } finally {
+      accountLock.current = false;
       setDeleteInProgress(false);
     }
   }
 
   async function handleClear() {
-    if (connectionBusy) return;
+    if (connectionBusy || connectionLock.current) return;
+    connectionLock.current = true;
     resetFeedback();
     setClearing(true);
     try {
@@ -296,11 +330,16 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
       if (userId) announceConnectionChange(userId);
     } catch (exc) {
       setActionError(exc instanceof Error ? exc.message : String(exc));
-    } finally { setClearing(false); setConfirmClear(false); }
+    } finally {
+      connectionLock.current = false;
+      setClearing(false);
+      setConfirmClear(false);
+    }
   }
 
   async function handleTest() {
-    if (!canTest || connectionBusy) return;
+    if (!canTest || connectionBusy || connectionLock.current) return;
+    connectionLock.current = true;
     setActionError("");
     setTestState({ kind: "running" });
     const started = performance.now();
@@ -347,8 +386,19 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
       if (!mounted.current) return;
       setTestState({ kind: "idle" });
       setActionError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      connectionLock.current = false;
     }
   }
+
+  if (accountDeleted) return (
+    <TmScreen>
+      <TmPane title={zh ? "账户已删除" : "Account deleted"} bodyClassName="space-y-3 p-5">
+        <p role={accountError ? "alert" : "status"} className="text-sm text-tm-muted">{accountError || (zh ? "正在退出登录…" : "Signing out…")}</p>
+        {accountError && <TmButton variant="secondary" loading={deleteInProgress} onClick={() => void handleDeleteAccount()}>{zh ? "重试退出登录" : "Retry sign-out"}</TmButton>}
+      </TmPane>
+    </TmScreen>
+  );
 
   const sectionItems = [
     {key:"llm" as const,label:zh ? "模型连接" : "Model connection"},
@@ -371,7 +421,7 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
               ? { value: zh ? "待确认" : "Unknown", tone: "default" as const }
               : connectionTestStatus(testState.kind === "running" ? testState : { kind: "idle" }, savedReceipt, zh))},
       ]}/>
-    <SegmentedTabs items={sectionItems} active={section} onChange={next=>{if(!connectionBusy)setSection(next);}} idBase="settings-section" ariaLabel={zh ? "设置分类" : "Settings sections"}/>
+    <SegmentedTabs items={sectionItems} active={section} onChange={next=>{if(!connectionBusy && !deleteInProgress && !exportInProgress)setSection(next);}} idBase="settings-section" ariaLabel={zh ? "设置分类" : "Settings sections"}/>
     <section id="settings-section-panel-llm" role="tabpanel" aria-labelledby="settings-section-tab-llm" hidden={section !== "llm"}>
       {showImportBanner && <div className="flex flex-wrap items-center gap-3 border-b border-tm-rule bg-tm-accent-soft p-4 text-sm">
         <p className="flex-1">{t(locale,"settings.byok.import_banner")}</p>
@@ -416,6 +466,7 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
             {serverLast4 && <TmButton variant="ghost" className="ml-auto" disabled={connectionBusy} onClick={()=>setConfirmClear(true)}>{zh ? "移除凭据" : "Remove credential"}</TmButton>}
             {savedAt && <span role="status" className="text-xs text-tm-pos">{zh ? "已保存" : "Saved"} {savedAt}</span>}
           </div>
+          {testState.kind !== "running" && <p className="px-5 py-2 text-xs text-tm-muted">{zh ? "测试会向服务商发送一个最小模型请求，可能计入模型用量或费用。" : "A connection test sends one minimal model request. Provider usage or charges may apply."}</p>}
           {testState.kind === "running" && <p role="status" className="border-t border-tm-rule px-5 py-3 text-sm text-tm-muted">{zh ? "正在向模型发送最小请求；服务商可能需要一些响应时间。" : "Sending a minimal request; your provider may need some response time."}</p>}
           {testState.kind === "ok" && savedReceipt?.ok && <p role="status" className="border-t border-tm-rule px-5 py-3 font-tm-mono text-xs text-tm-pos">{zh ? "连接测试通过" : "Connection test passed"} · {testState.ms.toLocaleString()} ms · {(testState.tokens.prompt+testState.tokens.completion).toLocaleString()} tokens</p>}
           {testState.kind === "fail" && savedReceipt && !savedReceipt.ok && <p role="alert" className="break-words border-t border-tm-rule px-5 py-3 text-sm leading-6 text-tm-neg">{testState.message}</p>}
@@ -471,18 +522,19 @@ function AccountSettings({ userId }: { readonly userId: string | null }) {
         <div className="space-y-3 border-t border-tm-rule pt-5">
           <h2 className="font-tm-mono text-sm font-semibold text-tm-neg">{t(locale,"settings.danger.delete")}</h2>
           <p className="max-w-[65ch] text-sm leading-6 text-tm-muted">{zh ? "永久删除当前账户及其服务端个人数据。这不是清除凭据，也不是重置模拟仓，执行后无法撤销。" : "Permanently remove your account and its server-side personal data. This is not a credential removal or a paper-account reset, and cannot be undone."}</p>
-          <TmButton variant="secondary" className="text-tm-neg" aria-expanded={showDelete} onClick={()=>{setShowDelete(value=>!value);setDeleteConfirm("");}}>{showDelete ? (zh ? "收起删除确认" : "Hide deletion confirmation") : (zh ? "查看删除确认" : "Review account deletion")}</TmButton>
+          <TmButton variant="secondary" className="text-tm-neg" aria-expanded={showDelete} disabled={deleteInProgress} onClick={()=>{setShowDelete(value=>!value);setDeleteConfirm("");}}>{showDelete ? (zh ? "收起删除确认" : "Hide deletion confirmation") : (zh ? "查看删除确认" : "Review account deletion")}</TmButton>
           {showDelete && <div className="space-y-3 border-l-2 border-tm-neg pl-4">
-            <div className="flex flex-wrap items-end gap-3"><TmInput label={zh ? "输入 DELETE 确认" : "Type DELETE to confirm"} value={deleteConfirm} onChange={setDeleteConfirm} autoComplete="off" className="w-52"/>
+            <div className="flex flex-wrap items-end gap-3"><TmInput label={zh ? "输入 DELETE 确认" : "Type DELETE to confirm"} value={deleteConfirm} onChange={setDeleteConfirm} disabled={deleteInProgress} autoComplete="off" className="w-52"/>
               <TmButton variant="danger" onClick={()=>void handleDeleteAccount()} disabled={deleteConfirm !== "DELETE" || deleteInProgress || exportInProgress} loading={deleteInProgress}>{t(locale,"settings.danger.delete")}</TmButton></div>
           </div>}
         </div>
+        {accountNotice && <p role="status" className="text-sm text-tm-pos">{accountNotice}</p>}
         {accountError && <p role="alert" className="break-words text-sm text-tm-neg">{accountError}</p>}
       </TmPane>
     </section>
     <TmDialog open={confirmClear} onClose={()=>{if(!clearing)setConfirmClear(false);}} title={zh ? "移除 LLM 凭据？" : "Remove the LLM credential?"} closeLabel={zh ? "取消" : "Cancel"} className="max-w-[640px]">
       <p className="text-sm leading-7">{zh ? "模型相关功能将无法使用该连接，直到重新配置。研究记录、模拟仓和独立保存的 BRAIN 登录信息不会删除。" : "Model-backed features will lose this connection until it is configured again. Research records, paper accounts and the separately saved BRAIN login remain unchanged."}</p>
-      <div className="mt-5 flex justify-end gap-2"><TmButton variant="secondary" disabled={clearing} onClick={()=>setConfirmClear(false)}>{zh ? "保留" : "Keep"}</TmButton><TmButton variant="danger" disabled={clearing} loading={clearing} onClick={()=>void handleClear()}>{zh ? "确认移除" : "Remove credential"}</TmButton></div>
+      <div className="mt-5 flex flex-wrap justify-end gap-2"><TmButton variant="secondary" disabled={clearing} onClick={()=>setConfirmClear(false)}>{zh ? "保留" : "Keep"}</TmButton><TmButton variant="danger" disabled={clearing} loading={clearing} onClick={()=>void handleClear()}>{zh ? "确认移除" : "Remove credential"}</TmButton></div>
     </TmDialog>
   </TmScreen>;
 }

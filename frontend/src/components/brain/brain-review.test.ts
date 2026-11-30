@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { reconcileBrainSubmission, submitBrainAlpha } from "@/lib/api/brain";
-import { DEFAULT_BRAIN_PAGE_SIZE, brainSubmissionState, familyLabel, hasUnsimulatedCandidates, nextExpandedAlpha, runFailureAction, translateBrainDiagnostic } from "./brain-review";
+import { DEFAULT_BRAIN_PAGE_SIZE, brainSubmissionState, familyLabel, hasUnsimulatedCandidates, miningBudget, nextExpandedAlpha, runFailureAction, trackedMiningRunStatus, translateBrainDiagnostic } from "./brain-review";
 
 describe("BRAIN diagnostic translation", () => {
   it.each([
@@ -120,5 +120,23 @@ describe("BRAIN run review", () => {
     expect(runFailureAction({ id: 160, error_detail: "GitHub API 422: raw response" }, false))
       .not.toContain("raw response");
     expect(runFailureAction({ id: 160 }, false)).not.toContain("No candidates were generated");
+  });
+});
+
+describe("mining request and tracking", () => {
+  it("uses the exact integer budget shown to the user", () => {
+    expect(miningBudget("12", "24")).toEqual({ n: 12, pool: 24 });
+    expect(miningBudget("30", "60")).toEqual({ n: 30, pool: 60 });
+    for (const [n, pool] of [["", "24"], ["12.5", "24"], ["1e1", "24"], ["31", "60"], ["12", "11"], ["12", "61"]]) {
+      expect(miningBudget(n, pool)).toBeNull();
+    }
+  });
+
+  it("requires the exact ledger run to confirm completion or failure", () => {
+    expect(trackedMiningRunStatus(23, { run: null })).toBe("unknown");
+    expect(trackedMiningRunStatus(23, { run: { id: 24, status: "completed" } })).toBe("unknown");
+    expect(trackedMiningRunStatus(23, { run: { id: 23, status: "running" } })).toBe("running");
+    expect(trackedMiningRunStatus(23, { run: { id: 23, status: "completed" } })).toBe("completed");
+    expect(trackedMiningRunStatus(23, { run: { id: 23, status: "failed" } })).toBe("failed");
   });
 });

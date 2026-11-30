@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isClassifiedScreenerSector, screenerDraftKey, screenerSectorLabel } from "./screener-state";
+import { isClassifiedScreenerSector, screenerCapRange, screenerDraftKey, screenerSectorLabel } from "./screener-state";
 
 const draft = {
   selections: [{ id: "momentum", direction: "long_short", weight: 1 }],
@@ -62,5 +62,17 @@ describe("display-only sector localization", () => {
 
   it("retains unfamiliar real classifications rather than inventing a translation", () => {
     expect(screenerSectorLabel("Specialty", "zh")).toBe("Specialty");
+  });
+});
+
+
+describe("market cap filter", () => {
+  it("preserves zero and an omitted bound", () => {
+    expect(screenerCapRange("0", "")).toEqual({ min_cap: 0, max_cap: undefined });
+    expect(screenerCapRange("", "1e9")).toEqual({ min_cap: undefined, max_cap: 1e9 });
+  });
+
+  it.each([["junk", ""], ["", "Infinity"], ["-1", "20"], ["30", "20"]])("blocks invalid bounds %s and %s", (min, max) => {
+    expect(screenerCapRange(min, max)).toBeNull();
   });
 });

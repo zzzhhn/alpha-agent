@@ -45,7 +45,7 @@ type ToastState =
 // ETA countdown bar shown after a successful dispatch. pct is clamped 0..1;
 // `done` means only that the ETA elapsed. It never claims publication success;
 // that requires a terminal recommendation_publish record from the backend.
-function DispatchProgress({
+export function DispatchProgress({
   pct,
   remainingMin,
   done,
@@ -65,10 +65,16 @@ function DispatchProgress({
       : `about ${remainingMin} min remaining`;
   return (
     <div className="flex w-56 flex-col gap-1">
-      <div className="h-1.5 w-full overflow-hidden rounded-[2px] bg-tm-bg-3">
+      <div
+        role="progressbar"
+        aria-label={locale === "zh" ? "预计刷新时间进度" : "Estimated refresh time progress"}
+        aria-valuenow={Math.round(pct * 100)}
+        aria-valuetext={label}
+        className="h-1.5 w-full overflow-hidden rounded-[2px] bg-tm-bg-3"
+      >
         <div
-          className={`h-full transition-[width] duration-1000 ease-linear ${done ? "bg-tm-warn" : "bg-tm-accent"}`}
-          style={{ width: `${Math.round(pct * 100)}%` }}
+          className={`h-full w-full origin-left motion-safe:transition-transform motion-safe:duration-1000 motion-safe:ease-linear ${done ? "bg-tm-warn" : "bg-tm-accent"}`}
+          style={{ transform: `scaleX(${pct})` }}
         />
       </div>
       <span className={`text-xs ${done ? "text-tm-warn" : "text-tm-muted"}`}>

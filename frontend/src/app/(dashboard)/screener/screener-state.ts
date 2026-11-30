@@ -52,3 +52,11 @@ export function screenerDraftKey(draft: {
     asOfDate: draft.asOfDate.trim(),
   });
 }
+
+export function screenerCapRange(min: string, max: string) {
+  const minCap = min.trim() ? Number(min) : undefined;
+  const maxCap = max.trim() ? Number(max) : undefined;
+  if ([minCap, maxCap].some((value) => value !== undefined && (!Number.isFinite(value) || value < 0))) return null;
+  if (minCap !== undefined && maxCap !== undefined && minCap > maxCap) return null;
+  return { min_cap: minCap, max_cap: maxCap };
+}

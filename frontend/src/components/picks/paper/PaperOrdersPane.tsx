@@ -48,8 +48,8 @@ export default function PaperOrdersPane({
   const { locale } = useLocale();
   const zh = locale === "zh";
   const [pageSize, setPageSize] = useState(5);
-  const [paging, setPaging] = useState({ source: orders, page: 1 });
-  const page = paging.source === orders ? Math.min(paging.page, Math.max(1, Math.ceil(orders.length / pageSize))) : 1;
+  const [requestedPage, setPage] = useState(1);
+  const page = Math.min(requestedPage, Math.max(1, Math.ceil(orders.length / pageSize)));
   const visibleOrders = orders.slice((page - 1) * pageSize, page * pageSize);
   const waitingForClose = !botMode && visibleOrders.some((order) => (
     order.status === "pending" && order.order_type === "market"
@@ -80,7 +80,7 @@ export default function PaperOrdersPane({
           </TmTable>
         )}
       </TmTableFrame>
-      {orders.length > 5 ? <TmPagination page={page} pageSize={pageSize} totalItems={orders.length} pageSizeOptions={[5, 10, 20]} onPageChange={next => setPaging({ source: orders, page: next })} onPageSizeChange={next => {setPageSize(next);setPaging({ source: orders, page: 1 });}} labels={{navigation:zh ? "订单分页" : "Order pagination",previous:zh ? "上一页" : "Previous",previousAriaLabel:zh ? "上一页订单" : "Previous orders",next:zh ? "下一页" : "Next",nextAriaLabel:zh ? "下一页订单" : "Next orders",page:(current,count) => `${current} / ${count}`,pageSize:zh ? "每页" : "Per page",total:total => zh ? `本次已载入 ${total} 笔订单` : `${total} loaded orders`}} /> : null}
+      {orders.length > 5 ? <TmPagination page={page} pageSize={pageSize} totalItems={orders.length} pageSizeOptions={[5, 10, 20]} onPageChange={setPage} onPageSizeChange={next => { setPageSize(next); setPage(1); }} labels={{navigation:zh ? "订单分页" : "Order pagination",previous:zh ? "上一页" : "Previous",previousAriaLabel:zh ? "上一页订单" : "Previous orders",next:zh ? "下一页" : "Next",nextAriaLabel:zh ? "下一页订单" : "Next orders",page:(current,count) => `${current} / ${count}`,pageSize:zh ? "每页" : "Per page",total:total => zh ? `本次已载入 ${total} 笔订单` : `${total} loaded orders`}} /> : null}
 
       {showAttribution ? <div>
         <div className="mb-2 border-b border-tm-rule pb-1.5 font-tm-mono text-xs uppercase tracking-[0.08em] text-tm-muted">

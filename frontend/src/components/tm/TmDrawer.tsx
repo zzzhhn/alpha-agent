@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import clsx from "clsx";
 import { TmIconButton } from "./TmButton";
+import { useTmPresence } from "./useTmPresence";
 import { useTmModalFocus } from "./useTmModalFocus";
 
 type DrawerSide = "left" | "right";
@@ -51,12 +52,17 @@ export function TmDrawer({
   const descriptionId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const present = useTmPresence(open, surfaceRef);
   useTmModalFocus(open, onClose, drawerRef, closeRef);
 
-  if (!open || typeof document === "undefined") return null;
+  if (!present || typeof document === "undefined") return null;
 
   return createPortal(
     <div
+      ref={surfaceRef}
+      data-open={open}
+      data-tm-layer={side}
       className={clsx(
         "fixed inset-0 z-[60] flex bg-[var(--tm-scrim)]",
         side === "right" ? "justify-end" : "justify-start",

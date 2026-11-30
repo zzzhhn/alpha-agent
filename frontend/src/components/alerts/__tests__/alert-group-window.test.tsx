@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AlertGroupReadWindow } from "../AlertGroupReadWindow";
+import { fetchAlertWindow } from "../alert-inbox-window";
 import {
   appendAlertInboxPage,
   applyInboxAlertState,
@@ -93,5 +94,22 @@ describe("alert group windows", () => {
     const merged = appendAlertInboxPage(current, page);
     expect(merged.alerts.map(item => item.group_token)).toEqual(["read-window", "prior-day-window"]);
     expect(merged.next_offset).toBeNull();
+  });
+
+  it("reloads the previously read pages using fresh cursors", async () => {
+    const first: AlertInboxResponse = {
+      alerts: [group()], counts: { needs_action: 1, watch: 0, record: 0, resolved: 0 },
+      as_of: "2026-11-11T06:00:00Z", source_status: "fresh", next_offset: 48,
+    };
+    const older = group({ id: 2, group_id: "older-group", group_token: "older-window" });
+    vi.mocked(apiGet)
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, alerts: [older], next_offset: null });
+
+    const restored = await fetchAlertWindow(3);
+    expect(restored.pages).toBe(2);
+    expect(restored.data.alerts.map(item => item.id)).toEqual([51, 2]);
+    expect(apiGet).toHaveBeenCalledTimes(2);
+    expect(apiGet).toHaveBeenNthCalledWith(2, "/api/alerts/inbox?limit=50&offset=48");
   });
 });

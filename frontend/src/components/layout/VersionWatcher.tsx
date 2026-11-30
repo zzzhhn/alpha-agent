@@ -1,22 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, X } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
-import { TmButton, TmIconButton } from "@/components/tm/TmButton";
+import { TmButton } from "@/components/tm/TmButton";
 
 // The commit SHA baked into THIS bundle at build time (next.config env). The
 // live deploy's SHA comes from /api/fe/version at runtime; when they diverge,
 // a newer version has shipped and we prompt a refresh.
 const BAKED = process.env.NEXT_PUBLIC_BUILD_ID;
 const POLL_MS = 60_000;
-const COUNTDOWN_S = 30;
 
 export default function VersionWatcher() {
   const { locale } = useLocale();
   const [newVersion, setNewVersion] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState(COUNTDOWN_S);
   // Versions the user explicitly dismissed — don't re-prompt for the same one.
   const dismissedRef = useRef<string | null>(null);
 
@@ -54,23 +52,6 @@ export default function VersionWatcher() {
     };
   }, []);
 
-  // Drive the auto-refresh countdown once an update is detected.
-  useEffect(() => {
-    if (!newVersion) return;
-    setCountdown(COUNTDOWN_S);
-    const id = setInterval(() => {
-      setCountdown((c) => {
-        if (c <= 1) {
-          clearInterval(id);
-          window.location.reload();
-          return 0;
-        }
-        return c - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [newVersion]);
-
   if (!newVersion) return null;
 
   const dismiss = () => {
@@ -81,22 +62,22 @@ export default function VersionWatcher() {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 max-w-sm">
+    <div className="tm-notice pointer-events-auto ml-auto max-w-sm">
       <div className="flex items-start gap-3 rounded-[2px] border border-tm-rule-2 bg-tm-bg-2 px-4 py-3 shadow-[var(--tm-shadow-floating)]">
         <RefreshCw
-          className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-tm-accent [animation-duration:3s]"
+          className="mt-0.5 h-4 w-4 shrink-0 text-tm-accent"
           strokeWidth={1.75}
         />
         <div className="flex flex-col gap-2">
-          <div className="font-tm-mono text-[12px] text-tm-fg">
+          <div role="status" className="font-tm-mono text-[12px] text-tm-fg">
             {t(locale, "version.new_available")}
           </div>
           <div className="font-tm-mono text-xs text-tm-muted">
-            {t(locale, "version.auto_refresh").replace("{n}", String(countdown))}
+            {t(locale, "version.refresh_hint")}
           </div>
           <div className="mt-0.5 flex items-center gap-2">
             <TmButton
-              variant="primary"
+              variant="secondary"
               size="xs"
               onClick={() => window.location.reload()}
               className="rounded"
@@ -113,12 +94,6 @@ export default function VersionWatcher() {
             </TmButton>
           </div>
         </div>
-        <TmIconButton
-          label={t(locale, "version.later")}
-          onClick={dismiss}
-          className="ml-1 shrink-0"
-          icon={<X className="h-3.5 w-3.5" strokeWidth={1.75} />}
-        />
       </div>
     </div>
   );

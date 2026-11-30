@@ -1,5 +1,6 @@
 "use client";
 
+import { saveZooEntry } from "@/components/zoo/zoo-save";
 import { useCallback, useEffect, useState } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
@@ -17,7 +18,7 @@ import { AlphaResearchContext } from "@/components/alpha/AlphaResearchContext";
 import { AlphaExperimentLedger } from "@/components/alpha/AlphaExperimentLedger";
 import { TmScreen } from "@/components/tm/TmPane";
 import { useToast } from "@/components/ui/toast";
-import { addToZoo, isInZoo, removeFromZoo } from "@/lib/factor-zoo";
+import { isInZoo } from "@/lib/factor-zoo";
 import { getFavorites, getRecent } from "@/lib/hypothesis-history";
 import type { FactorUniverse, HypothesisHistoryEntry } from "@/lib/types";
 import "@/components/alpha/alpha-workbench.css";
@@ -90,11 +91,7 @@ export default function AlphaPage() {
     [locale, toast],
   );
 
-  const handleReTranslate = useCallback(() => {
-    chain.reset();
-    // Yield one React tick so the idle state renders before re-submitting.
-    setTimeout(() => chain.start(text.trim(), universe, validation), 0);
-  }, [chain, text, universe, validation]);
+  const handleReTranslate = handleSubmit;
 
   // translate is available whenever the chain has passed the translate stage.
   const translate =
@@ -115,16 +112,22 @@ export default function AlphaPage() {
 
   const handleOpenBacktest = useCallback(() => {
     if (!translate || typeof window === "undefined") return;
-    window.sessionStorage.setItem("alphacore.backtest.prefill.v1", JSON.stringify({
-      name: translate.spec.name,
-      expression: translate.spec.expression,
-      operators_used: translate.spec.operators_used,
-      lookback: translate.spec.lookback,
-      hypothesis: translate.spec.hypothesis,
-      ...alphaRunConfig(evidenceValidation),
-    }));
+    try {
+      window.sessionStorage.setItem("alphacore.backtest.prefill.v1", JSON.stringify({
+        name: translate.spec.name,
+        expression: translate.spec.expression,
+        operators_used: translate.spec.operators_used,
+        lookback: translate.spec.lookback,
+        hypothesis: translate.spec.hypothesis,
+        justification: translate.spec.justification,
+        ...alphaRunConfig(evidenceValidation),
+      }));
+    } catch {
+      toast.error(locale === "zh" ? "无法在此浏览器中传递回测参数。" : "Could not pass backtest settings in this browser.");
+      return;
+    }
     window.location.assign("/backtest");
-  }, [translate, evidenceValidation]);
+  }, [translate, evidenceValidation, locale, toast]);
 
   // Save-to-Zoo: localStorage via addToZoo (mirrors ZooSaveButton internals).
   // Payload mirrors old page's ZooSaveButton props (lines 276-297):
@@ -155,7 +158,7 @@ export default function AlphaPage() {
       : undefined;
 
     try {
-      const saved = addToZoo({
+      const saved = saveZooEntry({
         name: translate.spec.name,
         expression,
         hypothesis: translate.spec.hypothesis ?? "",
@@ -163,17 +166,16 @@ export default function AlphaPage() {
         headlineMetrics,
         ...alphaRunConfig(evidenceValidation),
       });
-      toast.success(t(locale, "alpha.zoo.savedToast" as Parameters<typeof t>[1]), {
+      toast.success(t(locale, "alpha.zoo.savedToast" as Parameters<typeof t>[1]), saved.undo ? {
         action: {
           label: t(locale, "alpha.zoo.undo" as Parameters<typeof t>[1]),
-          onClick: () => removeFromZoo(saved.id),
+          onClick: () => {
+            if (!saved.undo?.()) toast.error(locale === "zh" ? "无法撤销，条目可能已变更。" : "Could not undo. The entry may have changed.");
+          },
         },
-      });
-    } catch (e) {
-      toast.error(
-        t(locale, "alpha.verdict.saveFailed" as Parameters<typeof t>[1]) +
-          (e instanceof Error ? e.message : String(e))
-      );
+      } : undefined);
+    } catch {
+      toast.error(locale === "zh" ? "浏览器未确认因子库保存成功。" : "The browser could not confirm the factor library save.");
     }
   }, [translate, chain.state, evidenceValidation, toast, locale]);
 

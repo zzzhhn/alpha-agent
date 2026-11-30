@@ -15,7 +15,7 @@
  *    set so the order links back to the pick it came from)
  *  - PaperTradePane, the /paper "下单" tab (ticker editable, no attribution)
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { placeOrder, fetchPaperAccount } from "@/lib/api/paper";
 import { t, type Locale } from "@/lib/i18n";
 import { CheckCircle } from "lucide-react";
@@ -100,6 +100,7 @@ export default function SimOrderForm({
   const [side, setSide] = useState<"buy" | "sell">(initialSide);
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [qty, setQty] = useState<string>("1");
+  const quantityEdited = useRef(false);
   const [limitPrice, setLimitPrice] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +120,7 @@ export default function SimOrderForm({
   }, [availableCash]);
 
   useEffect(() => {
-    if (!fixedTicker || typeof latestPrice !== "number" || latestPrice <= 0) return;
+    if (quantityEdited.current || !fixedTicker || typeof latestPrice !== "number" || latestPrice <= 0) return;
     const allocationBase = portfolioValue ?? availableCash;
     if (typeof allocationBase !== "number" || allocationBase <= 0) return;
     const suggested = Math.max(1, Math.floor((allocationBase * targetWeight) / latestPrice));
@@ -142,7 +143,7 @@ export default function SimOrderForm({
     const effectiveTicker = (fixedTicker ?? ticker).trim().toUpperCase();
     if (!effectiveTicker) { setError(t(locale, "sim.form.ticker_required")); return; }
     if (qtyNum === null) { setError(t(locale, "sim.form.qty_error")); return; }
-    if (orderType === "limit" && (isNaN(limitNum) || limitNum <= 0)) {
+    if (orderType === "limit" && (!Number.isFinite(limitNum) || limitNum <= 0)) {
       setError(t(locale, "sim.form.limit_error")); return;
     }
     setSubmitting(true);
@@ -163,7 +164,6 @@ export default function SimOrderForm({
         fetchPaperAccount().then((a) => setCash(a.available_cash)).catch(() => {});
       }
       onPlaced();
-      setTimeout(() => setPlaced(false), 2000);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -233,7 +233,7 @@ export default function SimOrderForm({
             step={1}
             required
             value={qty}
-            onChange={setQty}
+            onChange={value => { quantityEdited.current = true; setQty(value); }}
             fieldSize="sm"
             className={layout === "ticket" ? "w-full max-w-44" : "w-24"}
           />
@@ -275,12 +275,12 @@ export default function SimOrderForm({
       </div>
 
       {error && (
-        <p className="border border-tm-neg/40 bg-tm-neg/10 px-3 py-2 font-tm-mono text-xs text-tm-neg">{error}</p>
+        <p role="alert" className="break-words border border-tm-neg/40 bg-tm-neg/10 px-3 py-2 font-tm-mono text-xs text-tm-neg">{error}</p>
       )}
       {placed && (
-        <div className="flex items-center gap-2 border border-tm-pos/40 bg-tm-pos/10 px-3 py-2 font-tm-mono text-xs text-tm-pos">
+        <div role="status" className="flex items-center gap-2 border border-tm-pos/40 bg-tm-pos/10 px-3 py-2 font-tm-mono text-xs text-tm-pos">
           <CheckCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-          {t(locale, "sim.form.order_placed")}
+          {locale === "zh" ? "模拟单已提交，请在订单列表查看状态。" : "Paper order submitted. Check the orders list for its status."}
         </div>
       )}
     </form>

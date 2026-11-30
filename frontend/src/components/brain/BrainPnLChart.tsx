@@ -85,6 +85,7 @@ export function BrainPnLChart({
           width={40}
         />
         <Tooltip
+          isAnimationActive={false}
           contentStyle={{
             background: TM_CHART_CSS.surface,
             border: `1px solid ${TM_CHART_CSS.grid}`,
@@ -98,7 +99,7 @@ export function BrainPnLChart({
             kind === "sharpe" ? "Sharpe" : kind === "drawdown" ? "DD" : "PnL",
           ]}
         />
-        <Line type="monotone" dataKey="value" stroke={stroke} strokeWidth={1.5} dot={false} />
+        <Line isAnimationActive={false} type="monotone" dataKey="value" stroke={stroke} strokeWidth={1.5} dot={false} />
       </LineChart>
     </ResponsiveContainer>
   );

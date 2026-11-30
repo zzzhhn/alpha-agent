@@ -9,7 +9,7 @@ export default function CheckEmailPage() {
     setLocale(getLocaleFromStorage());
   }, []);
   return (
-    <div className="mx-auto mt-24 max-w-sm rounded border border-tm-rule bg-tm-bg-2 p-6 text-center">
+    <div className="mx-auto mt-8 w-[calc(100%-2rem)] max-w-sm sm:mt-24 rounded border border-tm-rule bg-tm-bg-2 p-6 text-center">
       <h1 className="mb-2 text-lg font-semibold text-tm-fg">
         {t(locale, "signin.check_email_title")}
       </h1>

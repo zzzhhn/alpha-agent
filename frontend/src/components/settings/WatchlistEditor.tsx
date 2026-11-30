@@ -13,6 +13,7 @@ export default function WatchlistEditor() {
   const zh = locale === "zh";
   const [list, setList] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
+  const [receipt, setReceipt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 8;
@@ -29,18 +30,35 @@ export default function WatchlistEditor() {
     const ticker = draft.trim().toUpperCase();
     if (!ticker) return;
     if (!/^[A-Z]{1,5}$/.test(ticker)) {
+      setReceipt(null);
       setError(t(locale, "watchlist.invalid_ticker").replace("{ticker}", ticker));
       return;
     }
-    const next = addToWatchlist(ticker);
-    setList([...next]);
-    setPage(Math.floor(next.indexOf(ticker) / pageSize) + 1);
-    setDraft("");
-    setError(null);
+    try {
+      const next = addToWatchlist(ticker);
+      setList([...next]);
+      setPage(Math.floor(next.indexOf(ticker) / pageSize) + 1);
+      setDraft("");
+      setError(null);
+      setReceipt(zh ? `本浏览器已关注 ${ticker}。` : `${ticker} is on this browser's watchlist.`);
+    } catch {
+      saveFailed();
+    }
   }
 
   function handleRemove(ticker: string) {
-    setList(removeFromWatchlist(ticker));
+    try {
+      setList(removeFromWatchlist(ticker));
+      setError(null);
+      setReceipt(zh ? `已从本浏览器的关注列表移除 ${ticker}。` : `Removed ${ticker} from this browser's watchlist.`);
+    } catch {
+      saveFailed();
+    }
+  }
+
+  function saveFailed() {
+    setReceipt(null);
+    setError(zh ? "浏览器未能保存关注列表，请重试。" : "Could not save this browser's watchlist. Try again.");
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -67,6 +85,7 @@ export default function WatchlistEditor() {
           {zh ? "添加" : "Add"}
         </TmButton>
       </div>
+      {receipt && <p role="status" className="text-xs text-tm-pos">{receipt}</p>}
       {list.length === 0 ? (
         <div className="font-tm-mono text-xs text-tm-muted py-2">
           {t(locale, "watchlist.empty")}

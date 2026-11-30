@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useTmPresence } from "./useTmPresence";
 import clsx from "clsx";
 
 type Placement = "top" | "right" | "bottom" | "left";
@@ -46,6 +47,7 @@ export function TmTooltip({
   const triggerRef = useRef<HTMLSpanElement>(null);
   const tooltipRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
+  const present = useTmPresence(open, tooltipRef);
   const [position, setPosition] = useState({ top: 0, left: 0 });
 
   const place = useCallback(() => {
@@ -107,13 +109,15 @@ export function TmTooltip({
       }}
     >
       {children}
-      {open
+      {present
         ? createPortal(
             <span
               ref={tooltipRef}
               id={tooltipId}
               role="tooltip"
-              style={{ position: "fixed", top: position.top, left: position.left, width }}
+              data-tm-popup=""
+              data-open={open}
+              style={{ position: "fixed", top: position.top, left: position.left, width, maxWidth: "calc(100vw - 16px)" }}
               className="pointer-events-none z-[1000] whitespace-pre-line rounded-[2px] border border-tm-rule-2 bg-tm-bg-2 p-2 font-sans text-xs leading-5 text-tm-fg shadow-[var(--tm-shadow-floating)]"
             >
               {content}
