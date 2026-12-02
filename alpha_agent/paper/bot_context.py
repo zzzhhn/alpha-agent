@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from alpha_agent.data.security_identity import valid_research_symbol
 from alpha_agent.paper.bot_store import unpack
+from alpha_agent.paper.holding_research import holding_inputs
 from alpha_agent.paper.bot_models import BotConfig
 from alpha_agent.paper.bot_policy import research_age
 from alpha_agent.paper.bot_valuation import CORPORATE_ACTION_REASON, corporate_action_blocked
@@ -169,9 +170,14 @@ async def build_context(pool, run, research_tickers=None):
                 for r in recommendations}
     evidence.update({f"position:{p['ticker']}": {'ticker': p['ticker'], 'kind': 'position', 'usable_for_new_buy': False} for p in book['positions']})
     evidence.update({f"order:{o['id']}": {'ticker': o['ticker'], 'kind': 'order', 'usable_for_new_buy': False} for o in orders})
-    missing_research = [t for t in (research_tickers or []) if t not in symbols]
+    observed_at = datetime.now(UTC)
+    held_research = await holding_inputs(pool, held, recommendations, observed_at,
+                                         source['scheduled_for_date'] if source else None, research_usable)
+    covered = {r['ticker'] for r in recommendations} | {t for t, item in held_research.items() if item['evidence']}
+    missing_research = [t for t in (research_tickers or []) if t not in covered]
     return {
-        'schema_version': 3, 'context_id': str(run['id']), 'created_at': datetime.now(UTC).isoformat(),
+        'schema_version': 4, 'context_id': str(run['id']), 'created_at': observed_at.isoformat(),
+        'holding_research': held_research,
         'config_version': run['config_version'], 'market': market_session(),
         'account': book, 'instruments': instruments, 'open_orders': [dict(o) for o in orders],
         'position_memory': [dict(n) for n in notes], 'recommendations': recommendations,

@@ -59,6 +59,12 @@ describe("paper bot v2 evidence boundaries",()=>{
     expect(bot).toContain("20:31 UTC");
     expect(bot).not.toContain(" CST");
     expect(bot).not.toContain("当前市值");
+    const reviews=renderToStaticMarkup(<PaperPositionsWithSource accountKind="bot" onReview={()=>{}} attribution={[]}
+      positions={[...positions,{...positions[0],ticker:"GAP"}]} reviews={{
+        TEST:{status:"reviewed_hold",in_snapshot:false,citation:"factor:TEST",evidence:[]},
+        GAP:{status:"insufficient",in_snapshot:false,citation:null,evidence:[]}}}/>);
+    expect(reviews).toContain("复核后继续持有");
+    expect(reviews).toContain("证据不足，无法复核");
     const missing=renderToStaticMarkup(<PaperPositionsWithSource positions={[{...positions[0],current_price:null,mark_at:null}]} attribution={[]} accountKind="bot" />);
     expect(missing).not.toContain("$100");
     expect(missing).not.toContain("Invalid Date");

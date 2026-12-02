@@ -18,6 +18,8 @@ import { TmStatePane } from "@/components/tm/TmStatePane";
 import { TmButton } from "@/components/tm/TmButton";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
 import { botZonedTime } from "./PaperBotUi";
+import { holdingReviewLabel } from "./holdingReviewLabel";
+import type { HoldingReview } from "@/lib/api/paper-bot";
 
 function sourceLabel(source: TickerAttribution["source_type"] | undefined, locale: "zh" | "en") {
   if (source === "pick") return t(locale, "sim.workspace.source_pick");
@@ -35,6 +37,7 @@ export default function PaperPositionsWithSource({
   chooseDisabledReason,
   accountKind = "human",
   onReview,
+  reviews,
 }: {
   readonly positions: readonly PositionOut[];
   readonly attribution: readonly TickerAttribution[];
@@ -45,6 +48,7 @@ export default function PaperPositionsWithSource({
   readonly chooseDisabledReason?: string;
   readonly accountKind?: "human" | "bot";
   readonly onReview?: (ticker: string) => void;
+  readonly reviews?: Readonly<Record<string,HoldingReview>>;
 }) {
   const { locale } = useLocale();
   const { timeZone } = useTimezonePreference();
@@ -104,7 +108,7 @@ export default function PaperPositionsWithSource({
                   {!pnlKnown || position.unrealized_pnl === null || position.unrealized_pct === null ? "—" : <>{pnlPositive ? "+" : "-"}${Math.abs(position.unrealized_pnl).toLocaleString(undefined, { maximumFractionDigits: 0 })}<span className="ml-1 font-normal">({position.unrealized_pct >= 0 ? "+" : ""}{position.unrealized_pct.toFixed(2)}%)</span></>}
                 </TmTableCell>
                 <TmTableCell>
-                  {accountKind === "bot" && onReview ? <TmButton variant="ghost" size="xs" aria-label={`${t(locale,"sim.bot.holding_review")} ${position.ticker}`} onClick={()=>onReview(position.ticker)}>{t(locale,"sim.bot.holding_review")}</TmButton> : <span className={clsx(
+                  {accountKind === "bot" && onReview ? <TmButton variant="ghost" size="xs" onClick={()=>onReview(position.ticker)} aria-label={`${position.ticker} · ${holdingReviewLabel(locale,reviews?.[position.ticker])}`}>{holdingReviewLabel(locale,reviews?.[position.ticker])}</TmButton> : <span className={clsx(
                     "border px-1.5 py-0.5 font-tm-mono text-xs uppercase tracking-wide",
                     source?.source_type === "pick" ? "border-tm-accent text-tm-accent" : "border-tm-rule text-tm-fg-2",
                   )}>{accountKind === "bot" ? t(locale, "sim.bot.position_source") : sourceLabel(source?.source_type, locale)}</span>}

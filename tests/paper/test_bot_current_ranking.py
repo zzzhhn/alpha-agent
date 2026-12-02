@@ -42,7 +42,7 @@ def test_incomplete_ranks_are_not_presented_as_confirmed_portfolio_overlap():
 def test_fact_discipline_prompt_is_versioned_and_states_the_owner_rules():
     from alpha_agent.paper.bot_runner import PROMPT_VERSION
 
-    assert PROMPT_VERSION.startswith('bot-system-v2-20261113')
+    assert PROMPT_VERSION.startswith('bot-system-v3-')
     # Owner-approved 2026-11-13 additions (bot-policy offline study): rank change
     # alone is not a replacement reason, costs are stated in NAV terms, unknown
     # net benefit is written as 未知, and imprecise marks are labelled.
