@@ -77,6 +77,14 @@ export type PaperBotConfigPatch = Partial<Pick<PaperBotConfig,
 
 export type PaperBotRunStatus = "queued" | "running" | "completed" | "no_trade" | "partial" | "failed" | "skipped" | "stopped";
 
+export interface HoldingReview {
+  readonly status: "insufficient" | "not_confirmed" | "reviewed_hold" | "target_proposed";
+  readonly in_snapshot: boolean;
+  readonly legacy?: boolean;
+  readonly citation: string | null;
+  readonly evidence: readonly { readonly id: string; readonly date: string; readonly detail: string; readonly source: string }[];
+}
+
 export interface PaperBotRun {
   readonly id: string;
   readonly account_id: number;
@@ -88,7 +96,7 @@ export interface PaperBotRun {
   readonly finished_at: string | null;
   readonly summary: string | null;
   readonly error: string | null;
-  readonly result: Readonly<Record<string, unknown>> | null;
+  readonly result: (Readonly<Record<string, unknown>> & {readonly holding_reviews?: Readonly<Record<string,HoldingReview>>}) | null;
   readonly prompt_tokens: number | null;
   readonly completion_tokens: number | null;
   readonly provider: string | null;

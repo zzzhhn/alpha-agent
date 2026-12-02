@@ -14,6 +14,7 @@ from alpha_agent.paper.bot_models import BotConfig, BotDecision, DecisionParseEr
 from alpha_agent.paper.bot_policy import MODEL_TIMEOUT_SECONDS, model_budget
 from alpha_agent.paper.bot_prompt import PROMPT_VERSION, SYSTEM as SYSTEM, build_decision_messages
 from alpha_agent.paper.market_clock import market_session
+from alpha_agent.paper.holding_research import review_receipts
 
 
 async def model_decision(pool, run, context, config):
@@ -120,10 +121,13 @@ async def step(pool, run_id=None):
                     await store.finish(pool, run, 'failed', summary='模型返回的决策不符合动作／证据契约；未提交订单。', error='invalid_output', result={'outcome_reason': 'invalid_output'})
                     return await current_state(pool, run)
                 await store.diagnose(pool, run, {'model_output': {**output, 'parse_status': 'valid'}})
+                reviews = review_receipts(context.get('holding_research', {}), decision.model_dump(),
+                                          context.get('instruments', []))
                 if decision.decision == 'research' and run['llm_calls'] < 2:
                     if not model_budget(run)['can_call_model']:
                         await complete_run(pool, run, 'no_trade', '模型请求补查，但剩余时间不足以再次研究并执行；保留现有持仓。',
-                                           {'decision': decision.model_dump(), 'actions': [], 'outcome_reason': 'research_budget_exhausted'})
+                                           {'decision': decision.model_dump(), 'actions': [], 'holding_reviews': reviews,
+                                            'outcome_reason': 'research_budget_exhausted'})
                         return await current_state(pool, run)
                     # SQL restricts this to the existing eligible universe;
                     # it never fetches a model-invented URL/ticker remotely.
@@ -138,7 +142,7 @@ async def step(pool, run_id=None):
                     await pool.execute("UPDATE sim_bot_run SET context=$3::jsonb WHERE id=$1 AND lease_token=$2 AND status='running'", run['id'], run['lease_token'], store.dump(expanded))
                     await store.release(pool, run, 'researching')
                 else:
-                    result = {'decision': decision.model_dump(), 'actions': [],
+                    result = {'decision': decision.model_dump(), 'actions': [], 'holding_reviews': reviews,
                               'outcome_reason': 'targets_proposed' if decision.decision == 'rebalance' else
                               decision.no_trade_reason or ('evidence_insufficient' if decision.decision == 'research' else 'strategy_no_op')}
                     await pool.execute("UPDATE sim_bot_run SET result=$3::jsonb,summary=$4 WHERE id=$1 AND lease_token=$2 AND status='running'", run['id'], run['lease_token'], store.dump(result), decision.summary)

@@ -18,6 +18,13 @@ from alpha_agent.paper.market_clock import market_session, target_slot_times
 
 ACTIVE = ('queued', 'running')
 PUBLIC_RUN_COLUMNS = 'id,account_id,trigger,trading_session,status,stage,created_at,started_at,finished_at,expires_at,config_version,result,summary,error,provider,model,prompt_tokens,completion_tokens,llm_calls,diagnostics'
+# Old no-trade runs had no explicit per-symbol receipts. Project only the ticker
+# sets from their frozen input, never the account, strategy, quotes or full prompt.
+PUBLIC_RUN_COLUMNS += """,CASE WHEN result->'decision'->>'decision'='no_trade'
+    AND NOT (result ? 'holding_reviews') AND NOT (context ? 'holding_research')
+    THEN jsonb_build_object('held',jsonb_path_query_array(context,'$.account.positions[*].ticker'),
+        'ranked',jsonb_path_query_array(context,'$.recommendations[*].ticker'),
+        'usable',context->'research_usable_for_new_buy') END AS legacy_review_basis"""
 
 
 def unpack(value):
@@ -36,6 +43,14 @@ def public_run(row):
         result.pop(key, None)
     result['id'] = str(result['id'])
     result['result'] = unpack(result.get('result')) or None
+    basis = unpack(result.pop('legacy_review_basis', None))
+    if basis and result['result'] and 'holding_reviews' not in result['result']:
+        ranked = set(basis.get('ranked') or [])
+        result['result']['holding_reviews'] = {
+            t: {'in_snapshot': t in ranked, 'evidence': [], 'citation': None, 'legacy': True,
+                'status': 'not_confirmed' if t in ranked and basis.get('usable') else 'insufficient'}
+            for t in (basis.get('held') or [])
+        }
     diagnostics = unpack(result.pop('diagnostics', None))
     if diagnostics:
         result['result'] = {**(result['result'] or {}), 'diagnostics': diagnostics}

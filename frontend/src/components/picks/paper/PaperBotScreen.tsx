@@ -266,7 +266,7 @@ function BotWorkspace({ userId, summary, accountTabs }: { readonly userId: strin
         </div> : null}
       </TmPane></div>
     </div>
-    <TmPane title={t(locale,"sim.bot.positions")} meta={acc ? `${acc.positions.length}` : "—"}>{(account.loading && !acc) || account.error ? <PaperBotState loading={account.loading} error={account.error} onRetry={refresh} /> : acc ? <><PaperPositionsWithSource accountKind="bot" positions={acc.positions.slice((shownPositionPage-1)*5,shownPositionPage*5)} attribution={[]} attributionAvailable={false} pendingOrders={acc.pending_orders} onReview={setReviewTicker} />{acc.positions.length>5 ? <PaperBotPagination page={shownPositionPage} total={acc.positions.length} loading={account.loading} onChange={setPositionPage} /> : null}</> : null}</TmPane>
+    <TmPane title={t(locale,"sim.bot.positions")} meta={acc ? `${acc.positions.length}` : "—"}>{(account.loading && !acc) || account.error ? <PaperBotState loading={account.loading} error={account.error} onRetry={refresh} /> : acc ? <><PaperPositionsWithSource accountKind="bot" positions={acc.positions.slice((shownPositionPage-1)*5,shownPositionPage*5)} attribution={[]} attributionAvailable={false} pendingOrders={acc.pending_orders} onReview={setReviewTicker} reviews={latest.data?.result?.holding_reviews} />{acc.positions.length>5 ? <PaperBotPagination page={shownPositionPage} total={acc.positions.length} loading={account.loading} onChange={setPositionPage} /> : null}</> : null}</TmPane>
     <BotResearch userId={userId} id={id} />
     <TmPane title={t(locale,"sim.bot.performance.title")} meta={t(locale,"sim.bot.performance.current_cohort")}>
       {(performance.loading && !performance.data) || performance.error ? <PaperBotState loading={performance.loading} error={performance.error} onRetry={refresh} /> : performance.data ? <PaperBotPerformanceSummary data={performance.data} onDetails={()=>setPerformanceOpen(true)} /> : null}
@@ -306,7 +306,7 @@ function BotWorkspace({ userId, summary, accountTabs }: { readonly userId: strin
     <PaperBotRunDrawer userId={userId} key={detailId ?? "closed"} open={!!detailId} run={details} loading={detailsLoading} error={detailsError} onRetry={()=>{if(detailId)void inspectRunById(detailId);}} onClose={()=>{detailRequestVersion.current++;setDetailId(null);setDetails(null);setDetailsLoading(false);setDetailsError(null);}} />
     <PaperBotPerformanceDrawer data={performance.data} open={performanceOpen} onClose={()=>setPerformanceOpen(false)} />
     {cfg ? <PaperBotScheduleDrawer config={cfg} open={scheduleOpen} onClose={()=>setScheduleOpen(false)} onRun={runId=>{setScheduleOpen(false);void inspectRunById(runId);}} /> : null}
-    {reviewTicker ? <PaperBotPositionReview userId={userId} accountId={id} ticker={reviewTicker} onClose={()=>setReviewTicker(null)} onRun={runId=>{setReviewTicker(null);void inspectRunById(runId);}} /> : null}
+    {reviewTicker ? <PaperBotPositionReview userId={userId} accountId={id} ticker={reviewTicker} receipt={latest.data?.result?.holding_reviews?.[reviewTicker]} runAt={latest.data?.created_at} onClose={()=>setReviewTicker(null)} onRun={runId=>{setReviewTicker(null);void inspectRunById(runId);}} /> : null}
     <PaperBotOrderDrawer order={orderDetails} onClose={()=>setOrderDetails(null)} onRun={runId=>{
       setOrderDetails(null);
       void inspectRunById(runId);

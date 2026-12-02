@@ -69,6 +69,7 @@ class BotDecision(BaseModel):
     actions: list[BotAction] = Field(default_factory=list, max_length=20)
     position_notes: list[PositionNote] = Field(default_factory=list, max_length=20)
     research_tickers: list[str] = Field(default_factory=list, max_length=5)
+    hold_evidence_ids: list[str] = Field(default_factory=list, max_length=20)
     target_semantics: Literal['patch_targets'] = 'patch_targets'
     no_trade_reason: Literal['keep_cash', 'keep_positions', 'strategy_no_op', 'evidence_insufficient'] | None = None
 
