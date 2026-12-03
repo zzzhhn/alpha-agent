@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale } from "@/components/layout/LocaleProvider";
+import { ResultArrival } from "@/components/research/ResultArrival";
 import { classifyFactorTier } from "@/lib/factor-tier";
 import type { FactorBacktestResponse } from "@/lib/types";
 
@@ -16,7 +17,11 @@ function fmt(value: number | null | undefined, digits: number, signed = false): 
 }
 
 /** Only the completed run supplies a verdict. Source fixtures never populate this strip. */
-export function ReportVerdictHero({ primary, running }: { readonly primary: HeroFactor | null; readonly running: boolean }) {
+export function ReportVerdictHero({ primary, running, arrivalRunId = null }: {
+  readonly primary: HeroFactor | null;
+  readonly running: boolean;
+  readonly arrivalRunId?: number | null;
+}) {
   const { locale } = useLocale();
   const zh = locale === "zh";
   if (!primary) return null;
@@ -31,7 +36,7 @@ export function ReportVerdictHero({ primary, running }: { readonly primary: Hero
     <section className="grid min-w-0 gap-4 border-l-[3px] border-l-tm-rule-2 bg-tm-bg-2/40 px-4 py-4 xl:grid-cols-[minmax(0,1fr)_auto]" aria-label={zh ? "本次报告结论" : "Current report verdict"}>
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="font-tm-mono text-xs text-tm-muted">{zh ? "本次结论" : "Run verdict"}</span>
+          <span className="font-tm-mono text-xs text-tm-muted"><ResultArrival runId={arrivalRunId}>{zh ? "本次结论" : "Run verdict"}</ResultArrival></span>
           <h2 className={"font-tm-serif text-[18px] " + tone}>{verdict}</h2>
           {running && <span className="font-tm-mono text-xs text-tm-warn">{zh ? "上次完成的报告" : "Previous completed report"}</span>}
         </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import disclosureStyles from "@/components/tm/disclosure.module.css";
 import { useId, useState, type ReactNode } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmButton, TmLinkButton } from "@/components/tm/TmButton";
@@ -555,7 +556,7 @@ function Catalog({
         <ul key={JSON.stringify([visiblePage, query, group, tier])} className="min-w-0 divide-y divide-tm-rule">
           {filtered.slice(start, start + PAGE_SIZE).map((row) => (
             <li key={row.id} className="min-w-0">
-              <details name={disclosureGroup} className="group min-w-0">
+              <details name={disclosureGroup} className={`group min-w-0 ${disclosureStyles.native}`}>
                 <summary className="grid min-h-8 cursor-pointer list-none grid-cols-[0.75rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-3 py-1.5 text-xs hover:bg-tm-bg-2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-tm-accent group-open:bg-tm-bg-2 sm:grid-cols-[0.75rem_minmax(0,1fr)_auto] [&::-webkit-details-marker]:hidden">
                   <span aria-hidden="true" className="text-tm-accent"><span className="group-open:hidden">+</span><span className="hidden group-open:inline">−</span></span>
                   <span className={`min-w-0 font-semibold text-tm-fg [overflow-wrap:anywhere] ${row.code ? "font-tm-mono" : ""}`}>{row.title}</span>

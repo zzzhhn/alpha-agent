@@ -1,0 +1,84 @@
+.panel[data-closed] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (transition-behavior: allow-discrete) and (content-visibility: hidden) {
+    .panel, .native {
+      --disclosure-travel: 96px;
+      --disclosure-motion:
+        block-size var(--tm-motion-surface) var(--tm-motion-ease),
+        opacity var(--tm-motion-surface) var(--tm-motion-ease);
+      --disclosure-exit: var(--disclosure-motion),
+        content-visibility var(--tm-motion-surface) allow-discrete;
+    }
+
+    .panel, .panel[data-closed] {
+      display: flow-root;
+    }
+
+    .panel {
+      content-visibility: visible;
+      transition: var(--disclosure-motion);
+    }
+
+    .panel[data-closed] {
+      content-visibility: hidden;
+      opacity: 0;
+      transition: var(--disclosure-exit);
+    }
+
+    @supports selector(details::details-content) {
+      .native::details-content {
+        transition: var(--disclosure-motion);
+      }
+
+      .native:not([open])::details-content {
+        opacity: 0;
+      }
+
+      /* Allow a visible exit only when the closing subtree can immediately leave the tab order. */
+      @supports (interactivity: inert) {
+        .native:not([open])::details-content {
+          interactivity: inert;
+          transition: var(--disclosure-exit);
+        }
+      }
+
+      /* WebKit can reveal the body from the summary before it supports
+         intrinsic-size interpolation. Native closing semantics are sufficient here. */
+      @supports not (block-size: calc-size(auto, size)) {
+        .native::details-content {
+          transition: opacity var(--tm-motion-surface) var(--tm-motion-ease),
+            translate var(--tm-motion-surface) var(--tm-motion-ease);
+        }
+        .native:not([open])::details-content { translate: 0 -5px; }
+      }
+    }
+
+    @supports (block-size: calc-size(auto, size)) {
+      /* Long panels take up most of their space immediately. Interpolate
+         only the last part of the height, even for evidence taller than the viewport. */
+      .panel {
+        min-block-size: 0;
+        block-size: calc-size(auto, size);
+        overflow: clip;
+      }
+
+      .panel[data-closed] {
+        block-size: calc-size(auto, max(0px, size - var(--disclosure-travel)));
+      }
+
+      @supports selector(details::details-content) and (interactivity: inert) {
+        .native::details-content {
+          block-size: calc-size(auto, size);
+          overflow: clip;
+        }
+
+        .native:not([open])::details-content {
+          block-size: calc-size(auto, max(0px, size - var(--disclosure-travel)));
+        }
+      }
+    }
+  }
+}

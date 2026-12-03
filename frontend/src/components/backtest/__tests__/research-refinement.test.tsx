@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BacktestFormSticky } from "../BacktestFormSticky";
+import { GroupAccordion } from "../GroupAccordion";
 import { BacktestEmptyState } from "../BacktestEmptyState";
 import { RecentRunsTable } from "../RecentRunsTable";
 import { DEFAULT_PARAMS } from "../useBacktestSession";
@@ -22,6 +23,27 @@ describe("Backtest research refinement", () => {
     expect(html).toContain("bps");
     expect(html).not.toContain('id="backtest-include-breakdown"');
     expect(html).toContain("多空组合");
+  });
+  it("links each evidence trigger and only mounts initially open evidence", () => {
+    const html = renderToStaticMarkup(<>
+      <GroupAccordion title="Risk" count={1} defaultOpen>
+        <button>Risk drilldown</button>
+      </GroupAccordion>
+      <GroupAccordion title="Operations" count={1}>
+        <button>Operations drilldown</button>
+      </GroupAccordion>
+    </>);
+    const [risk, operations] = [...html.matchAll(/aria-controls="([^"]+)"/g)].map((match) => match[1]);
+    expect(risk).toBeTruthy();
+    expect(operations).toBeTruthy();
+    expect(risk).not.toBe(operations);
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain(`id="${risk}"`);
+    expect(html).toContain("Risk drilldown");
+    expect(html).toContain(`id="${operations}"`);
+    expect(html).toContain('data-closed=""');
+    expect(html).not.toContain("Operations drilldown");
   });
   it("freezes form while computing", () => {
     const html = renderToStaticMarkup(<BacktestFormSticky params={DEFAULT_PARAMS} setParams={noop} onZooSource={noop} isRunning onRun={noop} />);

@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
 import type { HypothesisTranslateResponse } from "@/lib/types";
 import { TmDisclosureButton } from "@/components/tm/TmButton";
+import { TmDisclosurePanel } from "@/components/tm/TmDisclosurePanel";
 
 interface Props {
   translate: HypothesisTranslateResponse | null;
@@ -32,6 +33,7 @@ export function AnalyticsAccordion({ translate }: Props) {
   );
 
   const [showAll, setShowAll] = useState(false);
+  const panelId = useId();
 
   if (!translate) return null;
 
@@ -56,18 +58,19 @@ export function AnalyticsAccordion({ translate }: Props) {
         onClick={() => setShowAll((s) => !s)}
         aria-label={accordionLabel()}
         expanded={showAll}
+        aria-controls={panelId}
         label={accordionLabel()}
         meta={locale === "zh" ? "Smoke · LLM 用量 · 操作符" : "Smoke · LLM usage · operators"}
         className="border-x-0 border-t-0"
       />
 
-      {showAll && (
+      <TmDisclosurePanel id={panelId} open={showAll}>
         <div className="grid grid-cols-3 divide-x divide-tm-rule">
           <SmokeDetailPane translate={translate} />
           <LlmProvenancePane translate={translate} />
           <OperatorUsagePane translate={translate} />
         </div>
-      )}
+      </TmDisclosurePanel>
     </section>
   );
 }

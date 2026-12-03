@@ -1,5 +1,6 @@
 "use client";
 
+import disclosureStyles from "@/components/tm/disclosure.module.css";
 import { useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { TmButton } from "@/components/tm/TmButton";
@@ -42,7 +43,7 @@ function CoverageMeter({ rate }: { rate: number | null }) {
 
 function CoverageDisclosure({ title, meta, children, group }: { title: string; meta: ReactNode; children: ReactNode; group: string }) {
   return (
-    <details name={group} className="border-b border-tm-rule last:border-b-0">
+    <details name={group} className={`border-b border-tm-rule last:border-b-0 ${disclosureStyles.native}`}>
       <summary className="cursor-pointer px-3 py-2.5 font-tm-mono text-xs text-tm-fg-2 hover:bg-tm-bg-2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-tm-accent">
         <span className="ml-1 inline-flex w-[calc(100%-1.5rem)] items-center justify-between gap-2 align-middle">
           <span>{title}</span>{meta}

@@ -1,5 +1,6 @@
 "use client";
 
+import disclosureStyles from "@/components/tm/disclosure.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import {
@@ -44,7 +45,7 @@ export function BrainStatusLegend({ zh }: { zh: boolean }) {
     ["LLM: scored / unscored / unavailable / not_configured", zh ? "已评分 / 未返回评分 / 服务不可用 / 未配置模型；均不是仿真结论。" : "Scored / no score returned / unavailable / not configured; these are not simulation outcomes."],
   ];
   return (
-    <details className="w-full font-tm-mono text-xs text-tm-muted">
+    <details className={`w-full font-tm-mono text-xs text-tm-muted ${disclosureStyles.native}`}>
       <summary className="w-fit cursor-pointer focus-visible:outline focus-visible:outline-tm-accent">
         {zh ? "状态图例" : "Status legend"}
       </summary>

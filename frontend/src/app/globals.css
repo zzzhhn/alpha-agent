@@ -526,6 +526,25 @@ select:focus-visible,
   opacity: 1;
   transition: opacity var(--tm-motion-surface) var(--tm-motion-ease);
 }
+/* The portal measures wrapped options on mount. Keeping the remaining travel
+   independent of placement lets even the first upward-opening menu follow its trigger. */
+@property --select-reveal-distance {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-tm-popup="select"] {
+    --select-reveal-direction: -1;
+    translate: 0 calc(var(--select-reveal-direction) * var(--select-reveal-distance));
+    transition-property: opacity, --select-reveal-distance;
+  }
+  [data-tm-popup="select"][data-side="top"] { --select-reveal-direction: 1; }
+  [data-tm-popup="select"][data-open="false"] { --select-reveal-distance: 6px; }
+  @starting-style {
+    [data-tm-popup="select"][data-open="true"] { --select-reveal-distance: 6px; }
+  }
+}
 [data-tm-layer] > [role="dialog"] {
   transition: transform var(--tm-motion-surface) var(--tm-motion-ease);
 }

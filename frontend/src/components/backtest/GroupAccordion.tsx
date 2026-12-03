@@ -17,11 +17,12 @@
  * a /backtest group is a top-level container, not an inline disclosure.
  */
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
 import { TmDisclosureButton } from "@/components/tm/TmButton";
+import { TmDisclosurePanel } from "@/components/tm/TmDisclosurePanel";
 
 export type GroupBadgeSeverity = "warn" | "alert";
 
@@ -47,6 +48,7 @@ export function GroupAccordion({
 }: Props) {
   const { locale } = useLocale();
   const [open, setOpen] = useState<boolean>(defaultOpen);
+  const panelId = useId();
 
   const countLabel = t(locale, "backtest.group.showN" as Parameters<typeof t>[1]).replace(
     "{n}",
@@ -61,6 +63,7 @@ export function GroupAccordion({
     <section className="flex flex-col rounded-[2px] border border-tm-rule bg-tm-bg">
       <TmDisclosureButton
         expanded={open}
+        aria-controls={panelId}
         onClick={() => setOpen((o) => !o)}
         label={
           <span className="flex items-center gap-2">
@@ -83,9 +86,9 @@ export function GroupAccordion({
         meta={open ? hideLabel : countLabel}
         className="h-auto border-x-0 border-t-0 bg-tm-bg-2 px-3 py-2 font-tm-mono text-xs hover:bg-tm-bg-3"
       />
-      {open ? (
+      <TmDisclosurePanel id={panelId} open={open}>
         <div className="flex flex-col gap-3 bg-tm-bg p-3">{children}</div>
-      ) : null}
+      </TmDisclosurePanel>
     </section>
   );
 }

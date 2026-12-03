@@ -74,6 +74,7 @@ export function tmMenuVerticalPosition(top: number, bottom: number, viewportHeig
   return {
     top: openAbove ? Math.max(VIEWPORT_GAP, top - 4 - Math.min(desired, maxHeight)) : bottom + 4,
     maxHeight,
+    openAbove,
   };
 }
 
@@ -109,7 +110,9 @@ export function TmSelectMenu({
   const [open, setOpen] = useState(false);
   const present = useTmPresence(open, listRef);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [position, setPosition] = useState({ top: 0, left: 0, width: 0, maxHeight: MENU_MAX_HEIGHT });
+  const [position, setPosition] = useState({
+    top: 0, left: 0, width: 0, maxHeight: MENU_MAX_HEIGHT, openAbove: false,
+  });
 
   const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
   const selected = options.find((option) => option.value === value);
@@ -249,7 +252,8 @@ export function TmSelectMenu({
             <ul
               ref={listRef}
               id={listboxId}
-              data-tm-popup=""
+              data-tm-popup="select"
+              data-side={position.openAbove ? "top" : "bottom"}
               data-open={open}
               role="listbox"
               tabIndex={0}

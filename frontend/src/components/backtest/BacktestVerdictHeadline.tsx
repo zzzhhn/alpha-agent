@@ -2,6 +2,7 @@
 
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
+import { ResultArrival } from "@/components/research/ResultArrival";
 import { classifyFactorTier } from "@/lib/factor-tier";
 import type { FactorBacktestResponse } from "@/lib/types";
 
@@ -99,8 +100,10 @@ function Kpi({
 
 export function BacktestVerdictHeadline({
   raw,
+  arrivalRunId,
 }: {
   readonly raw: FactorBacktestResponse;
+  readonly arrivalRunId: string | null;
 }) {
   const { locale } = useLocale();
   const tk = (k: string) => t(locale, k as Parameters<typeof t>[1]);
@@ -122,7 +125,7 @@ export function BacktestVerdictHeadline({
         <span
           className={`font-tm-mono text-sm font-semibold ${tone.badge}`}
         >
-          {label}
+          <ResultArrival runId={arrivalRunId}>{label}</ResultArrival>
         </span>
       </div>
 

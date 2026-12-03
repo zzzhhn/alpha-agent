@@ -58,7 +58,7 @@ export function ReferenceSurfaces({ locale }: { readonly locale: Locale }) {
         meta={zh ? "焦点进入、Tab 循环、Escape 关闭并恢复焦点" : "focus entry, Tab loop, Escape close, and focus restore"}
         bodyClassName="p-4"
       >
-        <TmButton variant="secondary" onClick={() => setDialogOpen(true)}>
+        <TmButton variant="secondary" aria-haspopup="dialog" onClick={() => setDialogOpen(true)}>
           {zh ? "打开对话框示例" : "Open dialog example"}
         </TmButton>
         <TmDialog
@@ -81,7 +81,7 @@ export function ReferenceSurfaces({ locale }: { readonly locale: Locale }) {
         meta={zh ? "保留主页面上下文的侧向任务工作区" : "a side task workspace that preserves page context"}
         bodyClassName="p-4"
       >
-        <TmButton variant="secondary" onClick={() => setDrawerOpen(true)}>
+        <TmButton variant="secondary" aria-haspopup="dialog" onClick={() => setDrawerOpen(true)}>
           {zh ? "打开抽屉示例" : "Open drawer example"}
         </TmButton>
         <TmDrawer

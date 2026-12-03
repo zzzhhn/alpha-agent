@@ -30,6 +30,19 @@ describe("expanded workspace layout contracts", () => {
     expect(html).toMatch(/<details name="[^"]+"/);
     expect(html).not.toContain("field_17");
   });
+  it("keeps coverage sections in one initially closed native disclosure group", () => {
+    const html = renderToStaticMarkup(<UniverseCoverage coverage={{
+      ...coverage,
+      field_coverage: [
+        ...coverage.field_coverage,
+        { ...coverage.field_coverage[0], name: "close", category: "ohlcv" },
+      ],
+    }} />);
+    const names = [...html.matchAll(/<details name="([^"]+)"/g)].map((match) => match[1]);
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(1);
+    expect(html).not.toMatch(/<details[^>]*\bopen/);
+  });
   it("keeps all sixteen roster items available in the wider layout", () => {
     const html = renderToStaticMarkup(<UniverseTickers universe={{
       ...universe, tickers: Array.from({ length: 20 }, (_, index) => `STOCK${String(index).padStart(2, "0")}`),

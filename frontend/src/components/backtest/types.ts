@@ -9,7 +9,7 @@ import type { FactorBacktestResponse, FactorSpec, FactorUniverse } from "@/lib/t
 export type RunState =
   | { kind: "idle" }
   | { kind: "running" }
-  | { kind: "ok"; result: FactorBacktestResponse }
+  | { kind: "ok"; result: FactorBacktestResponse; arrivalRunId: string | null }
   | { kind: "error"; message: string };
 
 export type DirectionMode = "long_short" | "long_only" | "short_only";

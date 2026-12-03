@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
+import { ResultArrival } from "@/components/research/ResultArrival";
 import { t } from "@/lib/i18n";
 import type { ZooEntry } from "@/lib/factor-zoo";
 import type { FactorExample } from "@/components/alpha/FactorExamples";
@@ -19,6 +20,7 @@ export function ReportCompareBar({
   examples,
   primaryExpression,
   compareName,
+  arrivalRunId,
   onCompare,
   onCompareExample,
   onClear,
@@ -28,6 +30,7 @@ export function ReportCompareBar({
   readonly examples: readonly FactorExample[];
   readonly primaryExpression: string;
   readonly compareName: string | null;
+  readonly arrivalRunId: number | null;
   readonly onCompare: (entry: ZooEntry) => void;
   readonly onCompareExample: (entry: FactorExample) => void;
   readonly onClear: () => void;
@@ -70,7 +73,7 @@ export function ReportCompareBar({
 
         {compareName ? (
           <span className="inline-flex items-center gap-2 font-tm-mono text-xs text-tm-fg-2">
-            {tk("report.compare2.current")}
+            <ResultArrival runId={arrivalRunId}>{tk("report.compare2.current")}</ResultArrival>
             <span className="text-tm-info">{compareName}</span>
             <TmButton
               variant="secondary"
