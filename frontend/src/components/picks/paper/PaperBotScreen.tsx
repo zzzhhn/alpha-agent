@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
-import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
+import { PaperAccountHeader } from "./PaperAccountHeader";
 import { TmPane, TmScreen } from "@/components/tm/TmPane";
 import { TmButton, TmDisclosureButton, TmLinkButton } from "@/components/tm/TmButton";
 import { TmStatePane } from "@/components/tm/TmStatePane";
@@ -28,7 +28,7 @@ import PaperBotPositionReview from "./PaperBotPositionReview";
 import PaperBotValuation from "./PaperBotValuation";
 import { BotResearch } from "@/components/research/ForwardEvidence";
 
-export default function PaperBotScreen({ userId, accountTabs }: { readonly userId: string; readonly accountTabs: ReactNode }) {
+export default function PaperBotScreen({ userId }: { readonly userId: string }) {
   const { locale } = useLocale();
   const [account,setAccount] = useState<PaperAccountSummary | null>(null);
   const [loading,setLoading] = useState(true);
@@ -42,13 +42,13 @@ export default function PaperBotScreen({ userId, accountTabs }: { readonly userI
     finally { if (version === request.current.version) setLoading(false); }
   },[userId]);
   useEffect(()=>{const state=request.current;void load();return ()=>{state.version++;};},[load]);
-  if (account && !error) return <BotWorkspace key={account.account_id} summary={account} userId={userId} accountTabs={accountTabs} />;
+  if (account && !error) return <BotWorkspace key={account.account_id} summary={account} userId={userId} />;
   // The account name is unknown during discovery; don't flash a different title.
   const title = account?.name || (loading ? <>
     <span aria-hidden="true" className="inline-block h-[1em] w-[5em] align-middle bg-tm-bg-3" />
     <span className="sr-only">{t(locale,"common.loading")}</span>
   </> : t(locale,"sim.bot.title"));
-  return <TmScreen className="overflow-y-auto"><WorkbenchHeader title={title} subtitle={t(locale,"sim.bot.subtitle")} action={<TmButton variant="secondary" loading={loading} onClick={()=>void load()}>{t(locale,"sim.bot.refresh")}</TmButton>} />{accountTabs}
+  return <TmScreen className="paper-account-body"><PaperAccountHeader title={title} subtitle={t(locale,"sim.bot.subtitle")} action={<TmButton variant="secondary" loading={loading} onClick={()=>void load()}>{t(locale,"sim.bot.refresh")}</TmButton>} />
     {loading || error ? <PaperBotState loading={loading} error={error} onRetry={()=>void load()} /> : <TmStatePane state="empty" title={t(locale,"sim.bot.empty")} description={t(locale,"sim.bot.empty_hint")} action={{label:t(locale,"sim.bot.create"),onClick:()=>setCreating(true),variant:"primary"}} className="m-4" />}
     {creating ? <PaperBotConfigDrawer userId={userId} open onClose={()=>{setCreating(false);void load();}} account={null} config={null} onSaved={setAccount} /> : null}
   </TmScreen>;
@@ -57,7 +57,7 @@ export default function PaperBotScreen({ userId, accountTabs }: { readonly userI
 type Resource<T> = { readonly data: T | null; readonly error: unknown; readonly loading: boolean };
 const pending = <T,>(): Resource<T> => ({data:null,error:null,loading:true});
 
-function BotWorkspace({ userId, summary, accountTabs }: { readonly userId: string; readonly summary: PaperAccountSummary; readonly accountTabs: ReactNode }) {
+function BotWorkspace({ userId, summary }: { readonly userId: string; readonly summary: PaperAccountSummary }) {
   const { locale } = useLocale();
   const { timeZone } = useTimezonePreference();
   const id = summary.account_id;
@@ -220,8 +220,8 @@ function BotWorkspace({ userId, summary, accountTabs }: { readonly userId: strin
   const currentWindow=cfg?.schedule_observations?.find(row=>row.status === "waiting");
   const wakeTime=currentWindow?.planned_at ?? cfg?.next_wake_at;
   const shownPositionPage=Math.min(positionPage,Math.max(1,Math.ceil((acc?.positions.length ?? 0)/5)));
-  return <TmScreen className="overflow-y-auto paper-bot-appear">
-    <WorkbenchHeader title={summary.name || t(locale,"sim.bot.title")} subtitle={t(locale,"sim.bot.subtitle")} statuses={[
+  return <TmScreen className="paper-account-body">
+    <PaperAccountHeader title={summary.name || t(locale,"sim.bot.title")} subtitle={t(locale,"sim.bot.subtitle")} statuses={[
       {label:t(locale,"sim.bot.model"),value:cfg ? botModelLabel(cfg.provider,cfg.model) : "—"},
       {label:t(locale,"sim.bot.readiness"),value:cfg?.readiness ? t(locale,cfg.readiness.can_wake ? "sim.bot.can_wake" : "sim.bot.cannot_wake") : "—",tone:cfg?.readiness && !cfg.readiness.can_wake ? "warning" : "default"},
       {label:t(locale,currentWindow ? "sim.bot.schedule.current_window" : "sim.bot.next"),value:cfg?.schedule_enabled && wakeTime ? `${botZonedTime(wakeTime,locale,timeZone)}` : cfg && !cfg.schedule_enabled ? t(locale,"sim.bot.paused") : "—"},
@@ -230,7 +230,6 @@ function BotWorkspace({ userId, summary, accountTabs }: { readonly userId: strin
       <TmButton variant="secondary" onClick={()=>setConfigDraft(cfg)} disabled={!cfg || busy}>{t(locale,"sim.bot.configure")}</TmButton>
       <TmButton onClick={()=>void runNow()} loading={waking} disabled={busy || active || latest.loading || !!latest.error || !canWakePaperBot(cfg)}>{active ? t(locale,"sim.bot.status.running") : t(locale,"sim.bot.wake")}</TmButton>
     </div>} />
-    {accountTabs}
     {refreshing && acc ? <p role="status" className="px-6 py-2 text-xs text-tm-muted">{t(locale,"sim.bot.refreshing")}</p> : null}
     {actionError ? <PaperBotState error={actionError} onRetry={()=>{setActionError(null);refresh();}} /> : null}
     <TmPane title={t(locale,"sim.account.tab")} meta={cfg ? `${t(locale,"sim.bot.version")} ${cfg.config_version}` : "—"}>

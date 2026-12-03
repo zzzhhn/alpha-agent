@@ -21,6 +21,7 @@ import { TmPagination } from "@/components/tm/TmPagination";
 import PicksEvidenceDialog from "./PicksEvidenceDialog";
 import GradeLegend from "./GradeLegend";
 import { TmTooltip } from "@/components/tm/TmTooltip";
+import { slideVisibleResults, useResultMotion } from "@/hooks/useResultMotion";
 import styles from "./PicksTable.module.css";
 
 const HEADER_CLASS = "text-[12px] select-none";
@@ -67,11 +68,23 @@ export default function PicksTable({
   const page = Math.min(pagination?.page ?? (paging.source === picks ? paging.page : 1), pageCount);
   const offset = (page - 1) * pageSize;
   const visiblePicks = picks.slice(offset, offset + pageSize);
-  const pageKey = `${page}:${pageSize}:${picks[0]?.ticker}:${picks.at(-1)?.ticker}:${picks.length}:${picks[0]?.as_of}`;
   useLayoutEffect(() => {
     const frame = viewportRef.current?.querySelector<HTMLElement>("[data-picks-scroll]");
     if (frame) frame.scrollTop = 0;
   }, [page, pageSize]);
+  const requestPageMotion = useResultMotion(page);
+
+  function changePage(next: number) {
+    // TmPagination also calls onPageChange(1) when the page size changes.
+    if (pageSizeRef.current === pageSize) {
+      requestPageMotion(next, () => {
+        const list = viewportRef.current?.querySelector<HTMLElement>("[data-picks-scroll], [role=list]");
+        return slideVisibleResults(list, compact ? ":scope > article" : "tbody > tr", next > page);
+      });
+    }
+    setPaging({ source: picks, page: next });
+    onPaginationChange?.({ page: next, pageSize: pageSizeRef.current });
+  }
   useEffect(() => {
     const query = window.matchMedia("(max-width: 767px)");
     const sync = () => setCompact(query.matches);
@@ -102,7 +115,7 @@ export default function PicksTable({
     <div className="border-b border-tm-rule px-3 py-2 text-xs text-tm-muted">
       {zh ? "点击方向一致度数值，查看样本与统计说明" : "Select direction-hit values for sample details and definitions"}
     </div>
-    {compact ? <div key={pageKey} className={styles.pageEnter}><PicksCards onResearchOpen={onResearchOpen} stockHref={stockHref} picks={visiblePicks} rankOffset={offset} ranked={ranked} ordersDisabled={ordersDisabled} side={side} onEvidenceOpen={card => setEvidence({ source: picks, card, open: true })} /></div> : <TmTableFrame data-picks-scroll role="region" aria-label={zh ? "候选表滚动区" : "Candidate table scroll area"} tabIndex={0} className="max-h-[min(68vh,44rem)] overflow-y-auto overscroll-contain">
+    {compact ? <div className={styles.cardsViewport}><PicksCards onResearchOpen={onResearchOpen} stockHref={stockHref} picks={visiblePicks} rankOffset={offset} ranked={ranked} ordersDisabled={ordersDisabled} side={side} onEvidenceOpen={card => setEvidence({ source: picks, card, open: true })} /></div> : <TmTableFrame data-picks-scroll role="region" aria-label={zh ? "候选表滚动区" : "Candidate table scroll area"} tabIndex={0} className="max-h-[min(68vh,44rem)] overflow-y-auto overscroll-contain">
     <TmTable density="standard" caption={locale === "zh" ? "今日推荐明细" : "Today's recommendations"} className="w-full">
       <TmTableHead className="sticky top-0 z-10 shadow-[0_1px_0_var(--tm-rule)]">
         <TmTableRow>
@@ -149,7 +162,7 @@ export default function PicksTable({
           <TmTableHeaderCell className={HEADER_CLASS}>{t(locale, "sim.tab")}</TmTableHeaderCell>
         </TmTableRow>
       </TmTableHead>
-      <TmTableBody key={pageKey} className={styles.pageEnter}>
+      <TmTableBody>
         {visiblePicks.map((card, i) => (
           <PickRow
             key={JSON.stringify([card.ticker, card.sleeve, side, card.run_id, card.market_date])}
@@ -174,7 +187,7 @@ export default function PicksTable({
     </TmTable>
     </TmTableFrame>}
     <TmPagination page={page} pageSize={pageSize} totalItems={picks.length} pageSizeOptions={[10, 25, 50]} loading={pending}
-      onPageChange={next => { setPaging({ source: picks, page: next }); onPaginationChange?.({ page: next, pageSize: pageSizeRef.current }); }}
+      onPageChange={changePage}
       onPageSizeChange={next => { pageSizeRef.current = next; setPageSize(next); setPaging({ source: picks, page: 1 }); onPaginationChange?.({ page: 1, pageSize: next }); }}
       labels={{
         navigation: zh ? "候选分页" : "Candidate pagination",

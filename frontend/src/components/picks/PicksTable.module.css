@@ -1,8 +1,3 @@
-/* Motion marks a new page, never animates prices or reorders rows on scroll. */
-.pageEnter {
-  animation: global(tm-content-in) var(--tm-motion-surface) var(--tm-motion-ease) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pageEnter { animation: none; }
+.cardsViewport {
+  overflow-x: clip;
 }

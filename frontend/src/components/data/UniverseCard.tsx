@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { TmButton } from "@/components/tm/TmButton";
 import { TmPane } from "@/components/tm/TmPane";
@@ -8,6 +8,7 @@ import { TmInput, TmSelect } from "@/components/tm/TmField";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
 import { sectorLabel as localizedSector } from "@/lib/sector-label";
+import { slideVisibleResults, useResultMotion } from "@/hooks/useResultMotion";
 import type { UniverseInfo, CoverageResponse, FieldCoverage } from "@/lib/types";
 import { DataPagination } from "./DataControls";
 
@@ -176,6 +177,24 @@ export function UniverseTickers({ universe }: { universe: UniverseInfo }) {
   const matches = rows.filter((row) => (!activeSector || row.sector === activeSector) && row.symbol.toLowerCase().includes(needle));
   const current = Math.min(page, Math.max(1, Math.ceil(matches.length / ROSTER_PAGE_SIZE)));
   const visible = matches.slice((current - 1) * ROSTER_PAGE_SIZE, current * ROSTER_PAGE_SIZE);
+  const rosterRef = useRef<HTMLUListElement>(null);
+  const requestRosterMotion = useResultMotion(`${current}:${activeSector}`);
+  const slideRoster = (forward: boolean) => slideVisibleResults(rosterRef.current, "li > div", forward);
+
+  function changePage(next: number) {
+    requestRosterMotion(`${next}:${activeSector}`, () => slideRoster(next > current));
+    setPage(next);
+  }
+
+  function changeSector(next: string) {
+    if (next !== activeSector) {
+      // "All sectors" precedes the localized, sorted sector options.
+      const position = (key: string) => sectors.findIndex(([sectorKey]) => sectorKey === key);
+      requestRosterMotion(`1:${next}`, () => slideRoster(position(next) > position(activeSector)));
+    }
+    setSector(next);
+    setPage(1);
+  }
 
   return (
     <TmPane title={title} meta={zh ? `${number(rows.length)} 只 · 代码升序` : `${number(rows.length)} symbols · A–Z`} className="min-w-0">
@@ -183,7 +202,7 @@ export function UniverseTickers({ universe }: { universe: UniverseInfo }) {
         <TmInput type="search" value={query} onChange={(value) => { setQuery(value); setPage(1); }}
           aria-label={zh ? "搜索股票代码" : "Search ticker symbols"}
           placeholder={zh ? "搜索股票代码" : "Search tickers"} className="min-w-0 flex-[1_1_9rem]" />
-        {sectors.length > 0 && <TmSelect value={activeSector} onChange={(value) => { setSector(value); setPage(1); }}
+        {sectors.length > 0 && <TmSelect value={activeSector} onChange={changeSector}
           aria-label={zh ? "按板块筛选" : "Filter by sector"} className="min-w-0 flex-[1_1_9rem] sm:flex-none"
           options={[
             { value: "", label: zh ? "全部板块" : "All sectors" },
@@ -191,11 +210,13 @@ export function UniverseTickers({ universe }: { universe: UniverseInfo }) {
           ]} />}
       </div>
       {visible.length ? (
-        <ul aria-label={title} className="grid grid-cols-2 gap-px bg-tm-rule sm:grid-cols-4 xl:grid-cols-8">
+        <ul ref={rosterRef} aria-label={title} className="grid grid-cols-2 gap-px bg-tm-rule sm:grid-cols-4 xl:grid-cols-8">
           {visible.map((row) => (
             <li key={row.symbol} className="min-w-0 bg-tm-bg px-3 py-1.5">
-              <code className="block break-all text-xs font-semibold text-tm-fg">{row.symbol}</code>
-              {row.sector && <span className="block text-xs leading-4 text-tm-muted">{sectorLabel(row.sector)}</span>}
+              <div>
+                <code className="block break-all text-xs font-semibold text-tm-fg">{row.symbol}</code>
+                {row.sector && <span className="block text-xs leading-4 text-tm-muted">{sectorLabel(row.sector)}</span>}
+              </div>
             </li>
           ))}
         </ul>
@@ -211,7 +232,7 @@ export function UniverseTickers({ universe }: { universe: UniverseInfo }) {
           }}>{zh ? "清除筛选" : "Clear filters"}</TmButton>}
         </div>
       )}
-      <DataPagination locale={locale} scope={title} page={current} pageSize={ROSTER_PAGE_SIZE} total={matches.length} onChange={setPage} />
+      <DataPagination locale={locale} scope={title} page={current} pageSize={ROSTER_PAGE_SIZE} total={matches.length} onChange={changePage} />
       {activeSector === "Unknown" && (
         <p className="border-t border-tm-rule px-3 py-2 text-xs text-tm-muted">
           {zh ? "未返回板块信息，不等同于退市。" : "Missing sector data does not prove delisting."}{" "}

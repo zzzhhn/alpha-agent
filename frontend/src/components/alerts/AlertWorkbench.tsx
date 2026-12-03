@@ -24,6 +24,7 @@ import { TmStatePane } from "@/components/tm/TmStatePane";
 import { TmScreen } from "@/components/tm/TmPane";
 import { ApiException } from "@/lib/api/client";
 import { useWorkflowUser } from "@/hooks/useWorkflowUser";
+import { useResultMotion } from "@/hooks/useResultMotion";
 import {
   fetchAlertInbox,
   appendAlertInboxPage,
@@ -112,6 +113,21 @@ function alertHeading(zh: boolean) {
   };
 }
 
+function animateDetailHeading(heading: HTMLDivElement | null) {
+  const ticker = heading?.querySelector("h2");
+  const cue = heading?.querySelector(".alerts-inspector-cue");
+  if (!heading || !ticker || !cue) return [];
+  const easing = getComputedStyle(heading).getPropertyValue("--tm-motion-ease").trim() || "ease-out";
+  return [
+    ticker.animate([{ transform: "translateX(-10px)" }, { transform: "none" }], { duration: 240, easing }),
+    cue.animate([
+      { transform: "scaleX(.12)", opacity: 1 },
+      { transform: "scaleX(1)", opacity: 1, offset: .55 },
+      { transform: "scaleX(1)", opacity: 0 },
+    ], { duration: 340, easing }),
+  ];
+}
+
 export default function AlertWorkbench() {
   const { locale } = useLocale();
   const zh = locale === "zh";
@@ -164,6 +180,7 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
   const loaded = useRef(false);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLDivElement>(null);
   const researchRef = useRef<HTMLDivElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
 
@@ -254,6 +271,12 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
   useLayoutEffect(() => { latestNavigation.current = navigation; }, [navigation]);
   const pageItems = useMemo(() => visible.slice((currentPage - 1) * pageSize, currentPage * pageSize), [visible, currentPage]);
   const selected = selectedAlert(pageItems, selectedId);
+  const requestDetailMotion = useResultMotion(selected?.group_id ?? selected?.id ?? null);
+
+  const selectGroup = useCallback((item: AlertInboxItem) => {
+    requestDetailMotion(item.group_id ?? item.id, () => animateDetailHeading(headingRef.current));
+    setSelectedId(item.id);
+  }, [requestDetailMotion]);
 
   useEffect(() => {
     // Each new slice starts at its first row, without moving the page itself.
@@ -299,12 +322,12 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
       const nextIndex = event.key === "j"
         ? Math.min(pageItems.length - 1, index + 1)
         : Math.max(0, index - 1);
-      setSelectedId(pageItems[nextIndex].id);
+      selectGroup(pageItems[nextIndex]);
       listScrollRef.current?.querySelector<HTMLButtonElement>(`[data-alert-row="${pageItems[nextIndex].id}"]`)?.focus();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pending, selected?.id, pageItems]);
+  }, [pending, selected?.id, pageItems, selectGroup]);
 
   function applySavedState(item: AlertInboxItem, saved: AlertTriageState) {
     const displayed = data?.alerts.find(row =>
@@ -567,7 +590,7 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
                       aria-pressed={active}
                       aria-controls="alert-inspector"
                       onClick={() => {
-                        setSelectedId(item.id);
+                        selectGroup(item);
                         if (window.matchMedia("(max-width: 1279px)").matches) {
                           inspectorRef.current?.focus({ preventScroll: true });
                           inspectorRef.current?.scrollIntoView({ block: "start" });
@@ -595,15 +618,26 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
           </section>
 
           <aside ref={inspectorRef} tabIndex={-1} id="alert-inspector" className="alerts-inspector min-w-0 bg-tm-bg-2" aria-label={zh ? "警报详情" : "Alert details"}>
-            <div ref={feedbackRef} role="group" tabIndex={-1} aria-label={zh ? "警报处理反馈" : "Alert action feedback"} className={receipt || actionError || busyId !== null ? "sticky top-0 z-10 border-b border-tm-rule bg-tm-bg-2 px-4 py-2 text-xs" : undefined}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span role="status">{busyId !== null ? (zh ? "正在保存处理结果…" : "Saving alert action…") : receipt?.message}</span>
-                {receipt?.undo ? <TmButton variant="secondary" size="sm" disabled={loading || busyId !== null}
-                  onClick={() => void persistState(receipt.item, receipt.item.state.status, null, receipt)}>
-                  {zh ? "撤销" : "Undo"}
-                </TmButton> : null}
+            <div className="sticky top-0 z-10 bg-tm-bg-2">
+              <div ref={feedbackRef} role="group" tabIndex={-1} aria-label={zh ? "警报处理反馈" : "Alert action feedback"} className={receipt || actionError || busyId !== null ? "border-b border-tm-rule px-4 py-2 text-xs" : undefined}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span role="status">{busyId !== null ? (zh ? "正在保存处理结果…" : "Saving alert action…") : receipt?.message}</span>
+                  {receipt?.undo ? <TmButton variant="secondary" size="sm" disabled={loading || busyId !== null}
+                    onClick={() => void persistState(receipt.item, receipt.item.state.status, null, receipt)}>
+                    {zh ? "撤销" : "Undo"}
+                  </TmButton> : null}
+                </div>
+                {actionError ? <p role="alert" className="break-words text-tm-neg">{actionError}</p> : null}
               </div>
-              {actionError ? <p role="alert" className="break-words text-tm-neg">{actionError}</p> : null}
+              {selected && (
+                <div ref={headingRef} className="relative flex min-h-12 items-center justify-between border-b border-tm-rule px-4 text-xs">
+                  <span aria-hidden="true" className="alerts-inspector-cue" />
+                  <h2 className="relative font-tm-mono text-[18px] font-semibold">{selected.ticker}</h2>
+                  <span className={`relative ${SEVERITY_CLASS[selected.severity].split(" ")[1]}`}>
+                    {severityLabel(selected.severity, locale)} · {workflowLabel(selected.state.status,locale)}
+                  </span>
+                </div>
+              )}
             </div>
             {!selected ? (
               <div className="flex h-full items-center justify-center p-6 text-center text-xs text-tm-muted">
@@ -611,12 +645,6 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
               </div>
             ) : (
               <div>
-                <div className="flex min-h-12 items-center justify-between border-b border-tm-rule px-4 text-xs">
-                  <h2 className="font-tm-mono text-[18px] font-semibold">{selected.ticker}</h2>
-                  <span className={SEVERITY_CLASS[selected.severity].split(" ")[1]}>
-                    {severityLabel(selected.severity, locale)} · {workflowLabel(selected.state.status,locale)}
-                  </span>
-                </div>
                 <section className="border-b border-tm-rule px-4 py-3">
                   <p className="text-sm leading-6 text-tm-fg">{changeSummary(selected,locale)}</p>
                   <div className="mt-3 grid grid-cols-2 gap-2">
@@ -732,7 +760,7 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
               <span className="font-mono text-tm-fg">{item.ticker}</span>
               <span className="text-tm-fg-2">{workflowLabel(item.state.status,locale)}</span>
               <span className="truncate text-tm-muted">{item.state.note ?? (zh ? "状态由当前账户更新" : "State updated by the current account")}</span>
-              <TmButton variant="ghost" size="xs" onClick={()=>{setQueue(queueFor(item));clearFilters();setPage(Math.floor((data?.alerts.filter(row=>queueFor(row)===queueFor(item)).findIndex(row=>row.id===item.id) ?? 0)/pageSize)+1);setSelectedId(item.id);}}>{zh ? "查看记录" : "View record"}</TmButton>
+              <TmButton variant="ghost" size="xs" onClick={()=>{setQueue(queueFor(item));clearFilters();setPage(Math.floor((data?.alerts.filter(row=>queueFor(row)===queueFor(item)).findIndex(row=>row.id===item.id) ?? 0)/pageSize)+1);selectGroup(item);}}>{zh ? "查看记录" : "View record"}</TmButton>
             </div>
           )) : (
             <div className="flex min-h-12 items-center px-4 text-xs text-tm-muted">

@@ -1,0 +1,50 @@
+.root {
+  position: relative;
+  isolation: isolate;
+}
+
+.tabs {
+  --selection-default-fill: var(--tm-bg);
+  --selection-default-line-width: 2px;
+}
+
+.toggles {
+  --selection-default-fill: var(--tm-accent-soft);
+}
+
+/* The server renders the same paint on the active item until geometry is ready. */
+.indicator,
+.root:not([data-selection-ready]) > :is([aria-selected="true"], [aria-checked="true"], [aria-current="page"]) {
+  background-image:
+    linear-gradient(var(--selection-line-color, var(--tm-accent)), var(--selection-line-color, var(--tm-accent))),
+    linear-gradient(var(--selection-fill, var(--selection-default-fill, transparent)), var(--selection-fill, var(--selection-default-fill, transparent)));
+  background-size: 100% var(--selection-line-width, var(--selection-default-line-width, 0px)), 100% 100%;
+  background-origin: border-box;
+  background-position: bottom;
+  background-repeat: no-repeat;
+}
+
+.indicator {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.root[data-selection-ready] > .indicator {
+  display: block;
+}
+
+.toggles:has(> [aria-checked="true"]:disabled) > .indicator {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .indicator[data-moving] {
+    transition-property: transform, width, height;
+    transition-duration: var(--tm-motion-travel, var(--tm-motion-surface));
+    transition-timing-function: var(--tm-motion-ease);
+  }
+}
