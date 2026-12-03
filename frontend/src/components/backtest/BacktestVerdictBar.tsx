@@ -233,7 +233,7 @@ export function BacktestVerdictBar({
 
   return (
     <DecisionStrip
-      headline={<BacktestVerdictHeadline raw={currentRun.raw} />}
+      headline={<BacktestVerdictHeadline raw={currentRun.raw} arrivalRunId={runState.arrivalRunId} />}
       description={baselineRunId
         ? (locale === "zh" ? "当前运行与固定基线同屏比较，差值无需心算。" : "Current run is compared with the pinned baseline; deltas require no mental math.")
         : (locale === "zh" ? "固定一项可信运行后，这里将持续显示基线差值。" : "Pin a credible run to keep baseline deltas visible here.")}

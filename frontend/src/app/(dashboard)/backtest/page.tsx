@@ -155,7 +155,7 @@ export default function BacktestPage() {
   useEffect(() => {
     if (!pendingAutoRun || autoRanRef.current) return;
     autoRanRef.current = true;
-    void runOnce();
+    void runOnce("handoff");
   }, [pendingAutoRun, runOnce]);
 
   // 3) Surface backtest errors as a toast — but only the parsed summary,
@@ -227,6 +227,8 @@ export default function BacktestPage() {
     if (session.currentRun) session.togglePin(session.currentRun.id);
   }, [session]);
 
+  const runManually = () => void runOnce("manual");
+
   const draftChanged = session.currentRun && Object.entries(session.params).some(
     ([key, value]) => key !== "operatorsUsed" && value !== session.currentRun?.params[key as keyof BacktestParams],
   );
@@ -242,7 +244,7 @@ export default function BacktestPage() {
         params={session.params}
         setParams={session.setParams}
         isRunning={session.isRunning}
-        onRun={session.runOnce}
+        onRun={runManually}
         onZooSource={(entry) => setSource(entry ? {
           expression: entry.expression,
           name: entry.name || "user_factor",
@@ -261,7 +263,7 @@ export default function BacktestPage() {
           recentRunsCount={session.recentRuns.length}
           onSaveToZoo={() => handleSaveToZoo()}
           onTogglePin={handleTogglePinCurrent}
-          onReRun={session.runOnce}
+          onReRun={runManually}
         />
         {session.currentRun ? (
           <>

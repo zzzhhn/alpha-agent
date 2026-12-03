@@ -125,7 +125,7 @@ export function useBacktestSession() {
   const [recentRuns, setRecentRuns] = useState<Run[]>([]);
   const [baselineRunId, setBaselineRunId] = useState<string | null>(null);
 
-  const runOnce = useCallback(async () => {
+  const runOnce = useCallback(async (origin: "manual" | "handoff") => {
     if (runLock.current) return;
     const invalid = Object.entries(researchParameterErrors(params, "en")).find(([, error]) => error);
     if (invalid) {
@@ -167,7 +167,7 @@ export function useBacktestSession() {
         const updated = [newRun, ...recentRuns].slice(0, MAX_RECENT_RUNS);
         return updated.some((r) => r.id === prev) ? prev : null;
       });
-      setRunState({ kind: "ok", result });
+      setRunState({ kind: "ok", result, arrivalRunId: origin === "manual" ? newRun.id : null });
     } catch (e) {
       setRunState({
         kind: "error",

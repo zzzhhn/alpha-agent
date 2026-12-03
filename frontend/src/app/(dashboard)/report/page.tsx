@@ -193,6 +193,7 @@ export default function ReportPage() {
   const [error, setError] = useState<string | null>(null);
   const [primary, setPrimary] = useState<FactorReport | null>(null);
   const [compare, setCompare] = useState<FactorReport | null>(null);
+  const [arrival, setArrival] = useState<{ slot: "primary" | "compare"; runId: number } | null>(null);
   const [zoo, setZoo] = useState<readonly ZooEntry[]>([]);
   const [config, setConfig] = useState(DEFAULT_REPORT_CONFIG);
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -213,6 +214,7 @@ export default function ReportPage() {
   // leaked into the backend hypothesis field and triggered HTTP 422.
   const generate = useCallback(
     async (
+      origin: "manual" | "handoff",
       name: string,
       expression: string,
       hypothesis: string,
@@ -251,6 +253,7 @@ export default function ReportPage() {
           setCompare(built);
           setComparisonOpen(true);
         }
+        setArrival((previous) => origin === "manual" ? { slot, runId: (previous?.runId ?? 0) + 1 } : null);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
@@ -286,6 +289,7 @@ export default function ReportPage() {
       setExpr(e.expression);
       setIntuition(e.intuition ?? "");
       void generate(
+        "handoff",
         e.name,
         e.expression,
         e.hypothesis ?? "",
@@ -327,6 +331,7 @@ export default function ReportPage() {
     const example = stagedExample;
     if (!example) return;
     void generate(
+      "manual",
       example.name,
       example.expression,
       locale === "zh" ? example.hypothesisZh : example.hypothesisEn,
@@ -347,7 +352,7 @@ export default function ReportPage() {
 
   function compareZooEntry(entry: ZooEntry) {
     if (!primary) return;
-    void generate(entry.name, entry.expression, entry.hypothesis ?? "", "compare", entry.intuition ?? entry.hypothesis ?? "", primary.config);
+    void generate("manual", entry.name, entry.expression, entry.hypothesis ?? "", "compare", entry.intuition ?? entry.hypothesis ?? "", primary.config);
   }
 
   async function exportHtml() {
@@ -395,6 +400,7 @@ export default function ReportPage() {
     // fetchAll guards anyway.
     const name = factorName.trim() || "user_factor";
     void generate(
+      "manual",
       name,
       expr.trim(),
       stagedZoo?.hypothesis || `tearsheet for ${name}`,
@@ -404,6 +410,7 @@ export default function ReportPage() {
   }
 
   const draftDirty = isReportDraftDirty(factorName, expr, config, primary);
+  const completedArrival = running || error ? null : arrival;
 
   return (
     <TmScreen className="[&>*]:shrink-0">
@@ -527,7 +534,13 @@ export default function ReportPage() {
         </TmPane>
       )}
 
-      {primary && <ReportVerdictHero primary={primary} running={running} />}
+      {primary && (
+        <ReportVerdictHero
+          primary={primary}
+          running={running}
+          arrivalRunId={completedArrival?.slot === "primary" ? completedArrival.runId : null}
+        />
+      )}
 
       {!primary && <ReportEvidenceEmpty running={running} failed={Boolean(error)} hasDraft={Boolean(expr.trim())} />}
 
@@ -558,7 +571,20 @@ export default function ReportPage() {
       {primary && <div className="min-w-0">
         <TmDisclosureButton expanded={comparisonOpen} onClick={() => setComparisonOpen((open) => !open)} label={locale === "zh" ? "因子对比" : "Factor comparison"} meta={compare ? primary.name + " / " + compare.name : locale === "zh" ? "可选 · 单独计算第二个因子" : "Optional · computes a second factor"} className="report-chrome" aria-controls="report-comparison" />
         <section id="report-comparison" className={comparisonOpen ? "min-w-0" : "hidden print:block"}>
-          <ReportCompareBar zoo={zoo} examples={FACTOR_EXAMPLES} primaryExpression={primary.expression} compareName={compare?.name ?? null} onCompare={compareZooEntry} onCompareExample={(example) => void generate(example.name, example.expression, locale === "zh" ? example.hypothesisZh : example.hypothesisEn, "compare", locale === "zh" ? example.hypothesisZh : example.hypothesisEn, primary.config)} onClear={() => setCompare(null)} running={running} />
+          <ReportCompareBar
+            zoo={zoo}
+            examples={FACTOR_EXAMPLES}
+            primaryExpression={primary.expression}
+            compareName={compare?.name ?? null}
+            arrivalRunId={completedArrival?.slot === "compare" ? completedArrival.runId : null}
+            onCompare={compareZooEntry}
+            onCompareExample={(example) => {
+              const hypothesis = locale === "zh" ? example.hypothesisZh : example.hypothesisEn;
+              void generate("manual", example.name, example.expression, hypothesis, "compare", hypothesis, primary.config);
+            }}
+            onClear={() => setCompare(null)}
+            running={running}
+          />
           {compare && <>
             <TmPane title="COMPARE.OVERLAY" meta={primary.name + " / " + compare.name + " · " + primary.backtest.benchmark_ticker}>
               <TmCompareEquityChart factor1Name={primary.name} factor1={primary.backtest.equity_curve} factor2Name={compare.name} factor2={compare.backtest.equity_curve} benchmark={primary.backtest.benchmark_curve} benchmarkTicker={primary.backtest.benchmark_ticker} />

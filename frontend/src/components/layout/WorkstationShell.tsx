@@ -1,8 +1,16 @@
 "use client";
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type MouseEvent, type ReactNode } from "react";
 import { MobileNav, Sidebar } from "./Sidebar";
 import { persistSidebarMode, SIDEBAR_WIDTH, type SidebarMode } from "@/lib/sidebar-state";
+
+function focusDialogTrigger(event: MouseEvent<HTMLElement>) {
+  // Safari can leave focus on the page when a button is clicked. Give the
+  // dialog the actual opener to restore when the reader presses Escape.
+  if (event.detail === 0 || !(event.target instanceof Element)) return;
+  const trigger = event.target.closest<HTMLButtonElement>('button[aria-haspopup="dialog"]:enabled:not([aria-disabled="true"])');
+  if (trigger && trigger !== document.activeElement) trigger.focus({ preventScroll: true });
+}
 
 /**
  * Sidebar + content grid. Only the first grid track changes on collapse, so the
@@ -36,7 +44,7 @@ export function WorkstationShell({
         <Sidebar mode={mode} onToggle={toggle} />
         {/* No padding on <main>: pages render edge-to-edge as workstation
             screens (TmScreen establishes the bg-tm-bg floor itself). */}
-        <main className="tm-workspace min-w-0 overflow-y-auto">{children}</main>
+        <main className="tm-workspace min-w-0 overflow-y-auto" onClickCapture={focusDialogTrigger}>{children}</main>
       </div>
     </>
   );

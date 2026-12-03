@@ -31,6 +31,7 @@ import { TmScreen, TmPane, TmCols2 } from "@/components/tm/TmPane";
 import { TmChip } from "@/components/tm/TmSubbar";
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
 import { DecisionStrip } from "@/components/workbench/DecisionStrip";
+import { ResultArrival } from "@/components/research/ResultArrival";
 import { TmKpi, TmKpiGrid } from "@/components/tm/TmKpi";
 import { TmButton, TmIconButton } from "@/components/tm/TmButton";
 import { TmInput, TmNumberInput, TmRange } from "@/components/tm/TmField";
@@ -97,6 +98,7 @@ export default function ScreenerPage() {
   const runLock = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ScreenerResponse | null>(null);
+  const [arrivalRunId, setArrivalRunId] = useState<number | null>(null);
   const [resultDraftKey, setResultDraftKey] = useState<string | null>(null);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const capRange = screenerCapRange(minCap, maxCap);
@@ -214,6 +216,7 @@ export default function ScreenerPage() {
         return;
       }
       setResult(res.data);
+      setArrivalRunId((runId) => (runId ?? 0) + 1);
       setResultDraftKey(draftKey);
       setExpandedTicker(null);
     } catch (cause) {
@@ -340,6 +343,7 @@ export default function ScreenerPage() {
         <ResultsPane
           key={resultDraftKey}
           result={result}
+          arrivalRunId={running || error ? null : arrivalRunId}
           universeSize={universeSize}
           expandedTicker={expandedTicker}
           onExpand={setExpandedTicker}
@@ -1120,12 +1124,14 @@ function AsOfWithPresets({
 
 function ResultsPane({
   result,
+  arrivalRunId,
   universeSize,
   expandedTicker,
   onExpand,
   onExport,
 }: {
   readonly result: ScreenerResponse;
+  readonly arrivalRunId: number | null;
   readonly universeSize: number | null;
   readonly expandedTicker: string | null;
   readonly onExpand: (t: string | null) => void;
@@ -1154,7 +1160,7 @@ function ResultsPane({
 
   return (
     <TmPane
-      title={locale === "zh" ? "选股结果" : "SCREENER.RESULTS"}
+      title={<ResultArrival runId={arrivalRunId}>{locale === "zh" ? "选股结果" : "SCREENER.RESULTS"}</ResultArrival>}
       meta={locale === "zh" ? `${recs.length} 只候选 · ${result.metadata.method}` : `${recs.length} TOP · ${result.metadata.method}`}
     >
       <TmKpiGrid>
