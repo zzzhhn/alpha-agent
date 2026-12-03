@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchPicks, type PicksResponse } from "@/lib/api/picks";
 import { useFactorMode } from "@/hooks/useFactorMode";
 import { useWorkflowUser } from "@/hooks/useWorkflowUser";
@@ -47,6 +47,7 @@ import PaperOrdersPane from "./PaperOrdersPane";
 import PaperL2Evidence from "./PaperL2Evidence";
 import RecommendationPerformance from "../RecommendationPerformance";
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
+import { PaperAccountHeader, PaperHeaderHost } from "./PaperAccountHeader";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import PaperBotScreen from "./PaperBotScreen";
 import "./paper-bot.css";
@@ -60,34 +61,58 @@ export default function PaperScreen() {
   const pathname = usePathname();
   const [preferredMode] = useFactorMode();
   const { userId, pending } = useWorkflowUser();
+  const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
   const pickQuery = readPaperPickQuery(searchParams, preferredMode);
   const kind = searchParams.get("account") === "bot" ? "bot" : "human";
-  const accountTabs = <SegmentedTabs<"human" | "bot"> className="paper-account-tabs shrink-0" active={kind} ariaLabel={t(locale, "sim.accounts.label")} items={[{key:"human",label:t(locale,"sim.accounts.human")},{key:"bot",label:t(locale,"sim.accounts.bot")}]} onChange={next => {
+  function changeAccount(next: "human" | "bot") {
     const query = new URLSearchParams(searchParams.toString());
     query.set("account", next);
     if (next === "bot") {
       for (const key of ["ticker", "mode", "side", "run", "date"]) query.delete(key);
     }
     router.replace(`${pathname}?${query}`, { scroll: false });
-  }} />;
+  }
   const query = searchParams.toString();
   const returnUrl = query ? `${pathname}?${query}` : pathname;
-  if (!userId) return <TmScreen>
-    <WorkbenchHeader title={t(locale, "sim.page_title")} subtitle={locale === "zh" ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns."} />
-    {accountTabs}
-    {pending ? <Loading /> : <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />}
-  </TmScreen>;
-  return <PaperUserScope.Provider key={userId} value={{ userId }}>
-    {kind === "bot" ? <PaperBotScreen userId={userId} accountTabs={accountTabs} /> : (
-      <HumanPaperAccount userId={userId} accountTabs={accountTabs} pickQuery={pickQuery} returnUrl={returnUrl} />
-    )}
-  </PaperUserScope.Provider>;
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto">
+      <div ref={setHeaderHost} className="shrink-0">
+        {(!userId || !headerHost) && <WorkbenchHeader title={t(locale, "sim.page_title")}
+          subtitle={locale === "zh" ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns."} />}
+      </div>
+      <SegmentedTabs
+        className="paper-account-tabs shrink-0" active={kind} idBase="paper-accounts"
+        ariaLabel={t(locale, "sim.accounts.label")}
+        items={[
+          { key: "human", label: t(locale, "sim.accounts.human") },
+          { key: "bot", label: t(locale, "sim.accounts.bot") },
+        ]}
+        onChange={changeAccount}
+      />
+      <PaperHeaderHost.Provider value={headerHost}>
+        {(["human", "bot"] as const).map(account => (
+          <div key={account} role="tabpanel" id={`paper-accounts-panel-${account}`}
+            aria-labelledby={`paper-accounts-tab-${account}`} hidden={account !== kind}
+            className="paper-account-panel min-w-0 grow shrink-0">
+            {account === kind && (userId && headerHost ? (
+              <PaperUserScope.Provider key={userId} value={{ userId }}>
+                {kind === "bot" ? <PaperBotScreen userId={userId} /> : (
+                  <HumanPaperAccount userId={userId} pickQuery={pickQuery} returnUrl={returnUrl} />
+                )}
+              </PaperUserScope.Provider>
+            ) : pending || userId ? <Loading /> : (
+              <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
+            ))}
+          </div>
+        ))}
+      </PaperHeaderHost.Provider>
+    </div>
+  );
 }
 
 type OrderReceipt = { id: number; ticker: string };
 interface HumanPaperProps {
   readonly userId: string;
-  readonly accountTabs: ReactNode;
   readonly pickQuery: ReturnType<typeof readPaperPickQuery>;
   readonly returnUrl: string;
 }
@@ -98,7 +123,7 @@ function HumanPaperAccount(props: HumanPaperProps) {
     receipt={receipt} onOrderCommitted={setReceipt} />;
 }
 
-function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl, receipt, onOrderCommitted }: HumanPaperProps & {
+function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommitted }: HumanPaperProps & {
   receipt: OrderReceipt | null;
   onOrderCommitted: (receipt: OrderReceipt | null) => void;
 }) {
@@ -250,8 +275,8 @@ function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl, receipt, 
   };
 
   return (
-    <TmScreen className="overflow-y-auto">
-      <WorkbenchHeader
+    <TmScreen className="paper-account-body">
+      <PaperAccountHeader
         eyebrow={locale === "zh" ? "每日工作流 · 组合执行" : "Daily workflow · Portfolio execution"}
         title={zh ? t(locale, "sim.page_title") : "Paper trading"}
         subtitle={zh ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns."}
@@ -262,7 +287,6 @@ function HumanPaperScreen({ userId, accountTabs, pickQuery, returnUrl, receipt, 
         ]}
         action={<TmButton variant="secondary" loading={refreshing} loadingLabel={zh ? "更新中" : "Updating"} onClick={() => void loadAll(false)}>{zh ? "刷新账户" : "Refresh account"}</TmButton>}
       />
-      {accountTabs}
       <TmPane
         title={locale === "zh" ? "账户概览" : "Account overview"}
         meta={

@@ -7,6 +7,8 @@ import {
   type ReactNode,
 } from "react";
 import clsx from "clsx";
+import { useSelectionIndicator } from "../ui/useSelectionIndicator";
+import styles from "../ui/SelectionIndicator.module.css";
 
 export interface TmToggleOption<K extends string> {
   readonly value: K;
@@ -48,6 +50,8 @@ export function TmToggleGroup<K extends string>({
   const generatedId = useId();
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
 
+  const { rootRef, indicatorRef } = useSelectionIndicator(':scope > [aria-checked="true"]');
+
   function choose(index: number) {
     const option = options[index];
     if (!option || option.disabled) return;
@@ -79,16 +83,20 @@ export function TmToggleGroup<K extends string>({
 
   return (
     <div
+      ref={rootRef}
       role="radiogroup"
       aria-label={ariaLabel}
       aria-orientation={orientation}
       onKeyDown={onKeyDown}
       className={clsx(
+        styles.root,
+        styles.toggles,
         "inline-flex shrink-0 overflow-hidden rounded-[2px] border border-tm-rule bg-tm-bg-2",
         orientation === "vertical" && "flex-col",
         className,
       )}
     >
+      <span ref={indicatorRef} className={styles.indicator} data-selection-indicator="" aria-hidden="true" />
       {options.map((option, index) => {
         const selected = option.value === value;
         return (
@@ -112,7 +120,7 @@ export function TmToggleGroup<K extends string>({
                 : "w-full justify-start border-b border-tm-rule last:border-b-0",
               SIZE_STYLES[size],
               selected
-                ? "bg-tm-accent-soft text-tm-accent"
+                ? "text-tm-accent"
                 : "text-tm-muted hover:bg-tm-bg-3 hover:text-tm-fg",
             )}
           >

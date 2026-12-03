@@ -503,10 +503,24 @@ select:focus-visible,
 :root {
   --tm-motion-press: 90ms;
   --tm-motion-surface: 150ms;
+  --tm-motion-travel: 260ms;
   --tm-motion-ease: cubic-bezier(.2, .7, .2, 1);
 }
 [data-theme="dark"] { color-scheme: dark; }
 [data-theme="light"] { color-scheme: light; }
+
+.tm-route-rail {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 2px;
+  margin: 0 !important;
+  pointer-events: none;
+  visibility: hidden;
+  background: var(--tm-accent);
+}
+[data-selection-ready] > .tm-route-rail { visibility: visible; }
+[data-selection-ready] [data-route-rail-fallback] { visibility: hidden; }
+.tm-route-rail[data-moving] { transition: transform var(--tm-motion-travel) var(--tm-motion-ease); }
 
 [data-tm-layer], [data-tm-popup] {
   opacity: 1;

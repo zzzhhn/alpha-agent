@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useLocale } from "./LocaleProvider";
 import SidebarAuthSlot from "./SidebarAuthSlot";
+import { useSelectionIndicator } from "@/components/ui/useSelectionIndicator";
 import { SystemHealthIndicator, useNavStatus } from "./SystemHealth";
 import { TmTooltip } from "@/components/tm/TmTooltip";
 import { TmDrawer } from "@/components/tm/TmDrawer";
@@ -83,6 +84,7 @@ export function Sidebar({
   const zh = locale === "zh";
   const collapsed = mode === "collapsed";
   const signals = useNavSignals();
+  const routeRail = useSelectionIndicator<HTMLElement>('a[aria-current="page"] [data-route-rail-fallback]');
 
   const toggleLabel = collapsed
     ? (zh ? "展开侧栏 Expand sidebar" : "Expand sidebar 展开侧栏")
@@ -106,7 +108,7 @@ export function Sidebar({
         />
       </div>
 
-      <nav className={clsx("space-y-2.5 border-b border-tm-rule", collapsed ? "px-1.5 py-3" : "p-3")}>
+      <nav ref={routeRail.rootRef} className={clsx("relative space-y-2.5 border-b border-tm-rule", collapsed ? "px-1.5 py-3" : "p-3")}>
         {NAV_GROUPS.map((group) => {
           const containsActive = group.items.some((item) => isNavActive(pathname, item.href));
           const groupSignal = group.items.map((item) => signals[item.id]).find(Boolean);
@@ -140,7 +142,7 @@ export function Sidebar({
                 )}
               >
                 <PendingRoute />
-                {active ? <span aria-hidden className="absolute inset-y-1 left-0 w-0.5 bg-tm-accent" /> : null}
+                {active ? <span aria-hidden data-route-rail-fallback className="absolute inset-y-1 left-0 w-0.5 bg-tm-accent" /> : null}
                 <Icon aria-hidden className={clsx("h-4 w-4 shrink-0", active ? "text-tm-accent" : "text-tm-muted group-hover:text-tm-fg-2")} strokeWidth={1.75} />
                 {collapsed ? (
                   signal ? <span aria-hidden className={clsx("absolute right-2 top-1.5 h-2 w-2 ring-2 ring-tm-bg", DOT[signal.tone])} /> : null
@@ -210,6 +212,7 @@ export function Sidebar({
             </div>
           );
         })}
+        <span ref={routeRail.indicatorRef} aria-hidden="true" className="tm-route-rail" />
       </nav>
 
       <div className={clsx("mt-auto flex items-center gap-1.5 border-t border-tm-rule py-2 text-xs text-tm-muted", collapsed ? "justify-center px-1" : "px-3")}>

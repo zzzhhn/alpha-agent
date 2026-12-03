@@ -8,6 +8,15 @@
 .alerts-inbox .alerts-inbox-row { display: block; min-height: 84px; padding-block: 6px; }
 .alerts-inbox-row > p, .alerts-inbox-row > div:last-child { margin-top: 4px; }
 .alerts-audit { flex-shrink: 0; }
+.alerts-inspector-cue {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-origin: left center;
+  border-left: 3px solid var(--tm-accent);
+  background: linear-gradient(to right, var(--tm-accent-soft), transparent);
+  opacity: 0;
+}
 .alerts-page-enter { animation: tm-content-in var(--tm-motion-surface) var(--tm-motion-ease) both; }
 @media (prefers-reduced-motion: reduce) { .alerts-page-enter { animation: none; } }
 @media (max-width: 1279px) {

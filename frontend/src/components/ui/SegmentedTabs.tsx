@@ -2,21 +2,9 @@
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
-/**
- * SegmentedTabs: canonical high-affordance tab bar.
- *
- * The old style (thin accent underline + accent text on the active tab) was
- * too quiet: users couldn't tell the bar was switchable. This version makes
- * the selection unmistakable:
- *   - active segment uses the content background, accent text, and a 2px
- *     accent bar on the shared bottom rule, without competing with the page's
- *     filled primary action;
- *   - inactive segments are muted but get a clear hover background, so they
- *     read as pressable;
- *   - vertical dividers between segments make the bar read as a control.
- *
- * Same component, same look on both pages → consistent affordance.
- */
+import { useSelectionIndicator } from "./useSelectionIndicator";
+import styles from "./SelectionIndicator.module.css";
+
 export interface SegmentedTabItem<K extends string> {
   readonly key: K;
   readonly label: string;
@@ -41,6 +29,8 @@ export function SegmentedTabs<K extends string>({
 }) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
 
+  const { rootRef, indicatorRef } = useSelectionIndicator(':scope > [aria-selected="true"]');
+
   function moveFocus(index: number, event: KeyboardEvent<HTMLButtonElement>) {
     let next = index;
     if (event.key === "ArrowRight") next = (index + 1) % items.length;
@@ -57,10 +47,12 @@ export function SegmentedTabs<K extends string>({
 
   return (
     <div
+      ref={rootRef}
       role="tablist"
       aria-label={ariaLabel}
-      className={`flex items-stretch divide-x divide-tm-rule/50 overflow-x-auto border-b border-tm-rule bg-tm-bg-2 ${className}`}
+      className={`${styles.root} ${styles.tabs} flex items-stretch overflow-x-auto border-b border-tm-rule bg-tm-bg-2 ${className}`}
     >
+      <span ref={indicatorRef} className={styles.indicator} data-selection-indicator="" aria-hidden="true" />
       {items.map((item, index) => {
         const isActive = item.key === active;
         const tabId = idBase ? `${idBase}-tab-${item.key}` : undefined;
@@ -79,8 +71,9 @@ export function SegmentedTabs<K extends string>({
             onKeyDown={(event) => moveFocus(index, event)}
             className={[
               "relative flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 font-tm-mono text-xs uppercase tracking-[0.06em] transition-colors",
+              index > 0 ? "border-l border-tm-rule/50" : "",
               isActive
-                ? "bg-tm-bg font-semibold text-tm-accent after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-tm-accent"
+                ? "font-semibold text-tm-accent"
                 : "font-medium text-tm-muted hover:bg-tm-bg-3 hover:text-tm-fg",
             ].join(" ")}
           >

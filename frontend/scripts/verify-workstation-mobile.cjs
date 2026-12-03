@@ -82,6 +82,17 @@ async function checkHeader(page) {
     tabs: tabs.getBoundingClientRect().top,
   }));
   assert.ok(paperBoxes.tabs >= paperBoxes.header, "Account tabs start below the header");
+  const accountBar = await paperTabs.elementHandle();
+  await paperTabs.getByRole("tab").first().press("End");
+  await page.waitForURL(url => url.searchParams.get("account") === "bot");
+  await page.waitForFunction(bar => bar.isConnected &&
+    bar.querySelector('[aria-selected="true"]') === document.activeElement, accountBar);
+  await paperTabs.getByRole("tab").last().press("Home");
+  await page.waitForURL(url => url.searchParams.get("account") === "human");
+  assert.ok(await accountBar.evaluate(bar => bar.isConnected &&
+    bar.querySelector('[aria-selected="true"]') === document.activeElement),
+  "Switching back preserves the account bar and keyboard focus");
+  await accountBar.dispose();
 
   await open(page, "/data");
   const status = page.getByText("Research panel through", { exact: true });
