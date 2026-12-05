@@ -10,7 +10,7 @@ function money(value: number): string {
 
 export default function PaperSourceSummary({ rows }: { readonly rows: readonly TickerAttribution[] }) {
   const { locale } = useLocale();
-  const groups = (["pick", "manual", "mixed"] as const).map((source) => {
+  const groups = (["pick", "manual", "copy", "mixed"] as const).map((source) => {
     const matching = rows.filter((row) => row.source_type === source);
     return {
       source,
@@ -21,6 +21,7 @@ export default function PaperSourceSummary({ rows }: { readonly rows: readonly T
   const label = {
     pick: t(locale, "sim.workspace.source_pick"),
     manual: t(locale, "sim.workspace.source_manual"),
+    copy: locale === "zh" ? "跟单" : "Copy",
     mixed: t(locale, "sim.workspace.source_mixed"),
   } as const;
 
@@ -29,7 +30,7 @@ export default function PaperSourceSummary({ rows }: { readonly rows: readonly T
       <div className="border-b border-tm-rule bg-tm-bg-2 px-3 py-1.5 font-tm-mono text-xs uppercase tracking-wide text-tm-muted">
         {t(locale, "sim.workspace.source_record")}
       </div>
-      <div className="grid grid-cols-3 divide-x divide-tm-rule">
+      <div className="grid grid-cols-2 divide-x divide-tm-rule sm:grid-cols-4">
         {groups.map((group) => (
           <div key={group.source} className="px-3 py-2.5">
             <div className="font-tm-mono text-xs uppercase tracking-wide text-tm-muted">{label[group.source]}</div>
@@ -38,6 +39,9 @@ export default function PaperSourceSummary({ rows }: { readonly rows: readonly T
           </div>
         ))}
       </div>
+      {rows.some(row => row.copy_trades !== undefined) ? <p className="border-t border-tm-rule px-3 py-2 font-tm-mono text-xs text-tm-muted">
+        {locale === "zh" ? "跟单成交" : "Copy fills"} {rows.reduce((sum, row) => sum + (row.copy_trades ?? 0), 0)}
+      </p> : null}
     </div>
   );
 }

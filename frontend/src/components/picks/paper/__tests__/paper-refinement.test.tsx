@@ -7,10 +7,31 @@ import PaperOrdersPane from "../PaperOrdersPane";
 import PaperCurvePane from "../PaperCurvePane";
 import SimOrderForm from "../../SimOrderForm";
 import PaperBotScreen from "../PaperBotScreen";
+import { PaperAccountSlots } from "../PaperAccountControls";
+import type { PaperAccountSummary } from "@/lib/api/paper-bot";
 
 describe("paper workspace refinement", () => {
+  it("renders five numbered slots with the selected account and next free slot identified", () => {
+    const account: PaperAccountSummary = { account_id: 12, kind: "human", name: "Second test", slot: 2, is_default: false, initial_cash: 10000, status: "active", strategy: "standard" };
+    const html = renderToStaticMarkup(<PaperAccountSlots accounts={[account]} selected={account} onSelect={() => {}} onCreate={() => {}} onManage={() => {}} comparisonOpen={false} onCompare={() => {}} />);
+    expect(html.match(/aria-label="(?:席位 [1345]|2 · Second test)/g)).toHaveLength(5);
+    expect(html).toContain('aria-current="true"');
+    expect(html).toContain('aria-label="席位 1：创建账户"');
+    expect(html).toContain('aria-label="席位 3：空席位"');
+  });
+
+  it("breaks out copied shares and reports the actual bot review cycle", () => {
+    const position = { ticker: "AAPL", qty: 10, manual_qty: 4, copy_qty: 6, avg_cost: 100, current_price: 110, unrealized_pnl: 100, unrealized_pct: 10 };
+    const human = renderToStaticMarkup(<PaperPositionsWithSource positions={[position]} attribution={[]} />);
+    expect(human).toContain("手动 4 / 跟单 6");
+    const bot = renderToStaticMarkup(<PaperPositionsWithSource accountKind="bot" positions={[position]} attribution={[]} onReview={() => {}} reviews={{
+      AAPL: { status:"not_confirmed", in_snapshot:false, citation:null, evidence:[], holding_sessions:5, remaining_sessions:0, cycle_status:"review_due" },
+    }} />);
+    expect(bot).toContain("已持有 5 / 剩余 0 个交易日");
+    expect(bot).toContain("到期，待复核");
+  });
   it("reserves the bot title while its account name is loading", () => {
-    const html = renderToStaticMarkup(<PaperBotScreen userId="fixture" />);
+    const html = renderToStaticMarkup(<PaperBotScreen userId="fixture" summary={null} />);
     const heading = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "";
     expect(heading).toContain('aria-hidden="true"');
     expect(heading).toContain("加载中");

@@ -1,11 +1,17 @@
-import { paperFetch, type AccountResponse, type EquityCurveResponse, type OrderListResponse } from "./paper";
+import { paperFetch, paperAccountPath as root, type AccountResponse, type EquityCurveResponse, type OrderListResponse, type ResetResponse } from "./paper";
+
+export type PaperAccountKind = "human" | "bot";
+export type PaperAccountStrategy = "standard" | "tactical5";
 
 export interface PaperAccountSummary {
   readonly account_id: number;
-  readonly kind: "human" | "bot";
+  readonly kind: PaperAccountKind;
   readonly name: string;
   readonly status: string;
   readonly initial_cash: number;
+  readonly slot: number | null;
+  readonly is_default: boolean;
+  readonly strategy: PaperAccountStrategy;
 }
 
 export interface PaperBotConfig {
@@ -82,6 +88,9 @@ export interface HoldingReview {
   readonly in_snapshot: boolean;
   readonly legacy?: boolean;
   readonly citation: string | null;
+  readonly holding_sessions?: number | null;
+  readonly remaining_sessions?: number | null;
+  readonly cycle_status?: string | null;
   readonly evidence: readonly { readonly id: string; readonly date: string; readonly detail: string; readonly source: string }[];
 }
 
@@ -129,12 +138,17 @@ export interface PaperBotPerformance {
   readonly comparators: { readonly spy: { readonly basis: string }; readonly cash: { readonly basis: string }; readonly deterministic: { readonly available: boolean; readonly reason: string } };
 }
 
-const root = (id: number) => `/api/paper/accounts/${id}`;
 export const isActivePaperRun = (run: PaperBotRun | null | undefined) => run?.status === "queued" || run?.status === "running";
 /** Scheduling and non-blocking research warnings do not determine manual readiness. */
 export const canWakePaperBot = (config: PaperBotConfig | null | undefined) => config?.credential_configured === true && config.readiness?.can_wake !== false;
 export const fetchPaperAccounts = (userId: string) => paperFetch<{ accounts: readonly PaperAccountSummary[] }>(userId, "/api/paper/accounts");
-export const createPaperBotAccount = (userId: string, body: { name: string; initial_cash: number }) => paperFetch<PaperAccountSummary>(userId, "/api/paper/accounts", { method: "POST", body: JSON.stringify(body) });
+export const createPaperAccount = (userId: string, body: {
+  kind: PaperAccountKind; name: string; initial_cash: number; request_id: string; strategy: PaperAccountStrategy;
+}) => paperFetch<PaperAccountSummary>(userId, "/api/paper/accounts", { method: "POST", body: JSON.stringify(body) });
+export const patchPaperAccount = (userId: string, id: number, body: { name: string } | { archive: true }) =>
+  paperFetch<PaperAccountSummary>(userId, root(id), { method: "PATCH", body: JSON.stringify(body) });
+export const resetPaperBotAccount = (userId: string, id: number) =>
+  paperFetch<ResetResponse>(userId, `${root(id)}/reset`, { method: "POST" });
 export const fetchBotAccount = (userId: string, id: number) => paperFetch<AccountResponse>(userId, root(id));
 export const fetchBotCurve = (userId: string, id: number) => paperFetch<EquityCurveResponse>(userId, `${root(id)}/equity-curve`);
 export const fetchBotOrders = (userId: string, id: number, limit = 5, offset = 0) => paperFetch<OrderListResponse>(userId, `${root(id)}/orders?limit=${limit}&offset=${offset}`);

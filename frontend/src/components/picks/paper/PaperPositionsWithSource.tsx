@@ -25,6 +25,7 @@ function sourceLabel(source: TickerAttribution["source_type"] | undefined, local
   if (source === "pick") return t(locale, "sim.workspace.source_pick");
   if (source === "mixed") return t(locale, "sim.workspace.source_mixed");
   if (source === "manual") return t(locale, "sim.workspace.source_manual");
+  if (source === "copy") return locale === "zh" ? "跟单" : "Copy";
   return locale === "zh" ? "来源待确认" : "Source unavailable";
 }
 
@@ -83,6 +84,9 @@ export default function PaperPositionsWithSource({
         <TmTableBody>
           {positions.map((position) => {
             const source = sourceByTicker.get(position.ticker);
+            const copiedShares = accountKind === "human" ? position.copy_qty ?? 0 : 0;
+            const manualShares = position.manual_qty ?? (position.qty - copiedShares);
+            const review = reviews?.[position.ticker];
             const pnlPositive = position.unrealized_pnl !== null && position.unrealized_pnl >= 0;
             const pnlKnown = position.unrealized_pnl !== null && position.unrealized_pct !== null && (position.current_price !== null || accountKind !== "bot");
             const currentValue = position.current_price === null
@@ -96,7 +100,12 @@ export default function PaperPositionsWithSource({
             return (
               <TmTableRow key={position.ticker}>
                 <TmTableRowHeader className="text-[12px] font-semibold text-tm-accent">{position.ticker}</TmTableRowHeader>
-                <TmTableCell numeric textAlign="right" className="text-xs text-tm-fg-2">{position.qty.toLocaleString()}</TmTableCell>
+                <TmTableCell numeric textAlign="right" className="text-xs text-tm-fg-2">
+                  {position.qty.toLocaleString()}
+                  {copiedShares > 0 ? <span className="mt-1 block text-tm-muted">
+                    {locale === "zh" ? `手动 ${manualShares.toLocaleString()} / 跟单 ${copiedShares.toLocaleString()}` : `Manual ${manualShares.toLocaleString()} / Copy ${copiedShares.toLocaleString()}`}
+                  </span> : null}
+                </TmTableCell>
                 <TmTableCell numeric textAlign="right" className="text-xs text-tm-fg-2">${position.avg_cost.toFixed(2)}</TmTableCell>
                 <TmTableCell numeric textAlign="right" className="text-xs text-tm-fg-2">
                   {currentValue === null ? "—" : `$${currentValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`}
@@ -108,11 +117,20 @@ export default function PaperPositionsWithSource({
                   {!pnlKnown || position.unrealized_pnl === null || position.unrealized_pct === null ? "—" : <>{pnlPositive ? "+" : "-"}${Math.abs(position.unrealized_pnl).toLocaleString(undefined, { maximumFractionDigits: 0 })}<span className="ml-1 font-normal">({position.unrealized_pct >= 0 ? "+" : ""}{position.unrealized_pct.toFixed(2)}%)</span></>}
                 </TmTableCell>
                 <TmTableCell>
-                  {accountKind === "bot" && onReview ? <TmButton variant="ghost" size="xs" onClick={()=>onReview(position.ticker)} aria-label={`${position.ticker} · ${holdingReviewLabel(locale,reviews?.[position.ticker])}`}>{holdingReviewLabel(locale,reviews?.[position.ticker])}</TmButton> : <span className={clsx(
-                    "border px-1.5 py-0.5 font-tm-mono text-xs uppercase tracking-wide",
-                    source?.source_type === "pick" ? "border-tm-accent text-tm-accent" : "border-tm-rule text-tm-fg-2",
-                  )}>{accountKind === "bot" ? t(locale, "sim.bot.position_source") : sourceLabel(source?.source_type, locale)}</span>}
-                  {source?.latest_pick_date ? <span className="ml-2 font-tm-mono text-xs text-tm-muted">{source.latest_pick_date}</span> : null}
+                  {accountKind === "bot" && onReview ? <>
+                    <TmButton variant="ghost" size="xs" onClick={()=>onReview(position.ticker)} aria-label={`${position.ticker} · ${holdingReviewLabel(locale,review)}`}>{holdingReviewLabel(locale,review)}</TmButton>
+                    {review && (review.holding_sessions != null || review.remaining_sessions != null || review.cycle_status) ? <div className="space-y-1 px-2 text-xs text-tm-muted">
+                      <p>{locale === "zh" ? `已持有 ${review.holding_sessions ?? "—"} / 剩余 ${review.remaining_sessions ?? "—"} 个交易日` : `Held ${review.holding_sessions ?? "—"} / ${review.remaining_sessions ?? "—"} sessions left`}</p>
+                      {review.cycle_status ? <p>{cycleStatusLabel(review.cycle_status, locale)}</p> : null}
+                    </div> : null}
+                  </> : <div className="flex flex-wrap items-center gap-1.5">
+                    {accountKind === "bot" || copiedShares <= 0 || manualShares > 0 ? <span className={clsx(
+                      "border px-1.5 py-0.5 font-tm-mono text-xs uppercase tracking-wide",
+                      source?.source_type === "pick" ? "border-tm-accent text-tm-accent" : "border-tm-rule text-tm-fg-2",
+                    )}>{accountKind === "bot" ? t(locale, "sim.bot.position_source") : sourceLabel(source?.source_type, locale)}</span> : null}
+                    {copiedShares > 0 ? <span className="border border-tm-info px-1.5 py-0.5 font-tm-mono text-xs text-tm-info">{locale === "zh" ? "跟单" : "Copy"}</span> : null}
+                    {source?.latest_pick_date && (copiedShares <= 0 || manualShares > 0) ? <span className="font-tm-mono text-xs text-tm-muted">{source.latest_pick_date}</span> : null}
+                  </div>}
                 </TmTableCell>
               </TmTableRow>
             );
@@ -124,4 +142,15 @@ export default function PaperPositionsWithSource({
       </p>
     </TmTableFrame>
   );
+}
+
+function cycleStatusLabel(status: string, locale: "zh" | "en") {
+  const labels: Record<string, readonly [string, string]> = {
+    active: ["周期内", "In cycle"],
+    review_due: ["到期，待复核", "Review due"],
+    renewed: ["复核后续持", "Renewed"],
+    exit_proposed: ["建议退出", "Exit proposed"],
+    deferred: ["延后复核", "Review deferred"],
+  };
+  return labels[status]?.[locale === "zh" ? 0 : 1] ?? status;
 }

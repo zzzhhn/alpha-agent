@@ -78,12 +78,14 @@ export function TwoStepConfirm({
   doneText,
   onConfirm,
   tone = "neg",
+  disabled = false,
 }: {
   readonly idleLabel: string;
   readonly warnText: string;
   readonly doneText: string;
   readonly onConfirm: () => Promise<void>;
   readonly tone?: "neg" | "accent";
+  readonly disabled?: boolean;
 }) {
   const { locale } = useLocale();
   const [state, setState] = useState<ConfirmState>("idle");
@@ -114,7 +116,7 @@ export function TwoStepConfirm({
   }
 
   async function confirm() {
-    if (pending.current) return;
+    if (pending.current || disabled) return;
     pending.current = true;
     setState("sending");
     setErr(null);
@@ -155,6 +157,7 @@ export function TwoStepConfirm({
           size="xs"
           onClick={() => void confirm()}
           loading={state === "sending"}
+          disabled={disabled}
           loadingLabel={t(locale, "sim.confirm_btn")}
         >
           {t(locale, "sim.confirm_btn")}
@@ -179,6 +182,7 @@ export function TwoStepConfirm({
       ref={actionRef}
       variant="secondary"
       size="xs"
+      disabled={disabled}
       onClick={() => { focusNext.current = true; setState("confirm"); }}
       className="hover:border-tm-neg hover:text-tm-neg"
     >
