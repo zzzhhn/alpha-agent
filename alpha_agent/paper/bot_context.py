@@ -127,6 +127,8 @@ def bound_tactical_context(context):
     for row in context['recommendations']:
         for key in ('drivers', 'drags'):
             row[key] = [clip(value, 24) for value in row[key][:3]]
+        for key in ('previous_tier', 'previous_rank'):
+            row.pop(key, None)
     for packet in context['holding_research'].values():
         for evidence in packet['evidence']:
             evidence['detail'] = clip(evidence['detail'], 96)
@@ -142,6 +144,14 @@ def bound_tactical_context(context):
     for row in context['recommendations']:
         row.pop('recent_observations', None)
     return context
+
+
+def _latest_observation_channels(events):
+    """Keep the latest item per independent source class, not only bullish items."""
+    by_source = {}
+    for event in events:
+        by_source.setdefault(event['source'], event)
+    return list(by_source.values())
 
 
 async def build_context(pool, run, research_tickers=None):
@@ -238,17 +248,14 @@ async def build_context(pool, run, research_tickers=None):
         observations = await tactical_observations(pool, held + alternatives, observed_at)
         quotes_usable = all(quotes.get(t, {}).get('quality') == 'fresh' for t in held)
         for ticker, item in held_research.items():
-            item['evidence'].extend(observations.get(ticker, []))
+            item['evidence'].extend(_latest_observation_channels(observations.get(ticker, [])))
             item.update(cycles[ticker], **assess_data(cycles[ticker], item['evidence'], quotes_usable=quotes_usable))
         for recommendation in recommendations:
             ticker = recommendation['ticker']
             if ticker in alternatives:
                 # One official and one independent observation is enough for
                 # detail; the full 50 never incur per-name research/quote calls.
-                events = observations.get(ticker, [])
-                recommendation['recent_observations'] = [
-                    next(event for event in events if event['source'] == source_name)
-                    for source_name in dict.fromkeys(e['source'] for e in events)]
+                recommendation['recent_observations'] = _latest_observation_channels(observations.get(ticker, []))
         tactical_context = {'tactical': {
             'strategy': STRATEGY, 'cycle_length': CYCLE_LENGTH, 'top50_screen': screen,
             'top50_complete': {r['rank'] for r in screen} == set(range(1, 51)),

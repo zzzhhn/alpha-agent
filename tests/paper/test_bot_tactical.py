@@ -250,10 +250,16 @@ async def test_frozen_full_book_separates_scan_from_details_stays_bounded_and_ex
             VALUES($1,$2,'old thesis',$3,$4)''', aid, held[0], old, stamp(20))
         await db.execute('''INSERT INTO sim_order(account_id,cohort_id,ticker,side,order_type,qty,signal_date)
             VALUES($1,0,'OTHER','buy','market',10,$2)''', aid, stamp(20).date())
+        await db.executemany('''INSERT INTO sim_order(account_id,cohort_id,ticker,side,order_type,qty,signal_date,
+            accepted_at,expires_at) VALUES($1,1,$2,'buy','market',10,$3,$4,$4)''',
+            [(aid, t, stamp(30).date(), stamp(30)) for t in candidates[:40]])
 
         class Book:
             def model_dump(self):
-                return {'reset_count': 1, 'positions': [{'ticker': t, 'qty': 10} for t in held]}
+                return {'reset_count': 1, 'positions': [
+                    {'ticker': t, 'qty': 10, 'avg_cost': 99.5, 'current_price': 100,
+                     'unrealized_pnl': 5, 'unrealized_pct': 0.5, 'price_quality': 'fresh',
+                     'mark_at': stamp(30).isoformat()} for t in held]}
 
         async def marks(tickers, _):
             return {t: {'quality': 'fresh', 'price': 100, 'as_of': stamp(30).isoformat(),
@@ -272,8 +278,50 @@ async def test_frozen_full_book_separates_scan_from_details_stays_bounded_and_ex
     assert candidates[49] in packet['tactical']['detailed_alternatives']
     assert len(packet['recommendations']) == 28 and len(packet['quotes']) == 28
     assert 'UNKNOWN' in packet['research_unavailable']
-    assert not packet['position_memory'] and not packet['recent_decisions'] and not packet['open_orders']
+    assert not packet['position_memory'] and not packet['recent_decisions']
+    assert len(packet['open_orders']) == 40 and all(o['ticker'] != 'OTHER' for o in packet['open_orders'])
     assert len(packet['holding_research']) == 20
-    assert all(h['cycle_status'] == 'review_due' and len(h['evidence']) == 5 for h in packet['holding_research'].values())
-    assert not any(v['ticker'] == candidates[20] for v in packet['evidence_map'].values())
+    assert all(h['cycle_status'] == 'review_due' and len(h['evidence']) == 3 for h in packet['holding_research'].values())
+    assert not any(v['ticker'] == candidates[20] and v['kind'] == 'research'
+                   for v in packet['evidence_map'].values())
     assert len(dump(packet).encode()) <= 64_000
+
+
+async def test_runner_persists_proposal_before_execution_and_invalid_model_has_no_proposal(monkeypatch):
+    from alpha_agent.llm.base import LLMResponse
+    from alpha_agent.paper import bot_runner, bot_store
+
+    reviewed = context([rated()])
+    reviewed.update(account={'reset_count': 0}, created_at=stamp(30).isoformat())
+    reviewed['tactical'].update(cycle_length=5, screen_count=50, top50_complete=True, detailed_alternatives=[],
+                                configured_round_trip_fee_bps=20, configured_round_trip_slippage_bps=10,
+                                historical_net_5_session_edge=None, historical_edge_status='unknown')
+    run = {'id': 'replay', 'account_id': 1, 'stage': 'deciding', 'config_version': 1, 'lease_token': 'lease',
+           'expires_at': datetime.now(UTC) + timedelta(minutes=10), 'context': reviewed,
+           'config_snapshot': BotConfig(horizon_sessions=5).model_dump(), 'llm_calls': 0}
+    monkeypatch.setattr(bot_store, 'claim', AsyncMock(return_value=run))
+    monkeypatch.setattr(bot_store, 'diagnose', AsyncMock())
+    monkeypatch.setattr(bot_store, 'release', AsyncMock())
+    monkeypatch.setattr(bot_store, 'finish', AsyncMock())
+    monkeypatch.setattr(bot_runner, 'market_session', lambda: {'is_open': True})
+    accepted = AsyncMock(return_value=run['id'])
+    submit = AsyncMock()
+    monkeypatch.setattr(bot_runner, 'persist_tactical_result', accepted)
+    monkeypatch.setattr(bot_runner, 'submit_targets', submit)
+    monkeypatch.setattr(bot_runner, 'model_decision', AsyncMock(return_value=LLMResponse(
+        response().model_dump_json(), 'local-test', 1, 1)))
+    pool = type('Pool', (), {'fetchval': AsyncMock(return_value=1), 'fetchrow': AsyncMock(return_value={
+        'id': run['id'], 'status': 'running', 'stage': 'executing'})})()
+    await bot_runner.step(pool)
+    receipt, renewals, stage = accepted.call_args.args[2], accepted.call_args.args[-2], accepted.call_args.args[-1]
+    assert stage == 'executing' and not renewals
+    assert receipt['holding_reviews']['AAPL']['cycle_status'] == 'exit_proposed' and not receipt['actions']
+    assert receipt['decision']['actions'][0]['target_weight'] == 0
+    submit.assert_not_called()
+    accepted.reset_mock()
+    monkeypatch.setattr(bot_runner, 'model_decision', AsyncMock(return_value=LLMResponse('{', 'local-test', 1, 1)))
+    await bot_runner.step(pool)
+    fault = bot_store.finish.call_args.kwargs['result']['holding_reviews']['AAPL']
+    assert fault['cycle_status'] == 'deferred' and fault['cycle_reason'] == 'invalid_output'
+    accepted.assert_not_called()
+    submit.assert_not_called()
