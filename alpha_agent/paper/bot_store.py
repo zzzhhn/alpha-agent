@@ -126,7 +126,7 @@ def next_wake(config, now=None):
 
 
 async def get_config(pool, user_id, account_id):
-    await bot_account(pool, user_id, account_id)
+    account = await bot_account(pool, user_id, account_id)
     row = await pool.fetchrow('SELECT * FROM sim_bot_config WHERE account_id=$1', account_id)
     if row:
         config = BotConfig.model_validate(unpack(row['config']))
@@ -137,6 +137,8 @@ async def get_config(pool, user_id, account_id):
         model = (stored['model'] if stored else None) or _PROVIDER_DEFAULTS[provider]['model']
         config = BotConfig(provider=provider, model=model)
         version = 0
+    if account and account.get('strategy') == 'tactical5':
+        config.horizon_sessions = 5
     stored = await credential(pool, user_id, config.provider, account_id=account_id,
                               source=config.credential_source)
     return {**config.model_dump(), 'account_id': account_id, 'config_version': version,
@@ -186,9 +188,18 @@ async def save_config(pool, user_id, account_id, patch):
         config.model = _PROVIDER_DEFAULTS[config.provider]['model']
     async with pool.acquire() as conn:
         async with conn.transaction():
-            locked = await conn.fetchrow('SELECT id FROM sim_account WHERE id=$1 AND user_id=$2 FOR UPDATE', account_id, user_id)
+            if config.schedule_enabled:
+                await conn.fetchval('SELECT id FROM users WHERE id=$1 FOR UPDATE', user_id)
+            locked = await conn.fetchrow('SELECT id,strategy FROM sim_account WHERE id=$1 AND user_id=$2 AND archived_at IS NULL FOR UPDATE', account_id, user_id)
             if not locked:
                 raise HTTPException(404, '机器人账户不存在')
+            if locked.get('strategy') == 'tactical5':
+                config.horizon_sessions = 5
+            if config.schedule_enabled and await conn.fetchval(
+                    """SELECT count(*)>=2 FROM sim_bot_config c JOIN sim_account a ON a.id=c.account_id
+                       WHERE a.user_id=$1 AND a.id<>$2 AND a.status='active'
+                       AND c.config->>'schedule_enabled'='true'""", user_id, account_id):
+                raise HTTPException(409, '最多同时启用两个定时机器人')
             if encrypted is not None:
                 await conn.execute(
                     'INSERT INTO sim_bot_credential(account_id,provider,ciphertext,nonce,last4,base_url) '

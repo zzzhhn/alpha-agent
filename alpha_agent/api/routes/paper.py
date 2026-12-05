@@ -11,6 +11,7 @@ import os
 from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Any, Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 from alpha_agent.api.dependencies import get_db_pool
 from alpha_agent.auth.dependencies import require_user
 from alpha_agent.market_session import latest_completed_xnys_session, xnys_close
-from alpha_agent.paper.accounts import create_bot_account, resolve_account
+from alpha_agent.paper.accounts import change_account, create_account, create_bot_account, resolve_account
 from alpha_agent.paper.daily_valuation import read_daily_closes
 from alpha_agent.paper.fill_engine import market_order_window
 from alpha_agent.paper.market_order_identity import market_identity_verified, read_market_instrument
@@ -30,6 +31,9 @@ PAPER_FEE_BPS = 10.0
 # ── Pydantic models ──────────────────────────────────────────────────────────
 
 class AccountSummary(BaseModel):
+    slot: int | None
+    is_default: bool
+    strategy: str
     account_id: int
     kind: Literal['human', 'bot']
     name: str
@@ -42,8 +46,16 @@ class AccountListResponse(BaseModel):
 
 
 class CreateBotAccountRequest(BaseModel):
+    kind: Literal['human', 'bot'] | None = None
+    request_id: UUID | None = None
+    strategy: Literal['standard', 'tactical5'] = 'standard'
     name: str = Field(..., min_length=1, max_length=80)
     initial_cash: float = Field(..., gt=0, allow_inf_nan=False)
+
+
+class AccountUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    archive: bool = False
 
 
 class PositionOut(BaseModel):
@@ -199,10 +211,14 @@ def _account_summary(account: dict[str, Any]) -> AccountSummary:
     return AccountSummary(
         account_id=account['id'], kind=account['kind'], name=account['name'],
         status=account['status'], initial_cash=account['initial_cash'],
+        slot=account.get('slot', 1), is_default=account.get('is_default', True),
+        strategy=account.get('strategy', 'standard'),
     )
 
 
 def _require_human(account: dict[str, Any]) -> None:
+    if account.get('archived_at'):
+        raise HTTPException(409, '已归档账户只读')
     if account.get('kind', 'human') != 'human':
         raise HTTPException(status_code=403, detail="manual changes require a human account")
 
@@ -363,7 +379,7 @@ async def list_accounts(user_id: int = Depends(require_user)) -> AccountListResp
     await resolve_account(pool, user_id)
     rows = await pool.fetch(
         "SELECT * FROM sim_account WHERE user_id=$1 "
-        "ORDER BY CASE kind WHEN 'human' THEN 0 ELSE 1 END, id",
+        "ORDER BY CASE kind WHEN 'human' THEN 0 ELSE 1 END, slot NULLS LAST, id",
         user_id,
     )
     return AccountListResponse(accounts=[_account_summary(dict(row)) for row in rows])
@@ -375,8 +391,18 @@ async def add_bot_account(
     user_id: int = Depends(require_user),
 ) -> AccountSummary:
     pool = await get_db_pool()
-    account = await create_bot_account(pool, user_id, body.name, body.initial_cash)
+    if body.kind is None and body.request_id is None and body.strategy == 'standard':
+        account = await create_bot_account(pool, user_id, body.name, body.initial_cash)
+    elif body.kind and body.request_id:
+        account = await create_account(pool, user_id, body)
+    else:
+        raise HTTPException(422, '需要指定账户类型和创建请求编号')
     return _account_summary(account)
+
+
+@router.patch("/accounts/{account_id}", response_model=AccountSummary)
+async def edit_account(account_id: int, body: AccountUpdate, user_id: int = Depends(require_user)):
+    return _account_summary(await change_account(await get_db_pool(), user_id, account_id, body))
 
 
 @router.get("/accounts/{account_id}", response_model=AccountResponse)
@@ -504,6 +530,7 @@ async def _read_account(
 async def place_order(
     body: PlaceOrderRequest,
     user_id: int = Depends(require_user),
+    account_id: int | None = None,
 ) -> OrderResponse:
     if body.order_type == "limit" and body.limit_price is None:
         raise HTTPException(status_code=400, detail="limit_price required for limit orders")
@@ -517,7 +544,7 @@ async def place_order(
 
     async with pool.acquire() as conn:
         async with conn.transaction():
-            account = await _get_or_create_account(conn, user_id)
+            account = await resolve_account(conn, user_id, account_id)
             _require_human(account)
             account_id = int(account["id"])
             account = dict(await conn.fetchrow(
@@ -525,6 +552,7 @@ async def place_order(
                 "AND kind='human' FOR UPDATE",
                 account_id, user_id,
             ))
+            _require_human(account)
             cohort_id = int(account["reset_count"] or 0)
             source_run_id, source_policy_id, source_payload_hash = (
                 await _resolve_pick_provenance(conn, body)
@@ -763,11 +791,12 @@ async def _read_orders(
 async def cancel_order(
     order_id: int,
     user_id: int = Depends(require_user),
+    account_id: int | None = None,
 ) -> Response:
     pool = await get_db_pool()
-    account = await _get_or_create_account(pool, user_id)
+    account = await resolve_account(pool, user_id, account_id)
     _require_human(account)
-    account_id: int = account["id"]
+    account_id = account["id"]
     cohort_id = int(account["reset_count"] or 0)
 
     cancelled = await pool.fetchrow(
@@ -850,14 +879,33 @@ async def _read_equity_curve(
     return EquityCurveResponse(series=series, base_date=rows[0]["as_of_date"].isoformat())
 
 
+@router.post("/accounts/{account_id}/reset", response_model=ResetResponse)
+async def reset_bot_account(account_id: int, user_id: int = Depends(require_user)):
+    pool = await get_db_pool()
+    async with pool.acquire() as conn, conn.transaction():
+        a = await conn.fetchrow("SELECT * FROM sim_account WHERE id=$1 AND user_id=$2 AND kind='bot' "
+                                "AND archived_at IS NULL FOR UPDATE", account_id, user_id)
+        if not a:
+            raise HTTPException(404, "account not found")
+        if await conn.fetchval("""SELECT EXISTS(SELECT 1 FROM sim_bot_config WHERE account_id=$1
+                AND config->>'schedule_enabled'='true') OR EXISTS(SELECT 1 FROM sim_order WHERE account_id=$1
+                AND status='pending') OR EXISTS(SELECT 1 FROM sim_bot_run WHERE account_id=$1
+                AND status IN ('queued','running'))""", account_id):
+            raise HTTPException(409, '请暂停定时，等待运行和挂单结束')
+        await conn.execute('UPDATE sim_account SET cash=initial_cash,reset_at=now(),reset_count=reset_count+1 '
+                           'WHERE id=$1', account_id)
+        return ResetResponse(reset_count=a['reset_count']+1, cash=a['initial_cash'], message='账户已重置')
+
+
 @router.post("/reset", response_model=ResetResponse)
 async def reset_account(
     user_id: int = Depends(require_user),
+    account_id: int | None = None,
 ) -> ResetResponse:
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
-            account = await _get_or_create_account(conn, user_id)
+            account = await resolve_account(conn, user_id, account_id)
             _require_human(account)
             account_id = int(account["id"])
             account = dict(await conn.fetchrow(
@@ -865,6 +913,7 @@ async def reset_account(
                 "AND kind='human' FOR UPDATE",
                 account_id, user_id,
             ))
+            _require_human(account)
             initial_cash = float(account["initial_cash"])
             old_cohort = int(account["reset_count"] or 0)
             await conn.execute(
