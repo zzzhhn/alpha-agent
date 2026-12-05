@@ -194,7 +194,8 @@ async def read_performance(pool: Any, user_id: int, account_id: int) -> dict:
             ))
             runs = await conn.fetch(
                 'SELECT created_at,prompt_tokens,completion_tokens,llm_calls FROM sim_bot_run '
-                'WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2', account_id, RUN_LIMIT,
+                'WHERE account_id=$1 AND ($3::timestamptz IS NULL OR created_at>=$3) '
+                'ORDER BY created_at DESC,id DESC LIMIT $2', account_id, RUN_LIMIT, account.get('reset_at'),
             )
 
     average_nav = history['average_nav']

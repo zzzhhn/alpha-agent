@@ -87,6 +87,13 @@ async def create_account(pool, user_id, body):
             user_id, body.kind, name, body.initial_cash, free[0], not slots, body.strategy, body.request_id))
 
 
+async def guard_no_copy(conn, account_id):
+    if await conn.fetchval("""SELECT EXISTS (SELECT 1 FROM sim_copy_subscription
+            WHERE (account_id=$1 OR source_account_id=$1) AND status IN ('active','paused'))""",
+            account_id) is True:
+        raise HTTPException(409, '请先停止关联的跟单，暂停仍会保留仓位')
+
+
 async def change_account(pool, user_id, account_id, body):
     async with pool.acquire() as conn, conn.transaction():
         await conn.fetchval('SELECT id FROM users WHERE id=$1 FOR UPDATE', user_id)
@@ -101,6 +108,7 @@ async def change_account(pool, user_id, account_id, body):
                 raise HTTPException(422, '请填写账户名称')
             return dict(await conn.fetchrow('UPDATE sim_account SET name=$2 WHERE id=$1 RETURNING *',
                                             account_id, body.name.strip()))
+        await guard_no_copy(conn, account_id)
         if await conn.fetchval("SELECT EXISTS(SELECT 1 FROM sim_order WHERE account_id=$1 AND status='pending') "
                                "OR EXISTS(SELECT 1 FROM sim_bot_run WHERE account_id=$1 AND status IN ('queued','running'))",
                                account_id):

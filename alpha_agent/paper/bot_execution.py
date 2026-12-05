@@ -13,6 +13,7 @@ from typing import Any
 
 from alpha_agent.paper.bot_models import BotConfig, BotDecision
 from alpha_agent.paper.bot_valuation import CORPORATE_ACTION_REASON, corporate_action_blocked
+from alpha_agent.paper.copy_execution import enqueue_bot_fill
 from alpha_agent.paper.intraday import EXECUTION_MODEL, fetch_bars, select_fill
 from alpha_agent.paper.market_clock import as_utc, market_session
 
@@ -355,6 +356,10 @@ async def _settle_one(
                 return 'failed'
             mark_at = as_utc(result['bar']['end'])
             quality = 'fresh' if instant - mark_at <= timedelta(minutes=5) else 'stale'
+            # Write the outbox before modifying the source book so its sizing
+            # basis reflects true pre-fill cash and positions. Any failure rolls
+            # back both the copy event and the source fill.
+            await enqueue_bot_fill(conn, account, order, result, old_qty, instant)
             await conn.execute(
                 "INSERT INTO sim_position (account_id,cohort_id,ticker,qty,avg_cost,realized_pnl,"
                 "instrument_id,mark_price,mark_at,price_quality) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) "

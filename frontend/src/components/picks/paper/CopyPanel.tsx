@@ -13,7 +13,7 @@ import { botZonedTime } from "./PaperBotUi";
 interface Settings { source_account_id:number; budget:number; ratio:number; max_weight:number }
 interface State {
   available_cash:number;
-  subscription: (Settings & {status:"active"|"paused"; cash:number; nav:number|null; fees:number; slippage_cost:number; realized_pnl:number}) | null;
+  subscription: (Settings & {status:"active"|"paused"; cash:number; nav:number|null; nav_as_of:string|null; fees:number; slippage_cost:number; realized_pnl:number}) | null;
 }
 interface Preview {
   preview_token:string; warnings:string[];
@@ -27,6 +27,8 @@ interface Events {
 const dollars = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const money = (n:number|null|undefined)=>n==null?"—":dollars.format(n);
 const reasons: Record<string,string> = {
+  independent_later_market_bar:"按后续独立行情成交",
+  copy_size_capped:"受限额约束，已缩量成交",
   copy_preview_unavailable:"暂时无法生成预览，请稍后重试",
   copy_preview_expired_or_changed:"预览已过期或仓位发生变化，请重新预览",
   copy_preview_marks_unavailable:"缺少有效估值，暂不能同步现仓",
@@ -144,7 +146,7 @@ export default function CopyPanel({userId,accountId,onChange}:{userId:string;acc
             <TmInput type="number" label={tr("单股上限 %","Weight cap %")} value={weight} disabled={busy} onChange={v=>{invalidate();setWeight(v);}}/>
           </div>
           <p className="text-tm-muted">{tr("手动可用现金","Manual cash available")} {money(state.available_cash)} · {tr("按净值比例复制实际成交，跟单独立计费和撮合，不卖手动持仓。","Only actual fills are scaled by NAV. Fees and fills are independent; manual shares are protected.")}</p>
-          {s&&<p className="font-tm-mono">{status} · {tr("跟单净值","Copy NAV")} {money(s.nav)} · {tr("费用","Fees")} {money(s.fees)} · {tr("滑点","Slippage")} {money(s.slippage_cost)}</p>}
+          {s&&<p className="font-tm-mono">{status} · {tr("跟单估值","Copy NAV")} {money(s.nav)} {s.nav_as_of&&botZonedTime(s.nav_as_of,locale,timeZone)} · {tr("费用","Fees")} {money(s.fees)} · {tr("滑点","Slippage")} {money(s.slippage_cost)}</p>}
           <div className="flex flex-wrap gap-2">
             {!s&&!preview&&<TmButton disabled={busy||invalid} onClick={()=>act("POST",values)}>{tr("仅跟未来成交","Follow future fills only")}</TmButton>}
             {s&&dirty&&<TmButton disabled={busy||invalid} onClick={()=>act("PATCH",{budget:values.budget,ratio:values.ratio,max_weight:values.max_weight})}>{tr("保存参数","Save settings")}</TmButton>}

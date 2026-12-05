@@ -21,7 +21,7 @@ RUN_ID = 'e244bba7-f974-4510-9831-cc273cf3f829'
 class Ledger:
     """Small stateful SQL test double, including short-transaction rollback."""
     def __init__(self):
-        self.account = {'id': 22, 'kind': 'bot', 'status': 'active', 'cash': 10000.0, 'reset_count': 0}
+        self.account = {'id': 22, 'user_id': 8, 'kind': 'bot', 'status': 'active', 'cash': 10000.0, 'reset_count': 0}
         self.config = BotConfig()
         self.run = {'id': RUN_ID, 'account_id': 22, 'status': 'running', 'config_version': 1,
                     'expires_at': NOW + timedelta(minutes=30), 'context': {'context_id': RUN_ID}}
@@ -68,6 +68,8 @@ class Ledger:
 
     async def fetch(self, sql, *args):
         self.queries.append((sql, args))
+        if 'FROM sim_copy_subscription' in sql:
+            return []
         if 'JOIN sim_account' in sql:
             return [dict(row) for row in self.orders.values() if row['status'] == 'pending'][:args[2]]
         if 'FROM sim_position' in sql:

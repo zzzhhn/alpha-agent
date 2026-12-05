@@ -429,7 +429,8 @@ async def _write_paper_equity_snapshots(conn: Any, today: date) -> None:
         rows = await conn.fetch(
             """
             WITH eligible_accounts AS MATERIALIZED (
-                SELECT sa.id,sa.reset_count,sa.cash,
+                SELECT sa.id,sa.reset_count,sa.cash+COALESCE(cs.cash,0) AS cash,
+                       cs.id AS copy_id,
                        EXISTS (
                            SELECT 1 FROM sim_order so
                            WHERE so.account_id=sa.id AND so.cohort_id=sa.reset_count
@@ -437,11 +438,19 @@ async def _write_paper_equity_snapshots(conn: Any, today: date) -> None:
                              AND so.signal_date<$1
                        ) AS settlement_pending
                 FROM sim_account sa
+                LEFT JOIN sim_copy_subscription cs ON cs.account_id=sa.id AND cs.account_cohort_id=sa.reset_count
+                    AND cs.status IN ('active','paused')
                 WHERE sa.kind='human' AND COALESCE(sa.reset_at,sa.created_at)<=$2
             )
-            SELECT sa.*,sp.ticker,sp.qty,sp.avg_cost,sp.realized_pnl
+            SELECT sa.id,sa.reset_count,sa.cash,sa.settlement_pending,
+                   sp.ticker,sp.qty,sp.avg_cost,sp.realized_pnl,sp.price_quality
             FROM eligible_accounts sa
             LEFT JOIN sim_position sp ON sp.account_id=sa.id AND sp.cohort_id=sa.reset_count
+            UNION ALL
+            SELECT sa.id,sa.reset_count,sa.cash,sa.settlement_pending,
+                   p.ticker,p.qty,p.avg_cost,p.realized_pnl,p.price_quality
+            FROM eligible_accounts sa
+            JOIN sim_copy_position p ON p.subscription_id=sa.copy_id
             """,
             today, closing,
         )
@@ -464,6 +473,8 @@ async def _write_paper_equity_snapshots(conn: Any, today: date) -> None:
         for account_id, book in books.items():
             if book['settlement_pending']:
                 nav, pnl, quality = None, None, 'orders_pending'
+            elif any(p['price_quality'] == 'corporate_action_blocked' for p in book['positions']):
+                nav, pnl, quality = None, None, 'corporate_action_blocked'
             else:
                 valuation = summarize_daily_closes(book['positions'], quotes, book['cash'], today)
                 nav = valuation['portfolio_value']
@@ -507,6 +518,7 @@ async def _record_daily_order_outcome(
 async def _run_paper_fill_locked(pool: Any, today: date) -> dict[str, Any]:
     """Process one bounded fill batch while the job advisory lock is held."""
     from alpha_agent.market_session import xnys_close, xnys_sessions
+    from alpha_agent.paper.bot_valuation import CORPORATE_ACTION_REASON, corporate_action_blocked
     from alpha_agent.paper.fill_engine import (
         MARKET_AWAITING_QUOTE,
         MARKET_QUOTE_GRACE_SESSIONS,
@@ -647,6 +659,14 @@ async def _run_paper_fill_locked(pool: Any, today: date) -> dict[str, Any]:
 
         async with pool.acquire() as conn:
             async with conn.transaction():
+                account_id = order['account_id']
+                # Follow the same account-before-order lock order as reset,
+                # submit, and release. Only manual cash/positions are read;
+                # the copy sleeve cannot fund or satisfy a manual fill.
+                account = await conn.fetchrow(
+                    "SELECT cash,reset_count,status,archived_at FROM sim_account WHERE id=$1 AND kind='human' FOR UPDATE",
+                    account_id,
+                )
                 locked_order = await conn.fetchrow(
                     "SELECT * FROM sim_order "
                     "WHERE id=$1 AND status='pending' AND execution_model='daily_close_v1' "
@@ -658,14 +678,8 @@ async def _run_paper_fill_locked(pool: Any, today: date) -> dict[str, Any]:
                     skipped_locked += 1
                     continue
 
-                account_id = locked_order["account_id"]
-                account = await conn.fetchrow(
-                    "SELECT cash, reset_count FROM sim_account WHERE id=$1 AND kind='human' FOR UPDATE",
-                    account_id,
-                )
-                if account is None or int(account["reset_count"] or 0) != int(
-                    locked_order["cohort_id"] or 0
-                ):
+                if (account is None or account['archived_at'] or account['status'] != 'active'
+                        or int(account['reset_count'] or 0) != int(locked_order['cohort_id'] or 0)):
                     await conn.execute(
                         "UPDATE sim_order SET status='cancelled' WHERE id=$1",
                         locked_order["id"],
@@ -715,6 +729,15 @@ async def _run_paper_fill_locked(pool: Any, today: date) -> dict[str, Any]:
                 cohort_id = int(locked_order["cohort_id"] or 0)
                 fee_bps = float(locked_order["fee_bps"] or 0.0)
                 fee = float(fill_price) * int(qty) * fee_bps / 10000.0
+                existing = await conn.fetchrow(
+                    "SELECT qty,avg_cost,realized_pnl,price_quality FROM sim_position "
+                    "WHERE account_id=$1 AND cohort_id=$2 AND ticker=$3 FOR UPDATE",
+                    account_id, cohort_id, ticker,
+                )
+                if corporate_action_blocked(existing):
+                    await _record_daily_order_outcome(conn, locked_order['id'], 'failed', CORPORATE_ACTION_REASON)
+                    failed_count += 1
+                    continue
 
                 if locked_order["side"] == "buy":
                     # Fill-time re-check: order-time validation only estimated
@@ -733,11 +756,6 @@ async def _run_paper_fill_locked(pool: Any, today: date) -> dict[str, Any]:
                         continue
 
                     # Upsert position with new avg_cost
-                    existing = await conn.fetchrow(
-                        "SELECT qty, avg_cost FROM sim_position "
-                        "WHERE account_id=$1 AND cohort_id=$2 AND ticker=$3 FOR UPDATE",
-                        account_id, cohort_id, ticker,
-                    )
                     effective_unit_cost = float(fill_price) + fee / int(qty)
                     if existing and existing["qty"] > 0:
                         na = new_avg_cost(
@@ -765,11 +783,6 @@ async def _run_paper_fill_locked(pool: Any, today: date) -> dict[str, Any]:
                         total_cost, account_id,
                     )
                 else:  # sell
-                    existing = await conn.fetchrow(
-                        "SELECT qty, avg_cost, realized_pnl FROM sim_position "
-                        "WHERE account_id=$1 AND cohort_id=$2 AND ticker=$3 FOR UPDATE",
-                        account_id, cohort_id, ticker,
-                    )
                     if existing is None or existing["qty"] < qty:
                         # Oversell guard: expire the order, do not process
                         failure = None

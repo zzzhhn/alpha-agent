@@ -288,6 +288,10 @@ def create_app() -> FastAPI:
         from alpha_agent.api.routes.paper_bot import router
         return router
 
+    def _import_paper_copy():
+        from alpha_agent.api.routes.paper_copy import router
+        return router
+
     def _import_l2():
         from alpha_agent.api.routes.l2 import router
         return router
@@ -322,6 +326,7 @@ def create_app() -> FastAPI:
     _load("brain", _import_brain)
     _load("paper", _import_paper)
     _load("paper_bot", _import_paper_bot)
+    _load("paper_copy", _import_paper_copy)
     _load("l2", _import_l2)
     _load("user", _import_user)
     _load("nav_status", _import_nav_status)

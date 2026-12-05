@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from alpha_agent.api.dependencies import get_db_pool
 from alpha_agent.auth.dependencies import require_user
 from alpha_agent.market_session import latest_completed_xnys_session, xnys_close
-from alpha_agent.paper.accounts import change_account, create_account, create_bot_account, resolve_account
+from alpha_agent.paper.accounts import change_account, create_account, create_bot_account, guard_no_copy, resolve_account
 from alpha_agent.paper.daily_valuation import read_daily_closes
 from alpha_agent.paper.fill_engine import market_order_window
 from alpha_agent.paper.market_order_identity import market_identity_verified, read_market_instrument
@@ -61,6 +61,8 @@ class AccountUpdate(BaseModel):
 class PositionOut(BaseModel):
     ticker: str
     qty: int
+    manual_qty: int | None = None
+    copy_qty: int | None = None
     avg_cost: float
     current_price: float | None
     unrealized_pnl: float | None
@@ -193,7 +195,8 @@ class TickerAttribution(BaseModel):
     pick_linked_trades: int
     self_directed_trades: int
     latest_pick_date: str | None = None
-    source_type: str = Field(pattern="^(pick|manual|mixed)$")
+    copy_trades: int = 0
+    source_type: str = Field(pattern="^(pick|manual|copy|mixed)$")
 
 
 class AttributionResponse(BaseModel):
@@ -420,6 +423,39 @@ async def get_account(
     return await _read_account(await get_db_pool(), user_id)
 
 
+async def _book_positions(pool, account, cohort):
+    """Read both sleeves in one snapshot, including cash when there are no lots."""
+    if account.get('kind') == 'bot':
+        return await pool.fetch("SELECT * FROM sim_position WHERE account_id = $1 AND cohort_id = $2",
+                                account['id'], cohort), 0.0
+    rows = await pool.fetch("""
+        WITH book AS (
+            SELECT a.cash, s.id AS sid, COALESCE(s.cash,0) AS copy_cash
+            FROM sim_account a LEFT JOIN sim_copy_subscription s
+              ON s.account_id=a.id AND s.account_cohort_id=$2 AND s.status IN ('active','paused')
+            WHERE a.id=$1 AND a.reset_count=$2
+        ), lots AS (
+            SELECT ticker,qty,avg_cost,realized_pnl,price_quality,false AS copied FROM sim_position
+            WHERE account_id=$1 AND cohort_id=$2
+            UNION ALL
+            SELECT ticker,qty,avg_cost,realized_pnl,price_quality,true FROM sim_copy_position
+            WHERE subscription_id=(SELECT sid FROM book)
+        )
+        SELECT b.cash AS manual_cash,b.copy_cash,l.ticker,
+               SUM(qty) AS qty,COALESCE(SUM(qty*avg_cost)/NULLIF(SUM(qty),0),0) AS avg_cost,
+               SUM(realized_pnl) AS realized_pnl,
+               bool_or(qty>0 AND price_quality='corporate_action_blocked') AS blocked,
+               COALESCE(SUM(qty) FILTER (WHERE NOT copied),0) AS manual_qty,
+               COALESCE(SUM(qty) FILTER (WHERE copied),0) AS copy_qty
+        FROM book b LEFT JOIN lots l ON true
+        GROUP BY b.cash,b.copy_cash,l.ticker ORDER BY l.ticker
+        """, account['id'], cohort)
+    copy_cash = rows[0].get('copy_cash', 0.0) if rows else 0.0
+    if rows:
+        account['cash'] = rows[0].get('manual_cash', account['cash']) + copy_cash
+    return [row for row in rows if row['ticker'] is not None], copy_cash
+
+
 async def _read_account(
     pool: Any, user_id: int, account_id: int | None = None, *, now: datetime | None = None,
 ) -> AccountResponse:
@@ -427,11 +463,7 @@ async def _read_account(
     account_id: int = account["id"]
     cohort_id = int(account["reset_count"] or 0)
 
-    position_rows = await pool.fetch(
-        "SELECT * FROM sim_position WHERE account_id = $1 AND cohort_id = $2",
-        account_id,
-        cohort_id,
-    )
+    position_rows, copy_cash = await _book_positions(pool, account, cohort_id)
     positions = [row for row in position_rows if row["qty"] > 0]
     tickers = [r["ticker"] for r in positions]
     is_bot = account.get('kind') == 'bot'
@@ -447,6 +479,9 @@ async def _read_account(
 
         session = latest_completed_xnys_session(now)
         closes = await read_daily_closes(pool, tickers, session, include_reference=True)
+        for p in positions:
+            if p.get('blocked'):
+                closes.pop(p['ticker'], None)
         valuation = summarize_daily_closes(positions, closes, account['cash'], session)
         reference = valuation['reference_valuation']
         if reference:
@@ -470,6 +505,8 @@ async def _read_account(
         pos_out.append(PositionOut(
             ticker=ticker,
             qty=p["qty"],
+            manual_qty=p.get('manual_qty'),
+            copy_qty=p.get('copy_qty'),
             avg_cost=p["avg_cost"],
             current_price=current,
             unrealized_pnl=unr,
@@ -509,8 +546,8 @@ async def _read_account(
     return AccountResponse(
         account_id=account_id,
         cash=cash,
-        reserved_cash=float(reserved_cash),
-        available_cash=max(0.0, float(cash) - float(reserved_cash)),
+        reserved_cash=float(reserved_cash) + copy_cash,
+        available_cash=max(0.0, float(cash) - copy_cash - float(reserved_cash)),
         initial_cash=initial_cash,
         portfolio_value=portfolio_value,
         total_return_pct=total_return_pct,
@@ -892,6 +929,7 @@ async def reset_bot_account(account_id: int, user_id: int = Depends(require_user
                 AND status='pending') OR EXISTS(SELECT 1 FROM sim_bot_run WHERE account_id=$1
                 AND status IN ('queued','running'))""", account_id):
             raise HTTPException(409, '请暂停定时，等待运行和挂单结束')
+        await guard_no_copy(conn, account_id)
         await conn.execute('UPDATE sim_account SET cash=initial_cash,reset_at=now(),reset_count=reset_count+1 '
                            'WHERE id=$1', account_id)
         return ResetResponse(reset_count=a['reset_count']+1, cash=a['initial_cash'], message='账户已重置')
@@ -914,6 +952,7 @@ async def reset_account(
                 account_id, user_id,
             ))
             _require_human(account)
+            await guard_no_copy(conn, account_id)
             initial_cash = float(account["initial_cash"])
             old_cohort = int(account["reset_count"] or 0)
             await conn.execute(
@@ -966,20 +1005,19 @@ async def _read_attribution(
     account_id: int = account["id"]
     cohort_id = int(account["reset_count"] or 0)
 
-    positions = await pool.fetch(
-        "SELECT ticker, qty, avg_cost, realized_pnl, mark_price, mark_at, price_quality FROM sim_position "
-        "WHERE account_id=$1 AND cohort_id=$2",
-        account_id,
-        cohort_id,
-    )
+    positions, _ = await _book_positions(pool, account, cohort_id)
     trade_counts = await pool.fetch(
         """
         SELECT ticker,
                COUNT(*) FILTER (WHERE pick_date IS NOT NULL) AS pick_linked,
-               COUNT(*) FILTER (WHERE pick_date IS NULL) AS self_directed,
+               COUNT(*) FILTER (WHERE pick_date IS NULL AND NOT copied) AS self_directed,
+               COUNT(*) FILTER (WHERE copied) AS copy_trades,
                MAX(pick_date) AS latest_pick_date
-        FROM sim_order
-        WHERE account_id=$1 AND cohort_id=$2 AND status='filled'
+        FROM (SELECT ticker,pick_date,false AS copied FROM sim_order
+              WHERE account_id=$1 AND cohort_id=$2 AND status='filled'
+              UNION ALL SELECT e.ticker,NULL,true FROM sim_copy_event e
+              JOIN sim_copy_subscription s ON e.subscription_id=s.id
+              WHERE s.account_id=$1 AND s.account_cohort_id=$2 AND e.status='filled') trades
         GROUP BY ticker
         """,
         account_id,
@@ -999,7 +1037,8 @@ async def _read_attribution(
                   for ticker in live_tickers}
     else:
         quotes = await read_daily_closes(pool, live_tickers, latest_completed_xnys_session())
-        closes = {ticker: quote['close'] for ticker, quote in quotes.items()}
+        closes = {ticker: quote['close'] for ticker, quote in quotes.items()
+                  if not pos_by_ticker[ticker].get('blocked')}
 
     rows: list[TickerAttribution] = []
     for ticker in sorted(all_tickers):
@@ -1015,9 +1054,11 @@ async def _read_attribution(
         counts = counts_by_ticker.get(ticker)
         pick_linked = int(counts["pick_linked"]) if counts else 0
         self_directed = int(counts["self_directed"]) if counts else 0
+        copied = int(counts.get('copy_trades', 0)) if counts else 0
         source_type = (
             "mixed"
-            if pick_linked and self_directed
+            if sum(bool(n) for n in (pick_linked, self_directed, copied)) > 1
+            else "copy" if copied
             else "pick"
             if pick_linked
             else "manual"
@@ -1028,6 +1069,7 @@ async def _read_attribution(
             unrealized_pnl=unrealized,
             pick_linked_trades=pick_linked,
             self_directed_trades=self_directed,
+            copy_trades=copied,
             latest_pick_date=(
                 counts["latest_pick_date"].isoformat()
                 if counts and counts["latest_pick_date"]
