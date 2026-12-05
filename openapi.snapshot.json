@@ -168,6 +168,10 @@
             "title": "Initial Cash",
             "type": "number"
           },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
           "kind": {
             "enum": [
               "human",
@@ -180,12 +184,30 @@
             "title": "Name",
             "type": "string"
           },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
           "status": {
             "title": "Status",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
             "type": "string"
           }
         },
         "required": [
+          "slot",
+          "is_default",
+          "strategy",
           "account_id",
           "kind",
           "name",
@@ -193,6 +215,29 @@
           "initial_cash"
         ],
         "title": "AccountSummary",
+        "type": "object"
+      },
+      "AccountUpdate": {
+        "properties": {
+          "archive": {
+            "default": false,
+            "title": "Archive",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "AccountUpdate",
         "type": "object"
       },
       "Alert": {
@@ -1565,10 +1610,46 @@
             "title": "Initial Cash",
             "type": "number"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "human",
+                  "bot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
             "title": "Name",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "strategy": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "tactical5"
+            ],
+            "title": "Strategy",
             "type": "string"
           }
         },
@@ -13951,6 +14032,72 @@
         "tags": [
           "paper"
         ]
+      },
+      "patch": {
+        "operationId": "edit_account_api_paper_accounts__account_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Account",
+        "tags": [
+          "paper"
+        ]
       }
     },
     "/api/paper/accounts/{account_id}/attribution": {
@@ -14670,6 +14817,64 @@
         ]
       }
     },
+    "/api/paper/accounts/{account_id}/reset": {
+      "post": {
+        "operationId": "reset_bot_account_api_paper_accounts__account_id__reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Bot Account",
+        "tags": [
+          "paper"
+        ]
+      }
+    },
     "/api/paper/accounts/{account_id}/runs": {
       "get": {
         "operationId": "runs_api_paper_accounts__account_id__runs_get",
@@ -15106,6 +15311,22 @@
         "operationId": "place_order_api_paper_order_post",
         "parameters": [
           {
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -15171,6 +15392,22 @@
             "schema": {
               "title": "Order Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
             }
           },
           {
@@ -15294,6 +15531,22 @@
       "post": {
         "operationId": "reset_account_api_paper_reset_post",
         "parameters": [
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

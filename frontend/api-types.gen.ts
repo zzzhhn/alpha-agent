@@ -2365,7 +2365,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Edit Account */
+        patch: operations["edit_account_api_paper_accounts__account_id__patch"];
         trace?: never;
     };
     "/api/paper/accounts/{account_id}/attribution": {
@@ -2536,6 +2537,23 @@ export interface paths {
         get: operations["list_scoped_orders_api_paper_accounts__account_id__orders_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/paper/accounts/{account_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Bot Account */
+        post: operations["reset_bot_account_api_paper_accounts__account_id__reset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4139,6 +4157,8 @@ export interface components {
             account_id: number;
             /** Initial Cash */
             initial_cash: number;
+            /** Is Default */
+            is_default: boolean;
             /**
              * Kind
              * @enum {string}
@@ -4146,8 +4166,22 @@ export interface components {
             kind: "human" | "bot";
             /** Name */
             name: string;
+            /** Slot */
+            slot: number | null;
             /** Status */
             status: string;
+            /** Strategy */
+            strategy: string;
+        };
+        /** AccountUpdate */
+        AccountUpdate: {
+            /**
+             * Archive
+             * @default false
+             */
+            archive: boolean;
+            /** Name */
+            name?: string | null;
         };
         /** Alert */
         Alert: {
@@ -4605,8 +4639,18 @@ export interface components {
         CreateBotAccountRequest: {
             /** Initial Cash */
             initial_cash: number;
+            /** Kind */
+            kind?: ("human" | "bot") | null;
             /** Name */
             name: string;
+            /** Request Id */
+            request_id?: string | null;
+            /**
+             * Strategy
+             * @default standard
+             * @enum {string}
+             */
+            strategy: "standard" | "tactical5";
         };
         /** EnrichResponse */
         EnrichResponse: {
@@ -10740,6 +10784,43 @@ export interface operations {
             };
         };
     };
+    edit_account_api_paper_accounts__account_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     scoped_attribution_api_paper_accounts__account_id__attribution_get: {
         parameters: {
             query?: never;
@@ -11119,6 +11200,39 @@ export interface operations {
             };
         };
     };
+    reset_bot_account_api_paper_accounts__account_id__reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResetResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     runs_api_paper_accounts__account_id__runs_get: {
         parameters: {
             query?: {
@@ -11354,7 +11468,9 @@ export interface operations {
     };
     place_order_api_paper_order_post: {
         parameters: {
-            query?: never;
+            query?: {
+                account_id?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -11389,7 +11505,9 @@ export interface operations {
     };
     cancel_order_api_paper_order__order_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                account_id?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -11455,7 +11573,9 @@ export interface operations {
     };
     reset_account_api_paper_reset_post: {
         parameters: {
-            query?: never;
+            query?: {
+                account_id?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

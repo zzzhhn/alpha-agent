@@ -47,7 +47,7 @@ def order_fixture(monkeypatch):
     monkeypatch.setattr(picks, "get_db_pool", AsyncMock(return_value=pool))
     monkeypatch.setattr(picks, "latest_completed_xnys_session", lambda: MARKET_DATE)
     monkeypatch.setattr(paper, "get_db_pool", AsyncMock(return_value=pool))
-    monkeypatch.setattr(paper, "_get_or_create_account", AsyncMock(return_value=account))
+    monkeypatch.setattr(paper, "resolve_account", AsyncMock(return_value=account))
     monkeypatch.setattr(paper, "latest_completed_xnys_session", lambda now: MARKET_DATE)
     monkeypatch.setattr(paper, "_paper_signal_session", lambda now: MARKET_DATE)
     conn.fetch.return_value = [{"ticker": r["ticker"], "date": MARKET_DATE, "close": 100.0} for r in rows]

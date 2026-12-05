@@ -19,6 +19,7 @@ def _account(account_id=11, user_id=7, kind="human", **overrides):
         "id": account_id, "user_id": user_id, "kind": kind,
         "name": "Original human" if kind == "human" else "Persistent bot",
         "status": "active", "initial_cash": 1000000.0,
+        "slot": 1, "is_default": True, "strategy": "standard",
         "cash": 812345.0, "reset_count": 3,
     }
     return row | overrides
@@ -111,6 +112,7 @@ def test_account_list_does_not_create_a_bot(client, pool):
     assert response.json() == {"accounts": [{
         "account_id": 11, "kind": "human", "name": "Original human",
         "status": "active", "initial_cash": 1000000.0,
+        "slot": 1, "is_default": True, "strategy": "standard",
     }]}
     assert pool.fetch.call_args.args[1] == 7
     assert not any("INSERT" in call.args[0] for call in pool.fetchrow.call_args_list)
@@ -207,7 +209,6 @@ def test_new_accounts_and_scoped_reads_require_login(monkeypatch, pool):
 @pytest.mark.parametrize("method,path", [
     ("post", "/api/paper/accounts/22/orders"),
     ("delete", "/api/paper/accounts/22/orders/44"),
-    ("post", "/api/paper/accounts/22/reset"),
 ])
 def test_manual_bot_mutation_routes_are_not_exposed(client, pool, method, path):
     response = getattr(client, method)(path)
