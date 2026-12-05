@@ -56,6 +56,7 @@ const COVERAGE: readonly CoverageItem[] = [
   { zh: "BRAIN 收益", en: "BRAIN PnL", component: "brain/BrainPnLChart", route: "brain", status: "registered" },
   { zh: "因子烟雾测试", en: "Alpha smoke equity", component: "alpha/SmokePane", route: "alpha", status: "registered" },
   { zh: "模拟仓净值", en: "Paper equity", component: "picks/paper/PaperCurvePane", route: "paper", status: "registered" },
+  { zh: "多账户净值与同期 SPY（起点 100）", en: "Paper accounts vs SPY (base 100)", component: "picks/paper/PaperComparison", route: "paper", status: "registered" },
   { zh: "推荐扣费净值", en: "Net recommendation NAV", component: "charts/RecommendationNavChart", route: "picks, paper", status: "registered" },
   { zh: "旧版净值面板", en: "Legacy equity pane", component: "backtest/EquityCurvePane", route: "source-only", status: "source-only" },
   { zh: "旧版回撤面板", en: "Legacy drawdown pane", component: "backtest/DrawdownPane", route: "source-only", status: "source-only" },
@@ -114,7 +115,7 @@ export function ReferenceVisualizations({ locale }: { readonly locale: Locale })
             <TmCompareEquityChart factor1Name={zh ? "策略示例 A" : "Sample A"} factor1={SAMPLE_EQUITY}
               factor2Name={zh ? "策略示例 B" : "Sample B"} factor2={SAMPLE_EQUITY.map((p) => ({ ...p, value: 100 + (p.value - 100) * 0.5 }))}
               benchmark={SAMPLE_EQUITY.map((p, i) => ({ ...p, value: 100 + i }))} benchmarkTicker={zh ? "基准示例" : "Sample benchmark"} height={260} />
-            <p className="text-xs text-tm-muted">{zh ? "与报告页共用净值对比组件，保留图例与精确数值提示。" : "The report's equity comparison component, including legends and value tooltips."}</p>
+            <p className="text-xs text-tm-muted">{zh ? "示例使用报告页组件。模拟仓对比以共同交易日为起点，账户与 SPY 均从 100 开始，缺失估值处断线。" : "Shown with the report chart. Paper accounts and SPY start at 100 on a common session; missing valuations leave gaps."}</p>
           </div>
         </TmCols2>
       </TmPane>
