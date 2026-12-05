@@ -143,6 +143,23 @@ def bound_tactical_context(context):
         return context
     for row in context['recommendations']:
         row.pop('recent_observations', None)
+    if len(dump(context).encode()) <= 62_000:
+        return context
+    # Quotes and packet-level timestamps already carry these repeated facts.
+    for row in context['recommendations']:
+        for key in ('as_of', 'market_date', 'age_sessions', 'attribution_basis',
+                    'recommendation_policy_id', 'recommendation_horizon_days'):
+            row.pop(key, None)
+        for key in ('drivers', 'drags'):
+            row[key] = row[key][:1]
+    for packet in context['holding_research'].values():
+        for evidence in packet['evidence']:
+            if evidence['source'] == 'snapshot':
+                # Rating drivers/drags remain on the recommendation packet.
+                evidence['detail'] = ''
+    for position in context['account']['positions']:
+        for key in ('current_price', 'mark_at', 'price_quality'):
+            position.pop(key, None)
     return context
 
 
