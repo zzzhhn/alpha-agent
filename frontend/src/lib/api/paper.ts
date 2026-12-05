@@ -8,6 +8,8 @@ import { expectedUserHeaders } from "./expected-user";
 export interface PositionOut {
   readonly ticker: string;
   readonly qty: number;
+  readonly manual_qty?: number | null;
+  readonly copy_qty?: number | null;
   readonly avg_cost: number;
   readonly current_price: number | null;
   readonly unrealized_pnl: number | null;
@@ -118,7 +120,8 @@ export interface TickerAttribution {
   readonly pick_linked_trades: number;
   readonly self_directed_trades: number;
   readonly latest_pick_date: string | null;
-  readonly source_type: "pick" | "manual" | "mixed";
+  readonly source_type: "pick" | "manual" | "mixed" | "copy";
+  readonly copy_trades?: number;
 }
 
 export interface AttributionResponse {
@@ -237,12 +240,20 @@ async function readPaperError(response: Response) {
   return new PaperApiError(typeof message === "string" ? message : `HTTP ${response.status}`, response.status);
 }
 
-export async function fetchPaperAccount(userId: string): Promise<AccountResponse> {
-  return paperFetch<AccountResponse>(userId, "/api/paper/account");
+export function paperAccountPath(accountId: number) {
+  return `/api/paper/accounts/${accountId}`;
 }
 
-export async function placeOrder(userId: string, req: PlaceOrderRequest): Promise<OrderResponse> {
-  return paperFetch<OrderResponse>(userId, "/api/paper/order", {
+function scopedHumanMutation(path: string, accountId?: number) {
+  return accountId === undefined ? path : `${path}?account_id=${accountId}`;
+}
+
+export async function fetchPaperAccount(userId: string, accountId?: number): Promise<AccountResponse> {
+  return paperFetch<AccountResponse>(userId, accountId === undefined ? "/api/paper/account" : paperAccountPath(accountId));
+}
+
+export async function placeOrder(userId: string, req: PlaceOrderRequest, accountId?: number): Promise<OrderResponse> {
+  return paperFetch<OrderResponse>(userId, scopedHumanMutation("/api/paper/order", accountId), {
     method: "POST",
     body: JSON.stringify(req),
   });
@@ -252,17 +263,19 @@ export async function fetchOrders(userId: string, params?: {
   status?: string;
   limit?: number;
   offset?: number;
+  accountId?: number;
 }): Promise<OrderListResponse> {
   const qs = new URLSearchParams();
   if (params?.status) qs.set("status", params.status);
   if (params?.limit !== undefined) qs.set("limit", String(params.limit));
   if (params?.offset !== undefined) qs.set("offset", String(params.offset));
   const query = qs.toString() ? `?${qs}` : "";
-  return paperFetch<OrderListResponse>(userId, `/api/paper/orders${query}`);
+  const path = params?.accountId === undefined ? "/api/paper/orders" : `${paperAccountPath(params.accountId)}/orders`;
+  return paperFetch<OrderListResponse>(userId, `${path}${query}`);
 }
 
-export async function cancelOrder(userId: string, orderId: number): Promise<void> {
-  const r = await fetch(`/api/paper/order/${orderId}`, {
+export async function cancelOrder(userId: string, orderId: number, accountId?: number): Promise<void> {
+  const r = await fetch(scopedHumanMutation(`/api/paper/order/${orderId}`, accountId), {
     method: "DELETE",
     headers: expectedUserHeaders(userId),
     cache: "no-store",
@@ -272,16 +285,18 @@ export async function cancelOrder(userId: string, orderId: number): Promise<void
   }
 }
 
-export async function fetchEquityCurve(userId: string): Promise<EquityCurveResponse> {
-  return paperFetch<EquityCurveResponse>(userId, "/api/paper/equity-curve");
+export async function fetchEquityCurve(userId: string, accountId?: number): Promise<EquityCurveResponse> {
+  const path = accountId === undefined ? "/api/paper" : paperAccountPath(accountId);
+  return paperFetch<EquityCurveResponse>(userId, `${path}/equity-curve`);
 }
 
-export async function resetAccount(userId: string): Promise<ResetResponse> {
-  return paperFetch<ResetResponse>(userId, "/api/paper/reset", { method: "POST" });
+export async function resetAccount(userId: string, accountId?: number): Promise<ResetResponse> {
+  return paperFetch<ResetResponse>(userId, scopedHumanMutation("/api/paper/reset", accountId), { method: "POST" });
 }
 
-export async function fetchAttribution(userId: string): Promise<AttributionResponse> {
-  return paperFetch<AttributionResponse>(userId, "/api/paper/attribution");
+export async function fetchAttribution(userId: string, accountId?: number): Promise<AttributionResponse> {
+  const path = accountId === undefined ? "/api/paper" : paperAccountPath(accountId);
+  return paperFetch<AttributionResponse>(userId, `${path}/attribution`);
 }
 
 export async function fetchL2Summary(): Promise<L2Summary> {

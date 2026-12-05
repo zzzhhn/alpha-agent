@@ -39,3 +39,14 @@ def test_nav_status_route_is_served_by_production_entry():
     assert "/api/nav/status" in paths
     assert "/api/alerts/attention" in paths
     assert TestClient(app).get("/api/alerts/attention").status_code == 401
+
+
+def test_production_copy_routes_require_a_signed_in_owner():
+    from fastapi.testclient import TestClient
+    from api.index import app
+
+    base = "/api/paper/accounts/1/copy"
+    client = TestClient(app)
+    assert client.get(base).status_code == 401
+    assert client.post(base + "/preview", json={}).status_code == 401
+    assert client.delete(base).status_code == 401

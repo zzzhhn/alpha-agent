@@ -162,7 +162,7 @@ class Snapshot:
             assert args == (22, 3, 21) and 'cohort_id=$2' in sql
             return self.positions
         assert 'FROM sim_bot_run' in sql
-        assert args == (22, 20)
+        assert args == (22, 20, self.account.get('reset_at')) and 'created_at>=$3' in sql
         return [{'created_at': NOW, 'prompt_tokens': 12, 'completion_tokens': 3, 'llm_calls': 1}]
 
     async def execute(self, *args):

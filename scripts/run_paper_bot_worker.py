@@ -30,6 +30,7 @@ def main():
     if operation == 'market_probe':
         suffix += '?' + urlencode({'ticker': os.environ.get('BOT_PROBE_TICKER') or 'SPY'})
     print(json.dumps(carrier_receipt(os.environ)), flush=True)
+    result = {}
     while time.monotonic() < deadline:
         request = urllib.request.Request(
             f'https://alpha-api.bobbyzhong.com/api/cron/paper_bot{suffix}',
@@ -52,8 +53,13 @@ def main():
             break
         schedule = 'false'
         suffix = '?schedule=false'
-        time.sleep(20 if result.get('stage') == 'settling' else 2)
+        awaiting_bar = result.get('stage') == 'settling' or (not result.get('processed') and result.get('copy_pending'))
+        time.sleep(20 if awaiting_bar else 2)
     else:
+        if result.get('bot_active') is False and result.get('copy_pending'):
+            # The existing valuation clock will continue reviewing these
+            # durable events. No source bot work has run out of time.
+            return
         raise RuntimeError('paper bot worker budget exhausted; inspect persisted run status')
 
 

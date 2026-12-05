@@ -44,6 +44,7 @@ interface Props {
   readonly initialSide?: "buy" | "sell";
   readonly layout?: "compact" | "ticket";
   readonly disabled?: boolean;
+  readonly manualSellQuantity?: number;
 }
 
 // sim_order.qty is a PostgreSQL int.
@@ -99,8 +100,9 @@ export default function SimOrderForm({
   initialSide = "buy",
   layout = "compact",
   disabled = false,
+  manualSellQuantity,
 }: Props) {
-  const { userId } = useContext(PaperUserScope);
+  const { userId, accountId } = useContext(PaperUserScope);
   const formRef = useRef<HTMLFormElement>(null);
   const [ticker, setTicker] = useState(fixedTicker ?? "");
   const [side, setSide] = useState<"buy" | "sell">(initialSide);
@@ -120,11 +122,11 @@ export default function SimOrderForm({
     }
     if (!userId) return;
     let cancelled = false;
-    fetchPaperAccount(userId)
+    fetchPaperAccount(userId, accountId)
       .then((a) => { if (!cancelled) setCash(a.available_cash); })
       .catch(() => { /* non-fatal — cash display remains blank */ });
     return () => { cancelled = true; };
-  }, [availableCash, userId]);
+  }, [accountId, availableCash, userId]);
 
   useEffect(() => {
     if (quantityEdited.current || !fixedTicker || typeof latestPrice !== "number" || latestPrice <= 0) return;
@@ -150,6 +152,10 @@ export default function SimOrderForm({
     const effectiveTicker = (fixedTicker ?? ticker).trim().toUpperCase();
     if (!effectiveTicker) { setError(t(locale, "sim.form.ticker_required")); return; }
     if (qtyNum === null) { setError(t(locale, "sim.form.qty_error")); return; }
+    if (side === "sell" && manualSellQuantity !== undefined && qtyNum > manualSellQuantity) {
+      setError(locale === "zh" ? `可手动卖出 ${manualSellQuantity} 股；跟单持仓不计入可卖数量。` : `You can sell ${manualSellQuantity} shares manually. Copied holdings are excluded.`);
+      return;
+    }
     if (orderType === "limit" && (!Number.isFinite(limitNum) || limitNum <= 0)) {
       setError(t(locale, "sim.form.limit_error")); return;
     }
@@ -166,7 +172,7 @@ export default function SimOrderForm({
           pick_mode: pickSource.mode,
           pick_side: pickSource.side,
         } : {}),
-      });
+      }, accountId);
     } catch (err) {
       if (formRef.current) setError(err instanceof Error ? err.message : String(err));
       return;
@@ -177,7 +183,7 @@ export default function SimOrderForm({
     if (!formRef.current) return;
     setPlaced(!onOrderCommitted);
     if (availableCash === undefined) {
-      fetchPaperAccount(userId).then((a) => { if (formRef.current) setCash(a.available_cash); }).catch(() => {});
+      fetchPaperAccount(userId, accountId).then((a) => { if (formRef.current) setCash(a.available_cash); }).catch(() => {});
     }
     onPlaced?.();
   }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { fetchPicks, type PicksResponse } from "@/lib/api/picks";
 import { useFactorMode } from "@/hooks/useFactorMode";
 import { useWorkflowUser } from "@/hooks/useWorkflowUser";
@@ -50,9 +50,14 @@ import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
 import { PaperAccountHeader, PaperHeaderHost } from "./PaperAccountHeader";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import PaperBotScreen from "./PaperBotScreen";
+import { fetchPaperAccounts, type PaperAccountKind, type PaperAccountSummary } from "@/lib/api/paper-bot";
+import { PaperAccountEditor, PaperAccountSlots, type PaperAccountEditorTarget } from "./PaperAccountControls";
+import PaperComparison from "./PaperComparison";
+import CopyPanel from "./CopyPanel";
 import "./paper-bot.css";
 
 const FMT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 export default function PaperScreen() {
   const { locale } = useLocale();
@@ -62,15 +67,20 @@ export default function PaperScreen() {
   const [preferredMode] = useFactorMode();
   const { userId, pending } = useWorkflowUser();
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
+  const [navigating, startNavigation] = useTransition();
   const pickQuery = readPaperPickQuery(searchParams, preferredMode);
   const kind = searchParams.get("account") === "bot" ? "bot" : "human";
-  function changeAccount(next: "human" | "bot") {
+  const explicitId = searchParams.get("accountId");
+  function changeAccount(next: PaperAccountKind, accountId?: number) {
+    if (next === kind && (accountId === undefined ? explicitId === null : explicitId === String(accountId))) return;
     const query = new URLSearchParams(searchParams.toString());
     query.set("account", next);
+    if (accountId === undefined) query.delete("accountId");
+    else query.set("accountId", String(accountId));
     if (next === "bot") {
       for (const key of ["ticker", "mode", "side", "run", "date"]) query.delete(key);
     }
-    router.replace(`${pathname}?${query}`, { scroll: false });
+    startNavigation(() => router.replace(`${pathname}?${query}`, { scroll: false }));
   }
   const query = searchParams.toString();
   const returnUrl = query ? `${pathname}?${query}` : pathname;
@@ -87,34 +97,135 @@ export default function PaperScreen() {
           { key: "human", label: t(locale, "sim.accounts.human") },
           { key: "bot", label: t(locale, "sim.accounts.bot") },
         ]}
-        onChange={changeAccount}
+        onChange={next => { if (next !== kind) changeAccount(next); }}
       />
       <PaperHeaderHost.Provider value={headerHost}>
-        {(["human", "bot"] as const).map(account => (
-          <div key={account} role="tabpanel" id={`paper-accounts-panel-${account}`}
-            aria-labelledby={`paper-accounts-tab-${account}`} hidden={account !== kind}
-            className="paper-account-panel min-w-0 grow shrink-0">
-            {account === kind && (userId && headerHost ? (
-              <PaperUserScope.Provider key={userId} value={{ userId }}>
-                {kind === "bot" ? <PaperBotScreen userId={userId} /> : (
-                  <HumanPaperAccount userId={userId} pickQuery={pickQuery} returnUrl={returnUrl} />
-                )}
-              </PaperUserScope.Provider>
-            ) : pending || userId ? <Loading /> : (
-              <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
-            ))}
-          </div>
-        ))}
+        <div role="tabpanel" id={`paper-accounts-panel-${kind === "human" ? "bot" : "human"}`} hidden />
+        <div role="tabpanel" id={`paper-accounts-panel-${kind}`}
+          aria-labelledby={`paper-accounts-tab-${kind}`} className="paper-account-panel min-w-0 grow shrink-0">
+          {userId && headerHost ? (
+            <PaperAccountPanel key={userId} userId={userId} kind={kind} explicitId={explicitId}
+              navigating={navigating} onSelect={changeAccount} pickQuery={pickQuery} returnUrl={returnUrl} />
+          ) : pending || userId ? <Loading /> : (
+            <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
+          )}
+        </div>
       </PaperHeaderHost.Provider>
     </div>
   );
 }
 
+function PaperAccountPanel({ userId, kind, explicitId, navigating, onSelect, pickQuery, returnUrl }: {
+  readonly userId: string;
+  readonly kind: PaperAccountKind;
+  readonly explicitId: string | null;
+  readonly navigating: boolean;
+  readonly onSelect: (kind: PaperAccountKind, accountId?: number) => void;
+  readonly pickQuery: HumanPaperProps["pickQuery"];
+  readonly returnUrl: string;
+}) {
+  const { locale } = useLocale();
+  const zh = locale === "zh";
+  const [accounts, setAccounts] = useState<readonly PaperAccountSummary[] | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [editor, setEditor] = useState<PaperAccountEditorTarget | null>(null);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [comparisonRevision, setComparisonRevision] = useState(0);
+  const [botReset, setBotReset] = useState<{ id: number; revision: number } | null>(null);
+  const alive = useRef(false);
+  const request = useRef({ generation: 0 });
+  const routeKey = `${kind}:${explicitId ?? ""}`;
+  const currentRoute = useRef(routeKey);
+  const loadAccounts = useCallback(async () => {
+    const version = ++request.current.generation;
+    setError(null);
+    try {
+      const response = await fetchPaperAccounts(userId);
+      if (alive.current && request.current.generation === version) setAccounts(response.accounts);
+    } catch (reason) {
+      if (alive.current && request.current.generation === version) setError(reason);
+    }
+  }, [userId]);
+  useEffect(() => {
+    const current = request.current;
+    alive.current = true;
+    void loadAccounts();
+    return () => { alive.current = false; ++current.generation; };
+  }, [loadAccounts]);
+
+  const active = (accounts ?? []).filter(account => account.slot !== null);
+  const slots = active.filter(account => account.kind === kind);
+  const selected = (explicitId !== null
+    ? slots.find(account => String(account.account_id) === explicitId)
+    : (slots.find(account => account.is_default) ?? slots[0])) ?? null;
+  const refreshComparison = () => setComparisonRevision(previous => previous + 1);
+  useEffect(() => { currentRoute.current = routeKey; setEditor(null); }, [routeKey]);
+
+  function saveAccount(account: PaperAccountSummary, action: "create" | "rename" | "archive") {
+    if (!alive.current) return;
+    const stillEditing = currentRoute.current === routeKey;
+    if (stillEditing) setEditor(null);
+    // Server owns allocation and default promotion. Update the changed row
+    // immediately (especially an archived selection) and read back the list.
+    setAccounts(previous => [...(previous ?? []).filter(row => row.account_id !== account.account_id), account]
+      .sort((a, b) => Number(a.kind === "bot") - Number(b.kind === "bot") || (a.slot ?? 6) - (b.slot ?? 6)));
+    if (stillEditing && action === "create") onSelect(account.kind, account.account_id);
+    if (stillEditing && action === "archive") onSelect(account.kind);
+    void loadAccounts();
+  }
+
+  function fallback(content: ReactNode) {
+    return <div className="min-w-0">
+      {kind === "bot" && !accounts && !error ? <PaperBotScreen userId={userId} summary={null} /> : <PaperAccountHeader
+        title={kind === "bot" ? t(locale, "sim.bot.title") : t(locale, "sim.page_title")}
+        subtitle={kind === "bot" ? t(locale, "sim.bot.subtitle") : (zh ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns.")} />}
+      {content}
+    </div>;
+  }
+
+  if (error) return fallback(error instanceof PaperApiError && error.status === 401
+    ? <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} />
+    : <SectionError detail={error instanceof Error ? error.message : String(error)} onRetry={() => void loadAccounts()} />);
+  if (!accounts) return fallback(kind === "human" ? <Loading /> : null);
+
+  const workspace = navigating ? fallback(<Loading />) : !selected ? fallback(
+    <TmStatePane state="empty" className="m-4"
+      title={explicitId !== null ? (zh ? "此账户不可用" : "This account is unavailable") : (zh ? "尚未创建账户" : "No accounts yet")}
+      description={explicitId !== null ? (zh ? "请从上方选择一个可用账户。" : "Choose an available account above.") : (zh ? "从上方空席位创建一个模拟账户。" : "Create a paper account in the first free slot above.")}
+    />,
+  ) : (
+    <PaperUserScope.Provider key={selected.account_id} value={{userId, accountId: selected.account_id}}>
+      {kind === "bot"
+        ? <PaperBotScreen key={botReset?.id === selected.account_id ? botReset.revision : 0} userId={userId} summary={selected} />
+        : <HumanPaperAccount userId={userId} summary={selected} pickQuery={pickQuery} returnUrl={returnUrl} onLedgerChange={refreshComparison} />}
+    </PaperUserScope.Provider>
+  );
+
+  return <>
+    <PaperAccountSlots accounts={slots} selected={selected} onSelect={account => onSelect(kind, account.account_id)}
+      onCreate={() => setEditor({ kind })} onManage={() => {
+        if (selected) setEditor({ kind, account: selected, canArchive: kind === "bot" || slots.length > 1 });
+      }} comparisonOpen={comparisonOpen} onCompare={() => setComparisonOpen(open => !open)} />
+    {comparisonOpen ? <PaperComparison userId={userId} accounts={active} initialId={selected?.account_id} revision={comparisonRevision} /> : null}
+    {workspace}
+    {editor?.kind === kind && (!editor.account || editor.account.account_id === selected?.account_id) ? <PaperAccountEditor
+      userId={userId} target={editor} onClose={() => setEditor(null)} onSaved={saveAccount}
+      onReset={id => {
+        if (!alive.current) return;
+        setBotReset(previous => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+        refreshComparison();
+      }}
+    /> : null}
+  </>;
+}
+
 type OrderReceipt = { id: number; ticker: string };
 interface HumanPaperProps {
   readonly userId: string;
+  readonly summary: PaperAccountSummary;
   readonly pickQuery: ReturnType<typeof readPaperPickQuery>;
   readonly returnUrl: string;
+  readonly onLedgerChange: () => void;
 }
 
 function HumanPaperAccount(props: HumanPaperProps) {
@@ -123,11 +234,12 @@ function HumanPaperAccount(props: HumanPaperProps) {
     receipt={receipt} onOrderCommitted={setReceipt} />;
 }
 
-function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommitted }: HumanPaperProps & {
+function HumanPaperScreen({ userId, summary, pickQuery, returnUrl, receipt, onOrderCommitted, onLedgerChange }: HumanPaperProps & {
   receipt: OrderReceipt | null;
   onOrderCommitted: (receipt: OrderReceipt | null) => void;
 }) {
   const { locale } = useLocale();
+  const accountId = summary.account_id;
   const { ticker, mode, side } = pickQuery;
   const [account, setAccount] = useState<AccountResponse | null>(null);
   const [orders, setOrders] = useState<readonly OrderOut[]>([]);
@@ -159,10 +271,10 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
     setRefreshing(true);
     const [picksResult, accountResult, ordersResult, curveResult, attributionResult, l2Result] = await Promise.allSettled([
       fetchPicks(ticker ? RECOMMENDATION_BOARD_SIZE : PAPER_SHORTLIST_SIZE, undefined, mode, side),
-      fetchPaperAccount(userId),
-      fetchOrders(userId, { limit: 20 }),
-      fetchEquityCurve(userId),
-      fetchAttribution(userId),
+      fetchPaperAccount(userId, accountId),
+      fetchOrders(userId, { limit: 20, accountId }),
+      fetchEquityCurve(userId, accountId),
+      fetchAttribution(userId, accountId),
       fetchL2Summary(),
     ]);
     if (!orderTicket.current || generation !== loadGeneration.current) return;
@@ -210,7 +322,7 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
     setResourceErrors(nextErrors);
     setLoading(false);
     setRefreshing(false);
-  }, [mode, side, ticker, userId]);
+  }, [accountId, mode, side, ticker, userId]);
 
   useEffect(() => {
     mounted.current = true;
@@ -239,7 +351,7 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
   async function handleCancel(orderId: number) {
     const trigger = document.activeElement;
     setCancelledOrder(null);
-    await cancelOrder(userId, orderId);
+    await cancelOrder(userId, orderId, accountId);
     if (!ordersSection.current) return;
     if (document.activeElement === trigger || document.activeElement === document.body) {
       ordersSection.current?.focus({ preventScroll: true });
@@ -249,10 +361,11 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
   }
 
   async function handleReset() {
-    await resetAccount(userId);
+    await resetAccount(userId, accountId);
     if (!orderTicket.current) return;
     onOrderCommitted(null);
     setCancelledOrder(null);
+    onLedgerChange();
     await loadAll(false);
   }
 
@@ -262,6 +375,7 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
   const orderReadError = paperError ?? resourceErrors.picks;
   const equityError = resourceErrors.curve ?? paperError;
   const accountUnavailable = authRequired || !!resourceErrors.account || !account;
+  const selectedPosition = account?.positions.find(position => position.ticker === selectedPick?.ticker);
   const modeLabel = mode === "long" ? (zh ? "战略" : "Strategic") : (zh ? "战术" : "Tactical");
   const boardLabel = side === "short" ? (zh ? " · 偏空榜" : " · Bearish board") : "";
   const picksHref = `/picks?mode=${mode}&side=${side}`;
@@ -278,7 +392,7 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
     <TmScreen className="paper-account-body">
       <PaperAccountHeader
         eyebrow={locale === "zh" ? "每日工作流 · 组合执行" : "Daily workflow · Portfolio execution"}
-        title={zh ? t(locale, "sim.page_title") : "Paper trading"}
+        title={<span className="[overflow-wrap:anywhere]">{summary.name}</span>}
         subtitle={zh ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns."}
         statuses={[
           { label: zh ? "账户状态" : "Account", value: loading ? (zh ? "读取中" : "Loading") : authRequired ? (zh ? "需登录" : "Sign in") : paperError ? (zh ? "待重试" : "Retry needed") : account ? (zh ? "就绪" : "Ready") : "—", tone: paperError ? "negative" : account ? "positive" : "warning" },
@@ -303,7 +417,11 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
         {guideOpen ? (
           <div id="paper-account-help" className="flex flex-wrap items-center justify-between gap-4 border-t border-tm-rule px-6 py-3 text-xs leading-5 text-tm-muted">
             <div><p>{t(locale, "sim.workspace.disclosure")}</p><p>{t(locale, "sim.workspace.source_note")}</p>{!accountUnavailable && account.reserved_cash > 0 ? <p>{zh ? "待成交订单预留现金" : "Cash reserved for pending orders"} ${FMT.format(account.reserved_cash)}</p> : null}</div>
-            {!accountUnavailable ? <TwoStepConfirm idleLabel={t(locale, "sim.reset_btn")} warnText={t(locale, "sim.reset_confirm")} doneText={t(locale, "sim.reset_done")} onConfirm={handleReset} /> : null}
+            {!accountUnavailable ? <TwoStepConfirm idleLabel={t(locale, "sim.reset_btn")}
+              warnText={zh
+                ? `重置「${summary.name}」会取消挂单，并以 ${USD.format(account.initial_cash)} 开启空仓新账期。旧账期记录保留；请先停止跟单。`
+                : `Resetting “${summary.name}” cancels pending orders and starts an empty cohort with ${USD.format(account.initial_cash)}. Prior records are retained. Stop copying first.`}
+              doneText={t(locale, "sim.reset_done")} onConfirm={handleReset} disabled={refreshing} /> : null}
           </div>
         ) : null}
       </TmPane>
@@ -342,6 +460,7 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
                   availableCash={paperError ? null : account.available_cash}
                   portfolioValue={paperError ? null : account.portfolio_value}
                   targetWeight={0.02}
+                  manualSellQuantity={selectedPosition?.manual_qty ?? selectedPosition?.qty ?? 0}
                   initialSide={selectedPick.rating === "SELL" || selectedPick.rating === "UW" ? "sell" : "buy"}
                 />
               </> : orderReadError ? <SectionError detail={orderReadError} onRetry={() => void loadAll(false)} />
@@ -365,7 +484,7 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
         </TmPane>
       </div>
 
-      <TmPane title={t(locale, "sim.workspace.recent_orders")} meta={zh ? "最近 20 笔 · 市价单下一交易日收盘撮合" : "Latest 20 · Market orders fill at the next session's close"}>
+      <TmPane title={t(locale, "sim.workspace.recent_orders")} meta={zh ? "最近 20 笔 · 手动市价单下一交易日收盘撮合" : "Latest 20 · Manual market orders fill at the next session's close"}>
         <div ref={ordersSection} role="region" tabIndex={-1} aria-label={t(locale, "sim.workspace.recent_orders")} className="focus-visible:outline focus-visible:outline-tm-accent">
           <div role="status" className={cancelledOrder === null ? undefined : "border-b border-tm-rule px-4 py-2 text-xs text-tm-pos"}>
             {cancelledOrder !== null ? (zh ? `已撤销模拟订单 #${cancelledOrder}` : `Paper order #${cancelledOrder} cancelled`) : null}
@@ -373,6 +492,7 @@ function HumanPaperScreen({ userId, pickQuery, returnUrl, receipt, onOrderCommit
           {loading ? <Loading /> : authRequired ? <AuthPrompt hint={t(locale, "sim.auth.hint")} cta={t(locale, "sim.auth.cta")} returnUrl={returnUrl} /> : resourceErrors.orders ? <SectionError detail={resourceErrors.orders} onRetry={() => void loadAll(false)} /> : <PaperOrdersPane orders={orders} onCancel={handleCancel} attribution={attribution} attributionStatus={resourceErrors.attribution ? "unavailable" : "ready"} showAttribution={false} showDisclaimer={false} />}
         </div>
       </TmPane>
+      {!accountUnavailable ? <CopyPanel userId={userId} accountId={accountId} onChange={() => { onLedgerChange(); void loadAll(false); }} /> : null}
       <div>
         <TmDisclosureButton expanded={researchOpen} onClick={() => setResearchOpen(v => !v)} aria-controls="paper-system-evidence" label={zh ? "系统策略验证" : "System policy validation"} meta={zh ? "独立研究账户，不计入我的收益" : "Independent research books, excluded from my returns"} />
         {researchOpen ? <div id="paper-system-evidence"><RecommendationPerformance /><TmDisclosureButton expanded={ledgerOpen} onClick={() => setLedgerOpen(v => !v)} aria-controls="paper-ledger-details" label={zh ? "账本状态与历史异常" : "Book status & historical exceptions"} />{ledgerOpen ? <div id="paper-ledger-details">{resourceErrors.l2 ? <SectionError detail={resourceErrors.l2} onRetry={() => void loadAll(false)} /> : <PaperL2Evidence summary={l2Summary} />}</div> : null}</div> : null}

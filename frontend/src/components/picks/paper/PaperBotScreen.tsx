@@ -13,7 +13,7 @@ import { t } from "@/lib/i18n";
 import { pollVisible } from "@/lib/paper-bot-polling";
 import type { AccountResponse, EquityCurveResponse, OrderListResponse, OrderOut } from "@/lib/api/paper";
 import {
-  fetchPaperAccounts, fetchBotAccount, fetchBotCurve, fetchBotOrders, fetchPaperBotConfig,
+  fetchBotAccount, fetchBotCurve, fetchBotOrders, fetchPaperBotConfig,
   fetchPaperBotRuns, fetchPaperBotRun, startPaperBotRun, stopPaperBotRun, patchPaperBotConfig, fetchPaperBotPerformance,
   isActivePaperRun, canWakePaperBot, type PaperAccountSummary, type PaperBotConfig, type PaperBotRun, type PaperBotRunList, type PaperBotPerformance,
 } from "@/lib/api/paper-bot";
@@ -28,29 +28,16 @@ import PaperBotPositionReview from "./PaperBotPositionReview";
 import PaperBotValuation from "./PaperBotValuation";
 import { BotResearch } from "@/components/research/ForwardEvidence";
 
-export default function PaperBotScreen({ userId }: { readonly userId: string }) {
+export default function PaperBotScreen({ userId, summary }: { readonly userId: string; readonly summary: PaperAccountSummary | null }) {
   const { locale } = useLocale();
-  const [account,setAccount] = useState<PaperAccountSummary | null>(null);
-  const [loading,setLoading] = useState(true);
-  const [error,setError] = useState<unknown>(null);
-  const [creating,setCreating] = useState(false);
-  const request = useRef({version:0});
-  const load = useCallback(async () => {
-    const version = ++request.current.version; setLoading(true); setError(null);
-    try { const result = await fetchPaperAccounts(userId); if (version === request.current.version) setAccount(result.accounts.find(row=>row.kind === "bot") ?? null); }
-    catch (reason) { if (version === request.current.version) setError(reason); }
-    finally { if (version === request.current.version) setLoading(false); }
-  },[userId]);
-  useEffect(()=>{const state=request.current;void load();return ()=>{state.version++;};},[load]);
-  if (account && !error) return <BotWorkspace key={account.account_id} summary={account} userId={userId} />;
+  if (summary) return <BotWorkspace key={`${userId}:${summary.account_id}`} summary={summary} userId={userId} />;
   // The account name is unknown during discovery; don't flash a different title.
-  const title = account?.name || (loading ? <>
+  const title = <>
     <span aria-hidden="true" className="inline-block h-[1em] w-[5em] align-middle bg-tm-bg-3" />
     <span className="sr-only">{t(locale,"common.loading")}</span>
-  </> : t(locale,"sim.bot.title"));
-  return <TmScreen className="paper-account-body"><PaperAccountHeader title={title} subtitle={t(locale,"sim.bot.subtitle")} action={<TmButton variant="secondary" loading={loading} onClick={()=>void load()}>{t(locale,"sim.bot.refresh")}</TmButton>} />
-    {loading || error ? <PaperBotState loading={loading} error={error} onRetry={()=>void load()} /> : <TmStatePane state="empty" title={t(locale,"sim.bot.empty")} description={t(locale,"sim.bot.empty_hint")} action={{label:t(locale,"sim.bot.create"),onClick:()=>setCreating(true),variant:"primary"}} className="m-4" />}
-    {creating ? <PaperBotConfigDrawer userId={userId} open onClose={()=>{setCreating(false);void load();}} account={null} config={null} onSaved={setAccount} /> : null}
+  </>;
+  return <TmScreen className="paper-account-body"><PaperAccountHeader title={title} subtitle={t(locale,"sim.bot.subtitle")} />
+    <PaperBotState loading />
   </TmScreen>;
 }
 
@@ -221,7 +208,8 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
   const wakeTime=currentWindow?.planned_at ?? cfg?.next_wake_at;
   const shownPositionPage=Math.min(positionPage,Math.max(1,Math.ceil((acc?.positions.length ?? 0)/5)));
   return <TmScreen className="paper-account-body">
-    <PaperAccountHeader title={summary.name || t(locale,"sim.bot.title")} subtitle={t(locale,"sim.bot.subtitle")} statuses={[
+    <PaperAccountHeader title={<span className="[overflow-wrap:anywhere]">{summary.name || t(locale,"sim.bot.title")}</span>}
+      subtitle={summary.strategy === "tactical5" ? (locale === "zh" ? "5 个交易日战术策略" : "5-session tactical strategy") : t(locale,"sim.bot.subtitle")} statuses={[
       {label:t(locale,"sim.bot.model"),value:cfg ? botModelLabel(cfg.provider,cfg.model) : "—"},
       {label:t(locale,"sim.bot.readiness"),value:cfg?.readiness ? t(locale,cfg.readiness.can_wake ? "sim.bot.can_wake" : "sim.bot.cannot_wake") : "—",tone:cfg?.readiness && !cfg.readiness.can_wake ? "warning" : "default"},
       {label:t(locale,currentWindow ? "sim.bot.schedule.current_window" : "sim.bot.next"),value:cfg?.schedule_enabled && wakeTime ? `${botZonedTime(wakeTime,locale,timeZone)}` : cfg && !cfg.schedule_enabled ? t(locale,"sim.bot.paused") : "—"},

@@ -60,6 +60,7 @@ export default function PaperAttributionTable({
                 {t(locale, k)}
               </TmTableHeaderCell>
             ))}
+            <TmTableHeaderCell textAlign="right" className="text-xs tracking-wide">{locale === "zh" ? "跟单成交" : "Copy fills"}</TmTableHeaderCell>
           </TmTableRow>
         </TmTableHead>
         <TmTableBody>
@@ -78,6 +79,7 @@ export default function PaperAttributionTable({
               <TmTableCell numeric textAlign="right" className="text-xs text-tm-fg-2">
                 {r.self_directed_trades}
               </TmTableCell>
+              <TmTableCell numeric textAlign="right" className="text-xs text-tm-fg-2">{r.copy_trades ?? "—"}</TmTableCell>
             </TmTableRow>
           ))}
         </TmTableBody>

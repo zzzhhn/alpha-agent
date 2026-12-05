@@ -77,9 +77,12 @@ async def patch_config(account_id: int, body: dict, user_id: int = Depends(requi
 @router.get(BASE + '/runs')
 async def runs(account_id: int, limit: int = Query(5, ge=1, le=20), offset: int = Query(0, ge=0, le=10000), user_id: int = Depends(require_user)):
     pool = await get_db_pool()
-    await store.bot_account(pool, user_id, account_id)
-    rows = await pool.fetch(f'SELECT {store.PUBLIC_RUN_COLUMNS} FROM sim_bot_run WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3', account_id, limit, offset)
-    total = await pool.fetchval('SELECT count(*) FROM sim_bot_run WHERE account_id=$1', account_id)
+    account = await store.bot_account(pool, user_id, account_id)
+    cutoff = account.get('reset_at')
+    where = 'FROM sim_bot_run WHERE account_id=$1 AND ($2::timestamptz IS NULL OR created_at>=$2)'
+    rows = await pool.fetch(f'SELECT {store.PUBLIC_RUN_COLUMNS} {where} ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4',
+                            account_id, cutoff, limit, offset)
+    total = await pool.fetchval(f'SELECT count(*) {where}', account_id, cutoff)
     return {'runs': await store.enrich_runs(pool, rows), 'total': total}
 
 
@@ -161,6 +164,7 @@ async def position_notes(account_id: int, user_id: int = Depends(require_user)):
         'SELECT p.ticker,n.note,n.metadata,n.run_id,n.updated_at '
         'FROM sim_position p JOIN sim_account a ON a.id=p.account_id '
         'LEFT JOIN sim_bot_position_note n ON n.account_id=p.account_id AND n.ticker=p.ticker '
+        'AND n.updated_at>=COALESCE(a.reset_at,a.created_at) '
         'WHERE p.account_id=$1 AND p.cohort_id=a.reset_count AND p.qty>0 '
         'ORDER BY p.ticker LIMIT 20', account_id)
     notes = []
@@ -217,7 +221,8 @@ async def scheduled_wake():
     scheduled = await enqueue_due(pool)
     active = await pool.fetchval(
         "SELECT EXISTS(SELECT 1 FROM sim_bot_run WHERE status IN ('queued','running')) "
-        "OR EXISTS(SELECT 1 FROM sim_order WHERE execution_model='intraday_next_bar_v1' AND status='pending')")
+        "OR EXISTS(SELECT 1 FROM sim_order WHERE execution_model='intraday_next_bar_v1' AND status='pending') "
+        "OR EXISTS(SELECT 1 FROM sim_copy_event WHERE status='pending' AND accepted_at<=now())")
     if not active or os.environ.get('PAPER_BOT_GH_FALLBACK') != '1':
         log_clock('vercel_cron', scheduled, dispatched=False)
         return {'ok': True, 'scheduled': scheduled, 'dispatched': False}
@@ -253,12 +258,18 @@ async def worker(schedule: bool = False):
     # Also finish accepted orders whose run has stopped/expired. Never reopen
     # decisions or call the model merely to settle an existing obligation.
     from alpha_agent.paper.bot_execution import settle_orders
+    from alpha_agent.paper.copy_execution import settle_copy_events
     result = await step(pool)
     settlement = await settle_orders(pool) if not result['processed'] else {}
+    copy_settlement = await settle_copy_events(pool)
     pending = await pool.fetchval("SELECT count(*) FROM sim_order WHERE execution_model='intraday_next_bar_v1' AND status='pending'")
+    copy_pending = await pool.fetchval("SELECT count(*) FROM sim_copy_event WHERE status='pending' AND accepted_at<=now()")
     active = await pool.fetchval("SELECT count(*) FROM sim_bot_run WHERE status IN ('queued','running')")
-    return {'ok': True, **result, 'active': bool(active or pending),
-            'scheduled': scheduled, 'settlement': {k: v for k, v in settlement.items() if k != 'errors'}}
+    return {'ok': True, **result, 'active': bool(active or pending or copy_pending),
+            'bot_active': bool(active or pending), 'copy_pending': copy_pending,
+            'scheduled': scheduled, 'settlement': {k: v for k, v in settlement.items() if k != 'errors'},
+            'copy_settlement': {k: v for k, v in copy_settlement.items() if k != 'errors'},
+            'copy_error_count': len(copy_settlement['errors'])}
 
 
 def log_clock(source, scheduled, **outcome):
@@ -273,7 +284,19 @@ def log_clock(source, scheduled, **outcome):
 @router.post('/api/cron/paper_bot/valuation', dependencies=[Depends(require_cron)])
 async def refresh_valuation():
     from alpha_agent.paper.bot_quote_refresh import refresh_intraday_valuations
-    return await refresh_intraday_valuations(await get_db_pool())
+    from alpha_agent.paper.copy_execution import settle_copy_events
+    from alpha_agent.paper.copy_valuation import refresh_copy_marks
+
+    pool = await get_db_pool()
+    # This existing half-hour clock also carries copy work without requiring
+    # a bot run/wake or dispatching the model.
+    copy_settlement = await settle_copy_events(pool)
+    result = await refresh_intraday_valuations(pool)
+    if result.get('reason') == 'refreshed':
+        result['copy_marks'] = await refresh_copy_marks(pool)
+    result['copy_settlement'] = {k: v for k, v in copy_settlement.items() if k != 'errors'}
+    result['copy_settlement']['error_count'] = len(copy_settlement['errors'])
+    return result
 
 
 @router.post('/api/cron/paper_bot/market_probe', dependencies=[Depends(require_cron)])

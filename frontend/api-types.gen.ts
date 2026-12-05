@@ -2509,6 +2509,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/paper/accounts/{account_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Copy */
+        get: operations["get_copy_api_paper_accounts__account_id__copy_get"];
+        put?: never;
+        /** Start Copy */
+        post: operations["start_copy_api_paper_accounts__account_id__copy_post"];
+        /** Stop Copy */
+        delete: operations["stop_copy_api_paper_accounts__account_id__copy_delete"];
+        options?: never;
+        head?: never;
+        /** Update Copy */
+        patch: operations["update_copy_api_paper_accounts__account_id__copy_patch"];
+        trace?: never;
+    };
+    "/api/paper/accounts/{account_id}/copy/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Copy Events */
+        get: operations["copy_events_api_paper_accounts__account_id__copy_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/paper/accounts/{account_id}/copy/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Copy */
+        post: operations["preview_copy_api_paper_accounts__account_id__copy_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/paper/accounts/{account_id}/copy/realign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Realign Copy */
+        post: operations["realign_copy_api_paper_accounts__account_id__copy_realign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/paper/accounts/{account_id}/equity-curve": {
         parameters: {
             query?: never;
@@ -4572,6 +4643,11 @@ export interface components {
             /** Value */
             value: unknown;
         };
+        /** Confirm */
+        Confirm: {
+            /** Preview Token */
+            preview_token: string;
+        };
         /** CorrelationRequest */
         CorrelationRequest: {
             /**
@@ -6050,8 +6126,12 @@ export interface components {
         PositionOut: {
             /** Avg Cost */
             avg_cost: number;
+            /** Copy Qty */
+            copy_qty?: number | null;
             /** Current Price */
             current_price: number | null;
+            /** Manual Qty */
+            manual_qty?: number | null;
             /** Mark At */
             mark_at?: string | null;
             /** Price Quality */
@@ -6064,6 +6144,17 @@ export interface components {
             unrealized_pct: number | null;
             /** Unrealized Pnl */
             unrealized_pnl: number | null;
+        };
+        /** Preview */
+        Preview: {
+            /** Budget */
+            budget?: number | null;
+            /** Max Weight */
+            max_weight?: number | null;
+            /** Ratio */
+            ratio?: number | null;
+            /** Source Account Id */
+            source_account_id?: number | null;
         };
         /** RankScoreMethod */
         RankScoreMethod: {
@@ -6473,6 +6564,19 @@ export interface components {
              */
             turnover: number;
         };
+        /** Start */
+        Start: {
+            /** Budget */
+            budget: number;
+            /** Max Weight */
+            max_weight: number;
+            /** Preview Token */
+            preview_token?: string | null;
+            /** Ratio */
+            ratio: number;
+            /** Source Account Id */
+            source_account_id: number;
+        };
         /** StockResponse */
         StockResponse: {
             card: components["schemas"]["FullCard"];
@@ -6531,6 +6635,11 @@ export interface components {
         };
         /** TickerAttribution */
         TickerAttribution: {
+            /**
+             * Copy Trades
+             * @default 0
+             */
+            copy_trades: number;
             /** Latest Pick Date */
             latest_pick_date?: string | null;
             /** Pick Linked Trades */
@@ -6650,6 +6759,17 @@ export interface components {
         UniverseListResponse: {
             /** Universes */
             universes: components["schemas"]["UniverseInfo"][];
+        };
+        /** Update */
+        Update: {
+            /** Budget */
+            budget?: number | null;
+            /** Max Weight */
+            max_weight?: number | null;
+            /** Ratio */
+            ratio?: number | null;
+            /** Status */
+            status?: ("active" | "paused") | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -11112,6 +11232,256 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_copy_api_paper_accounts__account_id__copy_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_copy_api_paper_accounts__account_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Start"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_copy_api_paper_accounts__account_id__copy_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_copy_api_paper_accounts__account_id__copy_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    copy_events_api_paper_accounts__account_id__copy_events_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                before_id?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_copy_api_paper_accounts__account_id__copy_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    realign_copy_api_paper_accounts__account_id__copy_realign_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Confirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
