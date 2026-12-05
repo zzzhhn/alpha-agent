@@ -14893,6 +14893,8 @@
             "name": "account_id",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
               "title": "Account Id",
               "type": "integer"
             }
@@ -14947,6 +14949,8 @@
             "name": "account_id",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
               "title": "Account Id",
               "type": "integer"
             }
@@ -15001,6 +15005,8 @@
             "name": "account_id",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
               "title": "Account Id",
               "type": "integer"
             }
@@ -15065,6 +15071,8 @@
             "name": "account_id",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
               "title": "Account Id",
               "type": "integer"
             }
@@ -15131,6 +15139,8 @@
             "name": "account_id",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
               "title": "Account Id",
               "type": "integer"
             }
@@ -15217,6 +15227,8 @@
             "name": "account_id",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
               "title": "Account Id",
               "type": "integer"
             }
@@ -15283,6 +15295,8 @@
             "name": "account_id",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
               "title": "Account Id",
               "type": "integer"
             }
