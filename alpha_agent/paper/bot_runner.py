@@ -10,9 +10,10 @@ from alpha_agent.auth.crypto_box import decrypt
 from alpha_agent.paper import bot_store as store
 from alpha_agent.paper.bot_context import build_context, execution_context
 from alpha_agent.paper.bot_execution import settle_orders, submit_targets
-from alpha_agent.paper.bot_models import BotConfig, BotDecision, DecisionParseError, parse_decision
+from alpha_agent.paper.bot_models import BotConfig, BotDecision, DecisionParseError, TacticalBotDecision, parse_decision
 from alpha_agent.paper.bot_policy import MODEL_TIMEOUT_SECONDS, model_budget
-from alpha_agent.paper.bot_prompt import PROMPT_VERSION, SYSTEM as SYSTEM, build_decision_messages
+from alpha_agent.paper.bot_prompt import PROMPT_VERSION, SYSTEM as SYSTEM, TACTICAL_PROMPT_VERSION, build_decision_messages
+from alpha_agent.paper.bot_tactical import fault_reviews, persist_tactical_result, review_tactical
 from alpha_agent.paper.market_clock import market_session
 from alpha_agent.paper.holding_research import review_receipts
 
@@ -53,16 +54,17 @@ async def step(pool, run_id=None):
     if not run:
         return {'processed': False, 'active': False}
     run['_step_started_at'] = datetime.now(UTC)
+    context = store.unpack(run.get('context'))
     try:
         config = BotConfig.model_validate(store.unpack(run['config_snapshot']))
         current = await pool.fetchval('SELECT config_version FROM sim_bot_config WHERE account_id=$1', run['account_id'])
         if current != run['config_version']:
             await store.finish(pool, run, 'stopped', summary='配置已修改，旧决策不再继续提交。已受理订单仍按原规则结算。',
-                               result={**store.unpack(run['result']), 'outcome_reason': 'config_changed'})
+                               result=with_fault_reviews(context, 'config_changed', store.unpack(run['result'])))
         elif run['expires_at'] <= datetime.now(UTC) and run['stage'] != 'valuing':
             await settle_orders(pool, run['account_id'])
             await store.finish(pool, run, 'partial' if run['stage'] == 'settling' else 'skipped', summary='本轮执行窗口已结束；未提交动作不转到下一交易日。',
-                               result={**store.unpack(run['result']), 'outcome_reason': 'execution_window_expired'})
+                               result=with_fault_reviews(context, 'execution_window_expired', store.unpack(run['result'])))
         elif run['stage'] in ('queued', 'gathering'):
             if not market_session()['is_open']:
                 await complete_run(pool, run, 'skipped', '当前不在交易时段，未调用模型、未提交订单。', {'outcome_reason': 'market_closed', 'actions': []})
@@ -71,23 +73,26 @@ async def step(pool, run_id=None):
             if len(store.dump(context).encode()) > 64000:
                 raise ValueError('研究上下文超过大小预算')
             await pool.execute("UPDATE sim_bot_run SET context=$3::jsonb WHERE id=$1 AND lease_token=$2 AND status='running'", run['id'], run['lease_token'], store.dump(context))
-            await store.diagnose(pool, run, {'prompt_version': PROMPT_VERSION,
+            await store.diagnose(pool, run, {'prompt_version': TACTICAL_PROMPT_VERSION if context.get('tactical') else PROMPT_VERSION,
                                            'context_bytes': len(store.dump(context).encode()),
                                            'quote_coverage': context['quote_coverage'],
                                            'research_age_sessions': context['research_age_sessions'],
                                            'queue_wait_seconds': max(0, round((run['_step_started_at']-run['created_at']).total_seconds()))})
             await store.release(pool, run, 'deciding')
         elif run['stage'] in ('deciding', 'researching'):
-            context = store.unpack(run['context'])
+            tactical = bool(context.get('tactical'))
             budget = model_budget(run)
             await store.diagnose(pool, run, {'budget': budget,
                                            'ranking_context': context.get('ranking_context')})
             if not market_session()['is_open']:
-                await complete_run(pool, run, 'skipped', '市场已离开交易时段，未继续调用模型。', {'outcome_reason': 'market_closed', 'actions': []})
+                await complete_run(pool, run, 'skipped', '市场已离开交易时段，未继续调用模型。',
+                                   with_fault_reviews(context, 'market_closed', {'actions': []}))
             elif not budget['can_call_model']:
-                await complete_run(pool, run, 'skipped', '剩余时间不足以完成模型响应和订单执行；本轮未继续付费调用。', {'outcome_reason': 'decision_budget_exhausted', 'actions': []})
+                await complete_run(pool, run, 'skipped', '剩余时间不足以完成模型响应和订单执行；本轮未继续付费调用。',
+                                   with_fault_reviews(context, 'decision_budget_exhausted', {'actions': []}))
             elif run['llm_calls'] >= 3:
-                await complete_run(pool, run, 'no_trade', '补查额度已用完，证据仍不足，保留现有持仓。', {'outcome_reason': 'evidence_insufficient', 'actions': []})
+                await complete_run(pool, run, 'no_trade', '补查额度已用完，证据仍不足，保留现有持仓。',
+                                   with_fault_reviews(context, 'evidence_insufficient', {'actions': []}))
             else:
                 # Reserve budget BEFORE the network call. Recovery never gets
                 # unlimited calls when the result was lost after billing.
@@ -97,7 +102,8 @@ async def step(pool, run_id=None):
                 try:
                     response = await model_decision(pool, run, context, config)
                 except TimeoutError:
-                    await store.finish(pool, run, 'failed', summary='模型未在本轮预算内完成；没有因超时而自动下单。', error='model_timeout', result={'outcome_reason': 'model_timeout'})
+                    await store.finish(pool, run, 'failed', summary='模型未在本轮预算内完成；没有因超时而自动下单。', error='model_timeout',
+                                       result=with_fault_reviews(context, 'model_timeout'))
                     return await current_state(pool, run)
                 saved = await pool.fetchval("UPDATE sim_bot_run SET prompt_tokens=prompt_tokens+$3,completion_tokens=completion_tokens+$4,model=$5 WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now() RETURNING id", run['id'], run['lease_token'], response.prompt_tokens, response.completion_tokens, response.model)
                 if saved is None:
@@ -112,17 +118,28 @@ async def step(pool, run_id=None):
                 if finish_reason in {'length', 'max_tokens'}:
                     await store.diagnose(pool, run, {'model_output': {**output, 'parse_status': 'truncated'}})
                     await store.finish(pool, run, 'failed', summary='模型输出达到长度上限，决策不完整；未提交订单，也未自动重试。',
-                                       error='output_truncated', result={'outcome_reason': 'output_truncated'})
+                                       error='output_truncated', result=with_fault_reviews(context, 'output_truncated'))
                     return await current_state(pool, run)
                 try:
-                    decision = parse_decision(response.content, str(run['id']))
+                    if tactical and finish_reason in {'tool_calls', 'content_filter'}:
+                        raise DecisionParseError('provider_output_incomplete')
+                    decision = parse_decision(response.content, str(run['id']), tactical=tactical)
                 except DecisionParseError as exc:
                     await store.diagnose(pool, run, {'model_output': {**output, 'parse_status': exc.kind, 'fields': exc.fields}})
-                    await store.finish(pool, run, 'failed', summary='模型返回的决策不符合动作／证据契约；未提交订单。', error='invalid_output', result={'outcome_reason': 'invalid_output'})
+                    await store.finish(pool, run, 'failed', summary='模型返回的决策不符合动作／证据契约；未提交订单。', error='invalid_output',
+                                       result=with_fault_reviews(context, 'invalid_output'))
                     return await current_state(pool, run)
                 await store.diagnose(pool, run, {'model_output': {**output, 'parse_status': 'valid'}})
-                reviews = review_receipts(context.get('holding_research', {}), decision.model_dump(),
-                                          context.get('instruments', []))
+                renewals = []
+                if tactical and not market_session()['is_open']:
+                    await complete_run(pool, run, 'no_trade', '市场已离开交易时段，未提交到期退出或续持。',
+                                       with_fault_reviews(context, 'market_closed', {'actions': []}))
+                    return await current_state(pool, run)
+                if tactical:
+                    decision, reviews, renewals = review_tactical(context, decision)
+                else:
+                    reviews = review_receipts(context.get('holding_research', {}), decision.model_dump(),
+                                              context.get('instruments', []))
                 if decision.decision == 'research' and run['llm_calls'] < 2:
                     if not model_budget(run)['can_call_model']:
                         await complete_run(pool, run, 'no_trade', '模型请求补查，但剩余时间不足以再次研究并执行；保留现有持仓。',
@@ -145,6 +162,23 @@ async def step(pool, run_id=None):
                     result = {'decision': decision.model_dump(), 'actions': [], 'holding_reviews': reviews,
                               'outcome_reason': 'targets_proposed' if decision.decision == 'rebalance' else
                               decision.no_trade_reason or ('evidence_insufficient' if decision.decision == 'research' else 'strategy_no_op')}
+                    if tactical:
+                        result['tactical'] = {key: context['tactical'][key] for key in (
+                            'strategy', 'cycle_length', 'screen_count', 'top50_complete', 'detailed_alternatives',
+                            'configured_round_trip_fee_bps',
+                            'configured_round_trip_slippage_bps', 'historical_net_5_session_edge',
+                            'historical_edge_status',
+                        )}
+                        next_stage = 'executing' if decision.decision == 'rebalance' else 'valuing'
+                        if next_stage == 'valuing':
+                            result['final_status'] = 'no_trade'
+                        saved = await persist_tactical_result(pool, run, result, decision.summary, context, renewals, next_stage)
+                        if saved is None:
+                            return {'processed': True, 'active': True, 'stage': 'lease_or_account_changed'}
+                        if next_stage == 'valuing':
+                            await save_notes(pool, run, decision, context)
+                        await store.release(pool, run, next_stage)
+                        return await current_state(pool, run)
                     await pool.execute("UPDATE sim_bot_run SET result=$3::jsonb,summary=$4 WHERE id=$1 AND lease_token=$2 AND status='running'", run['id'], run['lease_token'], store.dump(result), decision.summary)
                     if decision.decision != 'rebalance' or not market_session()['is_open']:
                         if not market_session()['is_open']:
@@ -155,8 +189,8 @@ async def step(pool, run_id=None):
                         await store.release(pool, run, 'executing')
         elif run['stage'] == 'executing':
             result = store.unpack(run['result'])
-            decision = BotDecision.model_validate(result['decision'])
-            context = await execution_context(pool, run, store.unpack(run['context']), decision)
+            decision = decision_from_result(context, result)
+            context = await execution_context(pool, run, context, decision)
             actions = await submit_targets(pool, run, decision, context, config)
             result.update(actions=actions, outcome_reason='orders_accepted' if any(a['status'] in ('accepted','existing') for a in actions) else 'execution_blocked')
             await pool.execute("UPDATE sim_bot_run SET result=$3::jsonb WHERE id=$1 AND lease_token=$2 AND status='running'", run['id'], run['lease_token'], store.dump(result))
@@ -180,8 +214,8 @@ async def step(pool, run_id=None):
                 await store.release(pool, run, 'executing')
             else:
                 failures = await pool.fetchval("SELECT count(*) FROM sim_order WHERE bot_run_id=$1 AND status IN ('failed','expired','cancelled')", run['id'])
-                decision = BotDecision.model_validate(result['decision'])
-                await save_notes(pool, run, decision, store.unpack(run['context']))
+                decision = decision_from_result(context, result)
+                await save_notes(pool, run, decision, context)
                 partial = failures or any(a['status'] == 'rejected' for a in result.get('actions', []))
                 result['outcome_reason'] = 'execution_partial' if partial else 'orders_settled'
                 await complete_run(pool, run, 'partial' if partial else 'completed', decision.summary, result)
@@ -200,8 +234,21 @@ async def step(pool, run_id=None):
         message = type(exc).__name__
         persisted = await pool.fetchval('SELECT result FROM sim_bot_run WHERE id=$1', run['id'])
         await store.finish(pool, run, 'failed', summary='本轮未继续提交新动作；已成交账本保留。', error=message,
-                           result={**store.unpack(persisted), 'outcome_reason': 'stage_failed', 'failed_stage': run['stage']})
+                           result=with_fault_reviews(context, 'stage_failed', store.unpack(persisted)) |
+                           {'failed_stage': run['stage']})
     return await current_state(pool, run)
+
+
+def decision_from_result(context, result):
+    model = TacticalBotDecision if context.get('tactical') else BotDecision
+    return model.model_validate(result['decision'])
+
+
+def with_fault_reviews(context, reason, result=None):
+    packet = {**(result or {}), 'outcome_reason': reason}
+    if context.get('tactical') and 'holding_reviews' not in packet:
+        packet['holding_reviews'] = fault_reviews(context, reason)
+    return packet
 
 
 async def current_state(pool, run):

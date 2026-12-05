@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -99,7 +99,26 @@ class DecisionParseError(ValueError):
         self.fields = fields or []
 
 
-def parse_decision(text: str, context_id: str) -> BotDecision:
+class TacticalHoldingDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    ticker: str = Field(max_length=10, pattern=r'^[A-Z0-9.^-]+$')
+    decision: Literal['hold', 'renew', 'exit', 'defer']
+    evidence_ids: list[str] = Field(default_factory=list, max_length=5)
+
+
+class TacticalBotDecision(BotDecision):
+    research_tickers: list[Annotated[str, Field(max_length=10, pattern=r'^[A-Z0-9.^-]+$')]] = Field(
+        default_factory=list, max_length=5)
+    holding_decisions: list[TacticalHoldingDecision] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode='after')
+    def distinct_holdings(self):
+        if len({item.ticker for item in self.holding_decisions}) != len(self.holding_decisions):
+            raise ValueError('one holding decision per ticker')
+        return self
+
+
+def parse_decision(text: str, context_id: str, *, tactical: bool = False) -> BotDecision:
     if len(text.encode()) > 24000:
         raise DecisionParseError('output_size_exceeded')
     value = text.strip()
@@ -110,9 +129,11 @@ def parse_decision(text: str, context_id: str) -> BotDecision:
     except json.JSONDecodeError:
         raise DecisionParseError('invalid_json') from None
     try:
-        decision = BotDecision.model_validate(packet)
+        decision = (TacticalBotDecision if tactical else BotDecision).model_validate(packet)
     except ValidationError as exc:
         allowed = set(BotDecision.model_fields) | set(BotAction.model_fields) | set(PositionNote.model_fields)
+        if tactical:
+            allowed |= set(TacticalBotDecision.model_fields) | set(TacticalHoldingDecision.model_fields)
         fields = list(dict.fromkeys(
             '.'.join(str(part) if isinstance(part, int) else part if part in allowed else 'unknown_field'
                      for part in error['loc']) or 'decision'

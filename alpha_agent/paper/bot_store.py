@@ -139,6 +139,8 @@ async def get_config(pool, user_id, account_id):
         version = 0
     if account and account.get('strategy') == 'tactical5':
         config.horizon_sessions = 5
+        if not row:
+            config.instructions = '按五个交易日复核短线模拟持仓。只在新证据支持时续持，考虑双边交易成本，允许保留现金。'
     stored = await credential(pool, user_id, config.provider, account_id=account_id,
                               source=config.credential_source)
     return {**config.model_dump(), 'account_id': account_id, 'config_version': version,

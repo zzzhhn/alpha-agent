@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from alpha_agent.data.security_identity import valid_research_symbol
-from alpha_agent.paper.bot_store import unpack
+from alpha_agent.market_session import latest_completed_xnys_session
+from alpha_agent.paper.bot_store import dump, unpack
 from alpha_agent.paper.holding_research import holding_inputs
 from alpha_agent.paper.bot_models import BotConfig
 from alpha_agent.paper.bot_policy import research_age
+from alpha_agent.paper.bot_tactical import (
+    CYCLE_LENGTH, STRATEGY, assess_data, detailed_alternatives, tactical_cycles, tactical_observations,
+)
 from alpha_agent.paper.bot_valuation import CORPORATE_ACTION_REASON, corporate_action_blocked
 from alpha_agent.paper.intraday import fetch_bars
 from alpha_agent.paper.market_clock import as_utc, market_session
@@ -115,20 +119,95 @@ async def _planning_quotes(tickers, positions):
     return quotes | frozen
 
 
+def bound_tactical_context(context):
+    """Sacrifice optional past narration before dropping any review/citation ID."""
+    def clip(value, limit):
+        return value.encode()[:limit].decode(errors='ignore')
+
+    for row in context['recommendations']:
+        for key in ('drivers', 'drags'):
+            row[key] = [clip(value, 24) for value in row[key][:3]]
+        for key in ('previous_tier', 'previous_rank'):
+            row.pop(key, None)
+    for packet in context['holding_research'].values():
+        for evidence in packet['evidence']:
+            evidence['detail'] = clip(evidence['detail'], 96)
+            if evidence.get('publisher'):
+                evidence['publisher'] = clip(evidence['publisher'], 36)
+    # Leave headroom for the previous request record attached by the runner.
+    if len(dump(context).encode()) <= 62_000:
+        return context
+    context['position_memory'] = []
+    context['recent_decisions'] = []
+    if len(dump(context).encode()) <= 62_000:
+        return context
+    for row in context['recommendations']:
+        row.pop('recent_observations', None)
+    if len(dump(context).encode()) <= 62_000:
+        return context
+    # Quotes and packet-level timestamps already carry these repeated facts.
+    for row in context['recommendations']:
+        for key in ('as_of', 'market_date', 'age_sessions', 'attribution_basis',
+                    'recommendation_policy_id', 'recommendation_horizon_days'):
+            row.pop(key, None)
+        for key in ('drivers', 'drags'):
+            row[key] = row[key][:1]
+    for packet in context['holding_research'].values():
+        for evidence in packet['evidence']:
+            if evidence['source'] == 'snapshot':
+                # Rating drivers/drags remain on the recommendation packet.
+                evidence['detail'] = ''
+    for position in context['account']['positions']:
+        for key in ('current_price', 'mark_at', 'price_quality'):
+            position.pop(key, None)
+    return context
+
+
+def _latest_observation_channels(events):
+    """Keep the latest item per independent source class, not only bullish items."""
+    by_source = {}
+    for event in events:
+        by_source.setdefault(event['source'], event)
+    return list(by_source.values())
+
+
 async def build_context(pool, run, research_tickers=None):
     from alpha_agent.api.routes.paper import _read_account
 
     account = await pool.fetchrow('SELECT * FROM sim_account WHERE id=$1', run['account_id'])
     book = await _read_account(pool, account['user_id'], account['id'])
     book = book.model_dump()
-    source = await get_latest_canonical_run(pool)
+    tactical = account.get('strategy') == STRATEGY
+    cutoff = datetime.now(UTC) if tactical else None
+    if tactical:
+        source = await pool.fetchrow(
+            "SELECT * FROM research_run WHERE run_type='daily_close' AND status='complete' "
+            'AND finished_at<=$1 AND data_asof<=$1 AND scheduled_for_date<=$2 '
+            'ORDER BY scheduled_for_date DESC,finished_at DESC,id DESC LIMIT 1',
+            cutoff, latest_completed_xnys_session(cutoff))
+    else:
+        source = await get_latest_canonical_run(pool)
     config = BotConfig.model_validate(unpack(run['config_snapshot']))
-    age = research_age(source)
+    age = research_age(source, cutoff)
     research_usable = age is not None and age <= config.max_research_age_sessions
+    if tactical:
+        research_usable = bool(research_usable and source['scheduled_for_date'] == latest_completed_xnys_session(cutoff))
     held = [p['ticker'] for p in book['positions']]
     requested = list(dict.fromkeys(held + (research_tickers or [])))[:25]
     rows = []
-    if source:
+    screen, alternatives = [], []
+    if source and tactical:
+        compact_rows = await pool.fetch(
+            'SELECT ticker,tier,rank FROM rating_snapshot WHERE run_id=$1 AND eligible=true AND in_universe=true '
+            'AND rank BETWEEN 1 AND 50 ORDER BY rank,ticker LIMIT 50', source['id'])
+        screen = [dict(r) for r in compact_rows if valid_research_symbol(r['ticker'])]
+        alternatives = detailed_alternatives(screen, held, research_tickers or [])
+        requested = held + alternatives
+        rows = await pool.fetch(
+            'SELECT id,ticker,tier,rank,composite_z,coverage,user_visible_payload_json '
+            'FROM rating_snapshot WHERE run_id=$1 AND eligible=true AND in_universe=true '
+            'AND ticker=ANY($2::text[]) ORDER BY rank NULLS LAST,ticker LIMIT 28', source['id'], requested)
+    elif source:
         rows = await pool.fetch(
             'SELECT id,ticker,tier,rank,composite_z,coverage,user_visible_payload_json '
             'FROM rating_snapshot WHERE run_id=$1 AND eligible=true AND in_universe=true '
@@ -140,14 +219,19 @@ async def build_context(pool, run, research_tickers=None):
         await pool.execute('INSERT INTO sim_instrument(ticker) SELECT unnest($1::text[]) ON CONFLICT(ticker) DO NOTHING', symbols)
     instruments = await pool.fetch('SELECT id AS instrument_id,ticker,identity_status FROM sim_instrument WHERE ticker=ANY($1::text[]) ORDER BY id', symbols)
     instruments = [{**dict(i), 'instrument_id': str(i['instrument_id'])} for i in instruments]
-    notes = await pool.fetch('SELECT ticker,note,metadata,updated_at FROM sim_bot_position_note WHERE account_id=$1 ORDER BY updated_at DESC LIMIT 20', account['id'])
-    orders = await pool.fetch("SELECT id,ticker,side,qty,status,accepted_at,expires_at FROM sim_order WHERE account_id=$1 AND status='pending' ORDER BY id LIMIT 40", account['id'])
+    notes = await pool.fetch('SELECT ticker,note,metadata,updated_at FROM sim_bot_position_note WHERE account_id=$1 '
+                             'AND ($2::timestamptz IS NULL OR updated_at>=$2) ORDER BY updated_at DESC LIMIT $3',
+                             account['id'], account.get('reset_at'), 3 if tactical else 20)
+    orders = await pool.fetch("SELECT id,ticker,side,qty,status,accepted_at,expires_at FROM sim_order "
+                              "WHERE account_id=$1 AND cohort_id=$2 AND status='pending' ORDER BY id LIMIT 40",
+                              account['id'], book['reset_count'])
     history = await pool.fetch(
         "SELECT id,created_at,status,result,context->>'research_run_id' AS research_run_id "
         "FROM sim_bot_run WHERE account_id=$1 AND id<>$2 "
-        "AND status NOT IN ('queued','running') ORDER BY created_at DESC LIMIT 3", account['id'], run['id'])
+        "AND status NOT IN ('queued','running') AND ($3::timestamptz IS NULL OR created_at>=$3) "
+        "ORDER BY created_at DESC LIMIT 3", account['id'], run['id'], account.get('reset_at'))
     prior = []
-    if source and rows:
+    if source and rows and not tactical:
         prior = await pool.fetch(
             'SELECT ticker,tier,rank FROM rating_snapshot WHERE run_id=(SELECT id FROM research_run '
             "WHERE run_type='daily_close' AND status='complete' AND id<$1 ORDER BY finished_at DESC NULLS LAST,id DESC LIMIT 1) "
@@ -172,16 +256,42 @@ async def build_context(pool, run, research_tickers=None):
     evidence.update({f"order:{o['id']}": {'ticker': o['ticker'], 'kind': 'order', 'usable_for_new_buy': False} for o in orders})
     observed_at = datetime.now(UTC)
     held_research = await holding_inputs(pool, held, recommendations, observed_at,
-                                         source['scheduled_for_date'] if source else None, research_usable)
+                                         source['scheduled_for_date'] if source else None, research_usable,
+                                         tactical=tactical)
+    tactical_context = {}
+    if tactical:
+        session = date.fromisoformat(market_session(observed_at)['session_date'])
+        cycles = await tactical_cycles(pool, account['id'], book['reset_count'], book['positions'], session, observed_at)
+        observations = await tactical_observations(pool, held + alternatives, observed_at)
+        quotes_usable = all(quotes.get(t, {}).get('quality') == 'fresh' for t in held)
+        for ticker, item in held_research.items():
+            item['evidence'].extend(_latest_observation_channels(observations.get(ticker, [])))
+            item.update(cycles[ticker], **assess_data(cycles[ticker], item['evidence'], quotes_usable=quotes_usable))
+        for recommendation in recommendations:
+            ticker = recommendation['ticker']
+            if ticker in alternatives:
+                # One official and one independent observation is enough for
+                # detail; the full 50 never incur per-name research/quote calls.
+                recommendation['recent_observations'] = _latest_observation_channels(observations.get(ticker, []))
+        tactical_context = {'tactical': {
+            'strategy': STRATEGY, 'cycle_length': CYCLE_LENGTH, 'top50_screen': screen,
+            'top50_complete': {r['rank'] for r in screen} == set(range(1, 51)),
+            'screen_count': len(screen), 'detailed_alternatives': alternatives,
+            'configured_round_trip_fee_bps': 2 * config.fee_bps,
+            'configured_round_trip_slippage_bps': 2 * config.slippage_bps,
+            'historical_net_5_session_edge': None, 'historical_edge_status': 'unknown',
+        }}
     covered = {r['ticker'] for r in recommendations} | {t for t, item in held_research.items() if item['evidence']}
     missing_research = [t for t in (research_tickers or []) if t not in covered]
-    return {
-        'schema_version': 4, 'context_id': str(run['id']), 'created_at': observed_at.isoformat(),
+    context = {
+        'schema_version': 5 if tactical else 4, 'context_id': str(run['id']), 'created_at': observed_at.isoformat(),
+        **tactical_context,
         'holding_research': held_research,
-        'config_version': run['config_version'], 'market': market_session(),
+        'config_version': run['config_version'], 'market': market_session(observed_at) if tactical else market_session(),
         'account': book, 'instruments': instruments, 'open_orders': [dict(o) for o in orders],
         'position_memory': [dict(n) for n in notes], 'recommendations': recommendations,
-        'ranking_context': ranking_context(recommendations, held, config.max_positions, source),
+        'ranking_context': ranking_context(screen + [r for r in recommendations if r['rank'] is None or r['rank'] > 50]
+                                           if tactical else recommendations, held, config.max_positions, source),
         'recent_decisions': decision_history(history),
         'evidence_ids': list(evidence), 'evidence_map': evidence, 'quotes': quotes,
         'quote_coverage': {'requested': len(quotes), 'fresh': sum(q['quality'] == 'fresh' for q in quotes.values()),
@@ -194,6 +304,7 @@ async def build_context(pool, run, research_tickers=None):
                     ([] if research_usable else ['research_unavailable_or_stale_no_new_buys']) +
                     ['recommendations_are_not_return_guarantees', 'unquoted_symbols_require_research_before_trading'],
     }
+    return bound_tactical_context(context) if tactical else context
 
 
 async def execution_context(pool, run, context, decision):
