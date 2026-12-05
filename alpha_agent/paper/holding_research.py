@@ -6,7 +6,7 @@ from alpha_agent.data.security_identity import valid_research_symbol
 from alpha_agent.market_session import latest_completed_xnys_session
 
 
-async def holding_inputs(db, held, recommendations, asof, research_day, usable):
+async def holding_inputs(db, held, recommendations, asof, research_day, usable, *, tactical=False):
     ranked = {r["ticker"]: r for r in recommendations}
     inputs = {}
     expected = latest_completed_xnys_session(asof)
@@ -15,9 +15,13 @@ async def holding_inputs(db, held, recommendations, asof, research_day, usable):
         evidence = []
         if r and usable and research_day == expected and valid_research_symbol(t, expected):
             signals = (r.get("drivers") or []) + (r.get("drags") or [])
-            if signals:
-                evidence.append(dict(id=r["evidence_id"], source="snapshot", date=str(expected),
-                                     detail=" / ".join(signals[:5])))
+            if ((tactical and r.get('tier') in {'BUY', 'OW', 'HOLD', 'UW', 'SELL'}) or
+                    (not tactical and signals)):
+                observation = dict(id=r["evidence_id"], source="snapshot", date=str(expected),
+                                   detail=" / ".join(signals[:5]))
+                if tactical:
+                    observation['tier'] = r['tier']
+                evidence.append(observation)
         inputs[t] = dict(in_snapshot=r is not None, evidence=evidence)
     missing = [t for t, v in inputs.items() if not v["evidence"] and valid_research_symbol(t, expected)]
     if not missing:
@@ -40,9 +44,12 @@ async def holding_inputs(db, held, recommendations, asof, research_day, usable):
         z = float(row["z"])
         if isfinite(z):
             t = row["ticker"]
-            inputs[t]["evidence"].append(dict(id=f"held-factor:{t}:{expected}", source="holding_factor",
+            observation = dict(id=f"held-factor:{t}:{expected}", source="holding_factor",
                 date=str(expected), observed_at=row["fetched_at"].isoformat(),
-                detail=f"factor z = {z:+.3f}" + (f" · {row['expression']}" if row["expression"] else "")))
+                detail=f"factor z = {z:+.3f}" + (f" · {row['expression']}" if row["expression"] else ""))
+            if tactical:
+                observation['z'] = z
+            inputs[t]['evidence'].append(observation)
     return inputs
 
 
