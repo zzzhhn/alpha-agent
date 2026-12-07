@@ -24,6 +24,35 @@
   .alerts-grid { grid-template-columns: 172px minmax(0, 1fr); }
   .alerts-inspector { grid-column: 1 / -1; max-height: 640px; border-top: 1px solid var(--tm-rule); }
   .alerts-list-scroll { max-height: 560px; }
+  .alert-inline-feedback { position: sticky; top: 0; z-index: 2; background: var(--tm-bg-2); }
+  .alert-inline-feedback button { min-height: 36px; }
+  .alert-swipe-row { --alert-rail-width: 7.5rem; }
+  .alert-swipe-viewport { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; overflow: clip; isolation: isolate; }
+  .alert-swipe-row .alerts-inbox-row {
+    position: relative;
+    z-index: 1;
+    grid-area: 1 / 1;
+    touch-action: pan-y pinch-zoom;
+    user-select: none;
+    background: var(--tm-bg);
+    transform: translateX(var(--alert-drag-offset, var(--alert-open-offset, 0px)));
+    transition: transform 145ms var(--tm-motion-ease);
+  }
+  .alert-swipe-row .alerts-inbox-row:hover { background: var(--tm-bg-2); }
+  .alert-swipe-row .alerts-inbox-row[aria-pressed="true"] { background: color-mix(in srgb, var(--tm-accent) 10%, var(--tm-bg)); }
+  .alert-swipe-row .alerts-inbox-row:focus-visible { outline-offset: -3px; }
+  .alert-swipe-row[data-open] { --alert-open-offset: calc(-1 * var(--alert-rail-width)); }
+  .alert-swipe-row .alerts-inbox-row[data-dragging] { transition: none; }
+  .alert-swipe-toggle { grid-area: 1 / 2; z-index: 2; height: 100%; min-height: 44px; border-left: 1px solid var(--tm-rule); color: var(--tm-accent); background: var(--tm-bg-2); }
+  .alert-swipe-toggle[aria-expanded="true"] { background: var(--tm-accent-soft); }
+  .alert-swipe-toggle[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
+  .alert-swipe-rail { position: absolute; grid-area: 1 / 1 / 2 / 2; inset: 0 0 0 auto; width: var(--alert-rail-width); display: grid; background: var(--tm-bg-2); }
+  .alert-swipe-rail > button, .alert-swipe-rail > span { display: flex; align-items: center; justify-content: center; gap: 4px; height: 100%; padding-inline: 4px; font-size: .75rem; color: var(--tm-accent); }
+  .alert-swipe-rail > span { border-left: 1px solid var(--tm-rule); }
+  .alert-swipe-toggle:focus-visible, .alert-swipe-rail > button:focus-visible { outline-offset: -3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .alert-swipe-row .alerts-inbox-row { transition: none; transform: translateX(var(--alert-open-offset, 0px)); }
 }
 @media (max-width: 767px) {
   .alerts-body { padding: 8px; }

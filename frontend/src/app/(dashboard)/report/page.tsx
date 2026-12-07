@@ -30,6 +30,7 @@ import {
   FACTOR_EXAMPLES,
   type FactorExample,
 } from "@/components/alpha/FactorExamples";
+import { ReportEvidenceChecks, type EvidenceKey, type EvidenceRun } from "@/components/report/ReportEvidenceChecks";
 import { ReportComposer, ReportEvidenceEmpty, reportDirectionLabel, isReportDraftDirty, type ReportConfig } from "@/components/report/ReportComposer";
 import { researchNumberError } from "@/lib/research-input-validation";
 import { ReportVerdictHero } from "@/components/report/ReportVerdictHero";
@@ -75,6 +76,7 @@ import {
   signalIcTimeseries,
 } from "@/lib/api";
 import type {
+  ApiResponse,
   FactorBacktestRequest,
   FactorBacktestResponse,
   SignalSpec,
@@ -186,6 +188,8 @@ export default function ReportPage() {
   const [intuition, setIntuition] = useState<string>("");
   const [pending, setPending] = useState<{ name: string; slot: "primary" | "compare" } | null>(null);
   const runLock = useRef(false);
+  const nextRun = useRef(0);
+  const [evidence, setEvidence] = useState<EvidenceRun | null>(null);
   const running = pending !== null;
   const [exporting, setExporting] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<{ ok: boolean; message: string } | null>(null);
@@ -224,17 +228,27 @@ export default function ReportPage() {
     ) => {
       if (runLock.current) return;
       const costError = researchNumberError("transactionCostBps", requestedConfig.transactionCostBps, locale);
-      if (costError) { setError(costError); return; }
+      if (costError) { setError(costError); setEvidence(null); return; }
       runLock.current = true;
+      const runId = ++nextRun.current;
+      setEvidence({ id: runId, name, slot, states: { backtest: "running", today: "running", exposure: "running", ic: "running" } });
+      async function track<T>(key: EvidenceKey, request: Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
+        let result: ApiResponse<T>;
+        try { result = await request; }
+        catch (cause) { result = { data: null, error: cause instanceof Error ? cause.message : String(cause), timestamp: new Date().toISOString() }; }
+        const state = result.error !== null || result.data == null ? "failed" : "received";
+        setEvidence(current => current?.id === runId ? { ...current, states: { ...current.states, [key]: state } } : current);
+        return result;
+      }
       setPending({ name, slot });
       setError(null);
       try {
         const request = reportBacktestRequest(name, expression, hypothesis, requestedConfig);
         const [bt, td, ex, ic] = await Promise.all([
-          runFactorBacktest(request),
-          signalToday(request.spec, 10, requestedConfig.neutralize),
-          signalExposure(request.spec, 10, requestedConfig.neutralize),
-          signalIcTimeseries(request.spec, 252, requestedConfig.neutralize),
+          track("backtest", runFactorBacktest(request)),
+          track("today", signalToday(request.spec, 10, requestedConfig.neutralize)),
+          track("exposure", signalExposure(request.spec, 10, requestedConfig.neutralize)),
+          track("ic", signalIcTimeseries(request.spec, 252, requestedConfig.neutralize)),
         ]);
         if (bt.error || td.error || ex.error || ic.error || !bt.data || !td.data || !ex.data || !ic.data) {
           setError(bt.error ?? td.error ?? ex.error ?? ic.error ?? "Missing report evidence");
@@ -534,6 +548,8 @@ export default function ReportPage() {
         </TmPane>
       )}
 
+      {primary && evidence && (running || error) && <ReportEvidenceChecks run={evidence} />}
+
       {primary && (
         <ReportVerdictHero
           primary={primary}
@@ -542,7 +558,7 @@ export default function ReportPage() {
         />
       )}
 
-      {!primary && <ReportEvidenceEmpty running={running} failed={Boolean(error)} hasDraft={Boolean(expr.trim())} />}
+      {!primary && <ReportEvidenceEmpty running={running} failed={Boolean(error)} hasDraft={Boolean(expr.trim())} evidence={evidence} />}
 
       {primary && (
         <article className="report-tearsheet flex min-w-0 flex-col">

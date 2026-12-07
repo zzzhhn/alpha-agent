@@ -1,6 +1,7 @@
 "use client";
 
 import { TmScrubField } from "@/components/tm/TmScrubField";
+import { ReportEvidenceChecks, type EvidenceRun } from "./ReportEvidenceChecks";
 import { useState } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmPane } from "@/components/tm/TmPane";
@@ -138,21 +139,19 @@ function ConfigSelect({ label, value, options, onChange, disabled }: { readonly 
   return <div className="flex min-w-0 flex-col gap-1"><span className="font-tm-mono text-xs font-semibold text-tm-muted">{label}</span><TmSelectMenu value={value} options={options} onChange={onChange} ariaLabel={label} disabled={disabled} size="md" className="min-w-0" buttonClassName="w-full justify-between" /></div>;
 }
 
-export function ReportEvidenceEmpty({ running, failed, hasDraft }: { readonly running: boolean; readonly failed: boolean; readonly hasDraft: boolean }) {
+export function ReportEvidenceEmpty({ running, failed, hasDraft, evidence }: { readonly running: boolean; readonly failed: boolean; readonly hasDraft: boolean; readonly evidence?: EvidenceRun | null }) {
   const { locale } = useLocale();
   const zh = locale === "zh";
   return (
-    <div className="grid min-w-0 grid-cols-1 lg:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]" aria-busy={running || undefined}>
+    <div className="grid min-w-0 grid-cols-1 lg:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]">
       <TmPane title={zh ? "研究报告" : "Research report"} meta={running ? (zh ? "证据计算中" : "Computing evidence") : (zh ? "尚无本次结果" : "No run results")} className="lg:border-r lg:border-tm-rule">
-        <div className="px-5 py-6" role="status">
+        <div className="px-5 py-6" role="status" aria-busy={running || undefined}>
           <p className="font-tm-serif text-[18px] text-tm-fg">{running ? (zh ? "正在汇总研究证据" : "Assembling research evidence") : failed ? (zh ? "本次报告未生成" : "This report was not generated") : (zh ? "先定义因子，再判断证据" : "Define the factor. Then judge the evidence.")}</p>
           <p className="mt-2 max-w-xl text-sm leading-6 text-tm-muted">{running ? (zh ? "回测、当日信号、敞口与 IC 时间序列完成后，结论和净值曲线会显示在这里。" : "The verdict and equity curve appear here once the backtest, current signals, exposure and IC series return.") : failed ? (zh ? "草稿与参数仍保留在上方。查看错误后可再次生成，不会显示不完整的结论。" : "Your draft and settings are preserved above. Review the error and generate again; incomplete evidence is not a verdict.") : hasDraft ? (zh ? "草稿已准备好。核对右侧参数，点击「生成报告」开始计算。" : "The draft is ready. Review settings and select Generate report.") : (zh ? "输入表达式，或从历史示例与因子库载入。报告将保留样本外表现、风险和反证，不预设正面结论。" : "Enter an expression or load a source. The report retains out-of-sample performance, risks and counter-evidence without assuming a positive verdict.")}</p>
           <div className="mt-5 grid grid-cols-3 gap-3 border-t border-tm-rule pt-3 font-tm-mono text-xs text-tm-muted">{(zh ? ["样本外结论", "净值与回撤", "可打印研究报告"] : ["OOS verdict", "Equity & drawdown", "Printable report"]).map((label) => <span key={label}>{label}</span>)}</div>
         </div>
       </TmPane>
-      <TmPane title={zh ? "证据检查" : "Evidence checks"}>
-        <dl className="px-4 py-2 font-tm-mono text-xs">{(zh ? ["样本外回测", "Alpha 显著性与市场暴露", "当日信号与 IC", "风险和收益归因"] : ["Out-of-sample backtest", "Alpha significance & market beta", "Current signals & IC", "Risk and return attribution"]).map((label) => <div key={label} className="flex justify-between gap-3 border-b border-tm-rule py-3 last:border-0"><dt className="text-tm-fg-2">{label}</dt><dd className="shrink-0 text-tm-muted">{running ? (zh ? "计算中" : "Pending") : "—"}</dd></div>)}</dl>
-      </TmPane>
+      <ReportEvidenceChecks run={evidence} />
     </div>
   );
 }
