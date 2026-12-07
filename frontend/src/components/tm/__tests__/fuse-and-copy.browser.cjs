@@ -157,6 +157,7 @@ async function verifyEvolution(page, origin, nativeClipboard) {
   if (nativeClipboard) {
     await copies.first().click();
     await success.getByText("rank(close)").waitFor();
+    await success.getByText(/Expression copied · Proposal #\d+/).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "rank(close)");
     await close.click();
 

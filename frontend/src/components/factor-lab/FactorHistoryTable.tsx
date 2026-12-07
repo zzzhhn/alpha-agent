@@ -158,7 +158,7 @@ export function FactorHistoryTable({
                     <code className="select-text break-all font-mono text-xs text-tm-fg">
                       {p.expression}
                     </code>
-                    <TmExpressionCopyButton text={p.expression} controller={expressionCopy} className="ml-1" />
+                    <TmExpressionCopyButton text={p.expression} sourceLabel={`${zh ? "提案" : "Proposal"} #${p.id}`} controller={expressionCopy} className="ml-1" />
                   </div>
                 </TmTableRowHeader>
 

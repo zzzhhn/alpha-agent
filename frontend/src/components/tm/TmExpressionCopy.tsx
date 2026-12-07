@@ -10,7 +10,7 @@ import styles from "./expression-copy.module.css";
 const RECEIPT_MS = 4000;
 const SWIPE_THRESHOLD = 44;
 
-type Source = { text: string; button: HTMLButtonElement; keyboard: boolean };
+type Source = { text: string; sourceLabel: string; button: HTMLButtonElement; keyboard: boolean };
 type Result = { id: number; source: Source; ok: boolean };
 
 export function useExpressionCopyReceipt(zh: boolean, scope?: number | null) {
@@ -72,7 +72,7 @@ export function useExpressionCopyReceipt(zh: boolean, scope?: number | null) {
     receipt: (
       <>
         <div role="status" aria-atomic="true" className="sr-only">
-          {result && <span key={result.id}>{result.ok ? success : (zh ? `${failure}。可选中原文手动复制，或重试。` : `${failure}. Select the original text to copy manually, or retry.`)}</span>}
+          {result && <span key={result.id}>{result.source.sourceLabel} · {result.ok ? success : (zh ? `${failure}。可选中原文手动复制，或重试。` : `${failure}. Select the original text to copy manually, or retry.`)}</span>}
         </div>
         {result && (
           <ExpressionReceipt
@@ -88,8 +88,9 @@ export function useExpressionCopyReceipt(zh: boolean, scope?: number | null) {
 
 export type ExpressionCopy = ReturnType<typeof useExpressionCopyReceipt>;
 
-export function TmExpressionCopyButton({ text, controller, ...props }: {
+export function TmExpressionCopyButton({ text, sourceLabel, controller, ...props }: {
   text: string;
+  sourceLabel: string;
   controller: ExpressionCopy;
 } & Pick<ComponentProps<typeof TmIconButton>, "variant" | "size" | "className">) {
   return (
@@ -99,7 +100,7 @@ export function TmExpressionCopyButton({ text, controller, ...props }: {
       icon={<Clipboard className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}
       onClick={(event) => {
         event.stopPropagation();
-        void controller.copy({ text, button: event.currentTarget, keyboard: event.detail === 0 });
+        void controller.copy({ text, sourceLabel, button: event.currentTarget, keyboard: event.detail === 0 });
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && controller.dismissFrom(event.currentTarget)) {
@@ -184,7 +185,7 @@ function ExpressionReceipt({ result, view, zh, title, retrying, onDismiss, onRet
       >
         <strong className="flex items-center gap-1.5 text-xs font-semibold">
           {result.ok && <Check className="h-3.5 w-3.5 text-tm-pos" aria-hidden="true" />}
-          {title}
+          {title} · {result.source.sourceLabel}
         </strong>
         {result.ok ? <code className="line-clamp-2 break-all font-tm-mono text-xs text-tm-fg-2" title={result.source.text}>{result.source.text}</code>
           : <p className="text-xs text-tm-fg-2">{zh ? "可选中原文手动复制，或重试。" : "Select the original text to copy manually, or retry."}</p>}

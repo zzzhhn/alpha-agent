@@ -241,6 +241,7 @@ function CandidateRow({ candidate, zh, expressionCopy }: { candidate: BrainRunCa
         <span className="flex items-center justify-end gap-1.5">
           <TmExpressionCopyButton
             text={candidate.expression}
+            sourceLabel={`${zh ? "候选" : "Candidate"} #${candidate.ordinal + 1}`}
             controller={expressionCopy}
             variant="secondary"
             size="sm"
