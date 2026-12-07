@@ -1,5 +1,6 @@
 "use client";
 
+import { TmScrubField } from "@/components/tm/TmScrubField";
 import { useState, type ReactNode } from "react";
 import { Play, RefreshCw, Trash2 } from "lucide-react";
 import { t, type Locale } from "@/lib/i18n";
@@ -15,6 +16,7 @@ type DemoTab = "overview" | "evidence" | "history";
 
 export function ReferenceControls({ locale }: { readonly locale: Locale }) {
   const zh = locale === "zh";
+  const [cost, setCost] = useState(10);
   const [query, setQuery] = useState("rank(ts_mean(returns, 12))");
   const [universe, setUniverse] = useState("SP500");
   const [notesByLocale, setNotesByLocale] = useState<Record<Locale, string>>({
@@ -85,6 +87,7 @@ export function ReferenceControls({ locale }: { readonly locale: Locale }) {
               { value: "TOP1000", label: "TOP 1000" },
             ]}
           />
+          <TmScrubField handleLabel={zh ? "成本" : "Cost"} dragHint={zh ? "横拖成本标签，或直接输入基点。" : "Drag the cost label or type a value in basis points."} label={zh ? "交易成本（基点）" : "Trading cost (bps)"} value={cost} onChange={setCost} min={0} max={200} suffix="bps" />
           <TmNumberInput
             label={zh ? "多头分位" : "Long percentile"}
             value={topPct}

@@ -1,0 +1,97 @@
+.frame {
+  --row-height: 3.5rem;
+  --row-gap: 0.375rem;
+  --edge-fade: 1rem;
+  margin: 0.5rem 0.75rem;
+  min-width: 0;
+  border: 1px solid var(--tm-rule);
+  border-radius: 6px;
+  background: var(--tm-bg-2);
+}
+
+.frame:has(.viewport:focus-visible) {
+  outline: 2px solid var(--tm-accent);
+  outline-offset: 1px;
+}
+
+.viewport {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  position: relative;
+  max-height: min(26rem, 60dvh);
+  overflow: hidden auto;
+  padding: 0.375rem;
+  border-radius: inherit;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tm-rule-2) transparent;
+  mask-image: linear-gradient(to bottom, transparent, black var(--fade-top), black calc(100% - var(--fade-bottom)), transparent);
+}
+
+.viewport:focus-visible { outline: none; }
+.frame[data-top] .viewport { --fade-top: var(--edge-fade); }
+.frame[data-bottom] .viewport { --fade-bottom: var(--edge-fade); }
+
+.track {
+  position: relative;
+  display: grid;
+  gap: var(--row-gap);
+}
+
+.item {
+  min-width: 0;
+  height: var(--row-height);
+  cursor: pointer;
+}
+
+.tile {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--tm-rule);
+  border-radius: 4px;
+  background: linear-gradient(to bottom, var(--tm-bg-2), var(--tm-bg));
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.item[data-cursor] .tile { background: var(--tm-bg-3); }
+
+.glyph {
+  display: grid;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  place-items: center;
+  border: 1px solid var(--tm-rule);
+  border-radius: 4px;
+  background: var(--tm-bg-3);
+  color: var(--tm-fg-2);
+}
+
+.indicator {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--row-height);
+  pointer-events: none;
+  border: 1px solid var(--tm-accent);
+  border-radius: 4px;
+  transform: translateY(calc(var(--row-index) * (var(--row-height) + var(--row-gap))));
+}
+
+@keyframes catalog-row-in {
+  from { transform: translateY(var(--entry-distance, 6px)) scale(.98); opacity: .65; }
+  to { transform: none; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .item[data-entry-side="above"] { --entry-distance: -6px; }
+  .item[data-in-view] .tile {
+    animation: catalog-row-in var(--tm-motion-travel) cubic-bezier(.24, 1.32, .52, 1) var(--row-delay, 0ms) both;
+  }
+  .indicator {
+    transition: transform var(--tm-motion-travel) cubic-bezier(.24, 1.2, .52, 1);
+  }
+}

@@ -29,6 +29,7 @@ import {
 } from "react";
 import clsx from "clsx";
 import { TmSelectMenu, tmSelectIntrinsicWidth } from "./TmSelectMenu";
+import checkboxStyles from "./checkbox.module.css";
 
 type FieldSize = "sm" | "md";
 
@@ -485,6 +486,7 @@ export function TmCheckbox({
   id,
   disabled,
   required,
+  "aria-describedby": describedBy,
   ...rest
 }: TmCheckboxProps) {
   const generatedId = useId();
@@ -496,7 +498,7 @@ export function TmCheckbox({
         htmlFor={controlId}
         className={clsx(
           "flex min-h-8 cursor-pointer items-center gap-2 border border-tm-rule bg-tm-bg-2 px-2 font-tm-mono text-xs text-tm-fg transition-colors hover:border-tm-rule-2",
-          disabled && "cursor-not-allowed bg-tm-bg-3 text-tm-muted opacity-70",
+          checkboxStyles.label,
         )}
       >
         <input
@@ -504,7 +506,7 @@ export function TmCheckbox({
           type="checkbox"
           checked={checked}
           onChange={(event) => onChange(event.target.checked)}
-          aria-describedby={hintId}
+          aria-describedby={[describedBy, hintId].filter(Boolean).join(" ") || undefined}
           disabled={disabled}
           required={required}
           className="peer sr-only"
@@ -513,14 +515,16 @@ export function TmCheckbox({
         <span
           aria-hidden="true"
           className={clsx(
-            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] border text-xs font-semibold text-tm-bg peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-tm-accent",
-            checked ? "border-tm-accent bg-tm-accent" : "border-tm-rule-2 bg-tm-bg",
+            "relative grid h-5 w-5 shrink-0 place-items-center rounded-[3px] border border-tm-rule-2 bg-tm-bg text-tm-bg peer-checked:border-tm-accent peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-tm-accent",
+            checkboxStyles.mark,
           )}
         >
-          {checked ? "✓" : ""}
+          <svg viewBox="0 0 20 20" className={checkboxStyles.check} focusable="false">
+            <path pathLength="1" d="m4.5 10 3.5 3.5 7.5-7.5" />
+          </svg>
         </span>
         <span className="min-w-0">{label}</span>
-        {required ? <span className="text-tm-neg">*</span> : null}
+        {required ? <span aria-hidden="true" className="text-tm-neg">*</span> : null}
       </label>
       {hint ? <p id={hintId} className="text-xs leading-5 text-tm-muted">{hint}</p> : null}
     </div>

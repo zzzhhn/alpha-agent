@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmDrawer } from "@/components/tm/TmDrawer";
 import { TmButton } from "@/components/tm/TmButton";
@@ -9,6 +10,7 @@ import { paperFetch, paperAccountPath } from "@/lib/api/paper";
 import { fetchPaperAccounts, type PaperAccountSummary } from "@/lib/api/paper-bot";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
 import { botZonedTime } from "./PaperBotUi";
+import styles from "./CopyPanel.module.css";
 
 interface Settings { source_account_id:number; budget:number; ratio:number; max_weight:number }
 interface State {
@@ -26,6 +28,7 @@ interface Events {
 }
 const dollars = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const money = (n:number|null|undefined)=>n==null?"—":dollars.format(n);
+const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumSignificantDigits: 15 });
 const reasons: Record<string,string> = {
   independent_later_market_bar:"按后续独立行情成交",
   copy_size_capped:"受限额约束，已缩量成交",
@@ -57,6 +60,21 @@ const reasons: Record<string,string> = {
   "HTTP 422":"请检查金额和比例，预算最多保留两位小数",
 };
 
+function CopySteps({ confirming, busy, label, setup, confirm, onBack }: {
+  confirming: boolean; busy: boolean; label: string; setup: string; confirm: string; onBack: () => void;
+}) {
+  return <ol className={styles.steps} aria-label={label} data-confirming={confirming}>
+    <li aria-current={confirming ? undefined : "step"}>
+      {confirming ? <TmButton variant="ghost" className={styles.stepBack} disabled={busy} onClick={onBack}>
+        <span className={styles.number} aria-hidden="true"><Check className="h-3 w-3" /></span>{setup}
+      </TmButton> : <span className={styles.step}><span className={styles.number} aria-hidden="true">1</span>{setup}</span>}
+    </li>
+    <li aria-current={confirming ? "step" : undefined}>
+      <span className={styles.step}><span className={styles.number} aria-hidden="true">2</span>{confirm}</span>
+    </li>
+  </ol>;
+}
+
 export default function CopyPanel({userId,accountId,onChange}:{userId:string;accountId:number;onChange:()=>void}) {
   const {locale}=useLocale();
   const {timeZone}=useTimezonePreference();
@@ -73,12 +91,24 @@ export default function CopyPanel({userId,accountId,onChange}:{userId:string;acc
   const [budget,setBudget]=useState("");
   const [ratio,setRatio]=useState("100");
   const [weight,setWeight]=useState("25");
-  const [preview,setPreview]=useState<Preview>();
+  const [preview,setPreview]=useState<Preview & { firstSettings?: Settings }>();
   const [stopping,setStopping]=useState(false);
   const [events,setEvents]=useState<Events>();
   const [pages,setPages]=useState<number[]>([]);
   const [notice,setNotice]=useState("");
   const s=state?.subscription;
+  const firstSettings = !s ? preview?.firstSettings : undefined;
+  const confirming = !!firstSettings;
+  const wasConfirming = useRef(false);
+  const confirmHeading = useRef<HTMLHeadingElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (open && confirming !== wasConfirming.current) {
+      (confirming ? confirmHeading.current : noticeRef.current ?? previewButton.current)?.focus();
+    }
+    wasConfirming.current = open && confirming;
+  }, [open, confirming]);
   useEffect(()=>{
     let live=true;
     setError("");
@@ -113,7 +143,9 @@ export default function CopyPanel({userId,accountId,onChange}:{userId:string;acc
     try{
       const init={method,body:body?JSON.stringify(body):undefined};
       if(path==="/preview"){
-        setPreview(await paperFetch<Preview>(userId,base+path,init));
+        const result = await paperFetch<Preview>(userId,base+path,init);
+        // Pair the server token with the exact settings sent for this preview.
+        setPreview({ ...result, firstSettings: s ? undefined : values });
         return;
       }
       const result=await paperFetch<State>(userId,base+path,init);
@@ -130,15 +162,18 @@ export default function CopyPanel({userId,accountId,onChange}:{userId:string;acc
       <strong>{title}</strong>
       <span className="text-tm-muted">{error&&!state?tr("读取失败","Unavailable"):!state?"…":status}</span>
       {s&&<span className="font-tm-mono">{selected?.name} · {money(s.budget)} · {tr("净盈亏","Net P&L")} {money(s.nav==null?null:s.nav-s.budget)}</span>}
-      <TmButton variant="secondary" size="xs" onClick={()=>{setOpen(true);setPages([]);invalidate();reload(x=>x+1);}}>{tr("跟单设置与记录","Settings & fills")}</TmButton>
+      <TmButton variant="secondary" size="xs" onClick={(event)=>{event.currentTarget.focus({preventScroll:true});setOpen(true);setPages([]);invalidate();reload(x=>x+1);}}>{tr("跟单设置与记录","Settings & fills")}</TmButton>
     </div>
     <TmDrawer open={open} width="lg" title={title+" · #"+accountId} closeLabel={tr("关闭","Close")} onClose={()=>{if(!busy)setOpen(false);}}>
       <div className="space-y-5 text-sm leading-6">
         {error&&<div role="alert" className="text-tm-warn">{explain(error)} <TmButton variant="ghost" onClick={()=>reload(x=>x+1)}>{tr("重新读取","Reload")}</TmButton></div>}
         {!state&&!error&&<p role="status">{tr("正在读取跟单设置…","Loading copy settings…")}</p>}
-        {notice&&<p role="status">{notice}</p>}
+        {notice&&<p ref={noticeRef} tabIndex={-1} role="status">{notice}</p>}
         {state&&bots.length===0&&<p>{tr("请先在机器人账户中创建机器人。","Create a bot account first.")}</p>}
         {state&&bots.length>0&&<>
+          {!s && <CopySteps confirming={confirming} busy={busy} label={tr("同步现仓进度", "Alignment progress")}
+            setup={tr("跟单设置", "Copy settings")} confirm={tr("预览确认", "Review & confirm")} onBack={invalidate} />}
+          <div hidden={confirming} className="space-y-5">
           <TmSelect label={tr("跟随我的机器人","Follow my bot")} value={source} disabled={busy||!!s} onChange={v=>{invalidate();setSource(v);}} options={bots.map(b=>({value:String(b.account_id),label:b.name+" · #"+b.account_id}))}/>
           <div className="grid gap-3 sm:grid-cols-3">
             <TmInput type="number" label={tr("跟单预算 · USD","Budget · USD")} value={budget} disabled={busy} onChange={v=>{invalidate();setBudget(v);}}/>
@@ -148,20 +183,37 @@ export default function CopyPanel({userId,accountId,onChange}:{userId:string;acc
           <p className="text-tm-muted">{tr("手动可用现金","Manual cash available")} {money(state.available_cash)} · {tr("按净值比例复制实际成交，跟单独立计费和撮合，不卖手动持仓。","Only actual fills are scaled by NAV. Fees and fills are independent; manual shares are protected.")}</p>
           {s&&<p className="font-tm-mono">{status} · {tr("跟单估值","Copy NAV")} {money(s.nav)} {s.nav_as_of&&botZonedTime(s.nav_as_of,locale,timeZone)} · {tr("费用","Fees")} {money(s.fees)} · {tr("滑点","Slippage")} {money(s.slippage_cost)}</p>}
           <div className="flex flex-wrap gap-2">
-            {!s&&!preview&&<TmButton disabled={busy||invalid} onClick={()=>act("POST",values)}>{tr("仅跟未来成交","Follow future fills only")}</TmButton>}
+            {!s&&!preview&&<TmButton variant="secondary" disabled={busy||invalid} onClick={()=>act("POST",values)}>{tr("仅跟未来成交","Follow future fills only")}</TmButton>}
             {s&&dirty&&<TmButton disabled={busy||invalid} onClick={()=>act("PATCH",{budget:values.budget,ratio:values.ratio,max_weight:values.max_weight})}>{tr("保存参数","Save settings")}</TmButton>}
-            {!preview&&s?.status!=="paused"&&<TmButton variant="secondary" disabled={busy||invalid||!!dirty} onClick={()=>act("POST",s?{}:values,"/preview")}>{tr("预览同步现仓","Preview alignment")}</TmButton>}
+            {!preview&&s?.status!=="paused"&&<TmButton ref={previewButton} variant={s?"secondary":"primary"} disabled={busy||invalid||!!dirty} onClick={()=>act("POST",s?{}:values,"/preview")}>{tr("预览同步现仓","Preview alignment")}</TmButton>}
             {s&&<><TmButton variant="secondary" disabled={busy} onClick={()=>act("PATCH",{status:s.status==="active"?"paused":"active"})}>{s.status==="active"?tr("暂停","Pause"):tr("恢复，不补旧单","Resume without catch-up")}</TmButton>
               <TmButton variant="ghost" disabled={busy} onClick={()=>{invalidate();setStopping(true);}}>{tr("停止或更换","Stop or switch")}</TmButton></>}
+          </div>
           </div>
           {stopping&&<div className="space-y-2"><p>{tr("停止后现金及仓位转为手动管理，不会清仓。之后可选择其他机器人。","Cash and shares become manual without liquidation. You can then choose a new bot.")}</p>
             <TmButton disabled={busy} onClick={()=>act("DELETE")}>{tr("确认停止","Confirm stop")}</TmButton> <TmButton variant="ghost" onClick={invalidate}>{tr("取消","Cancel")}</TmButton></div>}
           {preview&&<div className="space-y-2">
+            {firstSettings && <>
+              <h3 ref={confirmHeading} tabIndex={-1} className="font-semibold">{tr("同步现仓预览", "Alignment preview")}</h3>
+              <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border border-tm-rule bg-tm-bg-2 p-3 text-xs sm:grid-cols-4">
+                {[
+                  [tr("跟随我的机器人", "Follow my bot"), [bots.find(b => b.account_id === firstSettings.source_account_id)?.name, `#${firstSettings.source_account_id}`].filter(Boolean).join(" · ")],
+                  [tr("跟单预算 · USD", "Budget · USD"), money(firstSettings.budget)],
+                  [tr("复制比例 %", "Scale %"), percent.format(firstSettings.ratio)],
+                  [tr("单股上限 %", "Weight cap %"), percent.format(firstSettings.max_weight)],
+                ].map(([label, value]) => <div key={label} className="min-w-0">
+                  <dt className="text-tm-muted">{label}</dt><dd className="break-words font-tm-mono text-tm-fg">{value}</dd>
+                </div>)}
+              </dl>
+            </>}
             <p>{tr("按当前参考价估算，成交价可能不同。","Indicative prices; actual fills may differ.")}</p>
             {preview.warnings.map((w,i)=><p key={i} className="text-tm-warn">{explain(w)}</p>)}
             {!preview.warnings.length&&!preview.items.some(i=>i.delta_qty!==0)&&<p>{tr("暂无需要同步的仓位。","No position changes needed.")}</p>}
             {preview.items.map(i=><div key={i.ticker} className="flex justify-between border-b border-tm-rule py-1 font-tm-mono"><strong>{i.ticker}</strong><span>{i.current_qty} → {i.target_qty}</span><span>{money(i.reference_price)}</span></div>)}
-            <TmButton disabled={busy||!preview.preview_token||!preview.items.some(i=>i.delta_qty!==0)} onClick={()=>act("POST",{...(s?{}:values),preview_token:preview.preview_token},s?"/realign":"")}>{tr("确认同步模拟仓","Confirm paper sync")}</TmButton> <TmButton variant="ghost" onClick={invalidate}>{tr("取消","Cancel")}</TmButton>
+            <div className={confirming ? "flex flex-wrap gap-2" : undefined}>
+              {confirming && <TmButton variant="secondary" disabled={busy} onClick={invalidate}>{tr("上一步", "Back")}</TmButton>}
+              <TmButton disabled={busy||!preview.preview_token||!preview.items.some(i=>i.delta_qty!==0)} onClick={()=>act("POST",{...(s?{}:firstSettings??values),preview_token:preview.preview_token},s?"/realign":"")}>{tr("确认同步模拟仓","Confirm paper sync")}</TmButton>{!confirming && <> <TmButton variant="ghost" onClick={invalidate}>{tr("取消","Cancel")}</TmButton></>}
+            </div>
           </div>}
         </>}
         <section className="border-t border-tm-rule pt-3">

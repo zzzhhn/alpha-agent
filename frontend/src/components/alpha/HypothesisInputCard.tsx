@@ -1,5 +1,6 @@
 "use client";
 
+import { TmScrubField } from "@/components/tm/TmScrubField";
 import { ChevronDown, History, LayoutGrid, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -225,7 +226,7 @@ export function HypothesisInputCard(p: Props) {
 
           <ValidationSelect label={locale === "zh" ? "策略方向" : "Direction"} value={p.validation.direction} onChange={(value) => updateValidation("direction", value as AlphaValidationParams["direction"])} options={["long_short", "long_only", "short_only"]} />
           <TmNumberInput className="alpha-number" label={locale === "zh" ? "分组比例" : "Bucket size"} min={5} max={50} step={5} value={p.validation.topPct} onChange={(value) => updateValidation("topPct", Math.min(50, Math.max(5, value)))} suffix="%" />
-          <TmNumberInput className="alpha-number" label={locale === "zh" ? "成本模型" : "Round-trip cost"} min={0} max={200} value={p.validation.transactionCostBps} onChange={(value) => updateValidation("transactionCostBps", Math.min(200, Math.max(0, value)))} suffix="bps" />
+          <TmScrubField handleLabel={zh ? "成本" : "Cost"} dragHint={zh ? "横拖成本标签，或直接输入基点。" : "Drag the cost label or type a value in basis points."} className="alpha-number" label={locale === "zh" ? "成本模型" : "Round-trip cost"} min={0} max={200} value={p.validation.transactionCostBps} onChange={(value) => updateValidation("transactionCostBps", Math.min(200, Math.max(0, value)))} suffix="bps" />
           <ValidationSelect label={locale === "zh" ? "行业中性" : "Neutralize"} value={p.validation.neutralize} onChange={(value) => updateValidation("neutralize", value as AlphaValidationParams["neutralize"])} options={["none", "sector"]} />
           <ValidationSelect label={locale === "zh" ? "基准" : "Benchmark"} value={p.validation.benchmarkTicker} onChange={(value) => updateValidation("benchmarkTicker", value as AlphaValidationParams["benchmarkTicker"])} options={["SPY", "RSP"]} />
 

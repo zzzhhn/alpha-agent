@@ -1,0 +1,47 @@
+.button {
+  position: relative;
+  isolation: isolate;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.button:not(:disabled):hover {
+  background: var(--tm-neg-soft);
+  color: var(--tm-neg);
+}
+
+.button:active:not(:disabled) { transform: none; }
+
+.button:focus-visible {
+  outline: 2px solid var(--tm-accent);
+  outline-offset: 2px;
+}
+
+.button::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: var(--tm-neg-soft);
+  box-shadow: inset 0 -2px var(--tm-neg);
+  opacity: 0;
+}
+
+.button[data-holding]::before { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .button::before {
+    opacity: 1;
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform var(--tm-motion-press) var(--tm-motion-ease);
+  }
+
+  .button[data-holding]::before {
+    transform: scaleX(1);
+    transition: transform var(--hold-duration) linear;
+  }
+}
