@@ -1,0 +1,24 @@
+.field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 2rem;
+  gap: .25rem;
+  padding-inline: .375rem;
+  border: 1px solid var(--tm-rule);
+  border-radius: .375rem;
+  background: linear-gradient(to right, var(--tm-accent-soft) var(--scrub-fill), transparent var(--scrub-fill)), var(--tm-bg-2);
+  font: .75rem/1.3 var(--font-tm-mono, monospace);
+}
+.field:focus-within { outline: 1px solid var(--tm-accent); border-color: var(--tm-accent); }
+.field[data-invalid] { border-color: var(--tm-neg); }
+.grip { display: inline-flex; align-items: center; align-self: stretch; gap: .125rem; cursor: ew-resize; touch-action: none; user-select: none; color: var(--tm-fg-2); }
+.grip svg { color: var(--tm-muted); }
+.field input { flex: 1; min-width: 2ch; width: 0; margin: 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--tm-fg); text-align: right; font: inherit; font-variant-numeric: tabular-nums; appearance: textfield; }
+.field input::-webkit-inner-spin-button, .field input::-webkit-outer-spin-button { appearance: none; }
+.unit { color: var(--tm-muted); }
+.delta { position: absolute; bottom: calc(100% + 3px); inset-inline-start: 0; z-index: 2; border-radius: .25rem; padding: 2px 5px; background: var(--tm-accent); color: var(--tm-bg); white-space: nowrap; pointer-events: none; }
+.field:has(input:disabled) { opacity: .7; }
+.field:has(input:disabled) .grip { cursor: not-allowed; }
+@media (forced-colors: active) { .field:focus-within { outline: 2px solid Highlight; } }

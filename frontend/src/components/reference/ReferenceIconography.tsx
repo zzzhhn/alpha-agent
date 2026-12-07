@@ -1,7 +1,7 @@
 import {
   AlertCircle, AlertTriangle, ArrowDown, ArrowRight, ArrowUp, BellRing, Bookmark,
   Check, CheckCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, CircleHelp,
-  Clipboard, Clock3, Compass, Cpu, ExternalLink, Filter, FlaskConical, Gauge, HelpCircle,
+  Clipboard, Clock3, Compass, Cpu, ExternalLink, Filter, FlaskConical, Gauge, GripVertical, HelpCircle,
   History, Inbox, Info, LayoutGrid, Library, Loader2, Lock, LogIn, LogOut,
   MousePointerClick, Pencil, Play, RefreshCw, RotateCcw, Save, Send, ShieldAlert,
   ShieldCheck, Sparkles, Square, Star, Trash2, UserCircle, Wallet, X, XCircle,
@@ -16,6 +16,7 @@ const ICONS: ReadonlyArray<{ readonly name: string; readonly icon: LucideIcon }>
   { name: "AlertCircle", icon: AlertCircle }, { name: "AlertTriangle", icon: AlertTriangle },
   { name: "ArrowDown", icon: ArrowDown }, { name: "ArrowRight", icon: ArrowRight },
   { name: "ArrowUp", icon: ArrowUp }, { name: "BellRing", icon: BellRing },
+  { name: "GripVertical", icon: GripVertical },
   { name: "Bookmark", icon: Bookmark }, { name: "Check", icon: Check },
   { name: "CheckCircle", icon: CheckCircle }, { name: "CheckCircle2", icon: CheckCircle2 },
   { name: "ChevronDown", icon: ChevronDown }, { name: "ChevronRight", icon: ChevronRight },

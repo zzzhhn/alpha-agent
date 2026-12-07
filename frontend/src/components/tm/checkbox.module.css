@@ -1,0 +1,51 @@
+.label:has(> input:disabled) {
+  cursor: not-allowed;
+  background: var(--tm-bg-3);
+  color: var(--tm-muted);
+  opacity: .7;
+}
+
+.mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--tm-accent);
+  transform: scale(0);
+}
+
+.check {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+
+input:checked + .mark::before { transform: scale(1); }
+input:checked + .mark .check { stroke-dashoffset: 0; opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mark::before { transition: transform var(--tm-motion-press) var(--tm-motion-ease); }
+  input:enabled:checked + .mark::before {
+    transition: transform var(--tm-motion-travel) cubic-bezier(.22, 1.55, .36, 1);
+  }
+  input:enabled:checked + .mark .check {
+    transition: stroke-dashoffset var(--tm-motion-surface) var(--tm-motion-ease) 45ms;
+  }
+}
+
+@media (forced-colors: active) {
+  .mark { border-color: ButtonText; }
+  input:checked + .mark { border-color: Highlight; }
+  input:checked + .mark .check { stroke: ButtonText; }
+  input:focus-visible + .mark { outline-color: Highlight; }
+  .label:has(> input:disabled) .mark { border-color: GrayText; }
+  input:disabled + .mark .check { stroke: GrayText; }
+}

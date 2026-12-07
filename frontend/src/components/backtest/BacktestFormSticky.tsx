@@ -23,6 +23,7 @@
  * anyway, so a naive regex extraction is sufficient.
  */
 
+import { TmScrubField } from "@/components/tm/TmScrubField";
 import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -448,10 +449,10 @@ export function BacktestFormSticky({
               />
             </TmFieldShell>
 
-            <TmNumberInput
+            <TmScrubField
+              handleLabel={locale === "zh" ? "成本" : "Cost"} dragHint={locale === "zh" ? "横拖成本标签，或直接输入基点。" : "Drag the cost label or type a value in basis points."}
               label={t(locale, "backtest.form.costBps")}
               className="min-w-[120px] flex-1"
-              fieldSize="md"
               value={params.transactionCostBps}
               {...RESEARCH_NUMBER_LIMITS.transactionCostBps}
               error={numberErrors.transactionCostBps}

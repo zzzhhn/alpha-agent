@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TmButton, TmRowButton } from "@/components/tm/TmButton";
 import { TmDialog } from "@/components/tm/TmDialog";
 import { TmInput, TmSelect } from "@/components/tm/TmField";
+import { TmHoldButton } from "@/components/tm/TmHoldButton";
 import { TmPagination } from "@/components/tm/TmPagination";
 import { TmPane } from "@/components/tm/TmPane";
 import { TmTooltip } from "@/components/tm/TmTooltip";
@@ -41,7 +42,6 @@ export function ZooCatalog({
   const [pageSize, setPageSize] = useState(5);
   const [detail, setDetail] = useState<ZooEntry | null>(null);
   const [deleting, setDeleting] = useState<ZooEntry | null>(null);
-  const [deleteError, setDeleteError] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => filterZooCatalog(entries ?? [], {
@@ -102,17 +102,6 @@ export function ZooCatalog({
         ) : <span aria-label={zh ? "未记录" : "Not recorded"} className="text-tm-muted">—</span>}
       </TmTableCell>
     );
-  }
-
-  function confirmDelete() {
-    if (!deleting) return;
-    if (!onDelete(deleting.id)) {
-      setDeleteError(true);
-      return;
-    }
-    // The triggering row will disappear; focus the persistent catalog search.
-    setDeleting(null);
-    searchRef.current?.focus();
   }
 
   return (
@@ -217,7 +206,10 @@ export function ZooCatalog({
                       ))}
                       <TmButton
                         variant="ghost" size="xs" className="!px-1.5 !tracking-normal" aria-haspopup="dialog" aria-label={`${t(locale, "zoo.actDelete")}: ${entry.name}`}
-                        onClick={() => { setDeleteError(false); setDeleting(entry); }}
+                        onClick={(event) => {
+                          event.currentTarget.focus({ preventScroll: true });
+                          setDeleting(entry);
+                        }}
                       >
                         {t(locale, "zoo.actDelete")}
                       </TmButton>
@@ -270,15 +262,80 @@ export function ZooCatalog({
         open={deleting !== null} onClose={() => setDeleting(null)} closeLabel={close}
         title={zh ? "删除本地因子" : "Delete local factor"} className="!max-w-md"
       >
-        <p className="break-words text-xs leading-5 text-tm-fg-2">
-          {zh ? `删除「${deleting?.name}」？此操作仅影响当前浏览器，无法撤销。` : `Delete “${deleting?.name}”? This only affects this browser and cannot be undone.`}
-        </p>
-        {deleteError && <p role="alert" className="mt-2 text-xs text-tm-neg">{zh ? "未能写入本地存储，因子仍在目录中。" : "Local storage could not be updated. The factor is still in the catalog."}</p>}
-        <div className="mt-4 flex justify-end gap-2">
-          <TmButton variant="secondary" onClick={() => setDeleting(null)}>{zh ? "取消" : "Cancel"}</TmButton>
-          <TmButton variant="danger" onClick={confirmDelete}>{t(locale, "zoo.actDelete")}</TmButton>
-        </div>
+        {deleting && <LocalDeleteConfirmation
+          key={deleting.id}
+          name={deleting.name}
+          zh={zh}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            if (!onDelete(deleting.id)) return false;
+            // The triggering row will disappear; focus the persistent catalog search.
+            setDeleting(null);
+            searchRef.current?.focus({ preventScroll: true });
+            return true;
+          }}
+        />}
       </TmDialog>
     </TmPane>
+  );
+}
+
+function LocalDeleteConfirmation({ name, zh, onCancel, onConfirm }: {
+  readonly name: string;
+  readonly zh: boolean;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => boolean;
+}) {
+  const hintId = useId();
+  const [clickMode, setClickMode] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const clickConfirmRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { if (clickMode) clickConfirmRef.current?.focus(); }, [clickMode]);
+
+  function confirmDelete() {
+    try {
+      if (onConfirm()) return;
+    } catch {
+      // Browser storage can become unavailable between opening and confirming.
+    }
+    setFailedAttempts((count) => count + 1);
+  }
+
+  return (
+    <>
+      <p className="break-words text-xs leading-5 text-tm-fg-2">
+        {zh ? `删除「${name}」？此操作仅影响当前浏览器，无法撤销。` : `Delete “${name}”? This only affects this browser and cannot be undone.`}
+      </p>
+      {!clickMode && <p id={hintId} className="mt-2 text-xs leading-5 text-tm-muted">
+        {zh ? "按住按钮、空格或回车约 1 秒。提前松开可取消。" : "Hold the button, Space, or Enter for about one second. Release early to cancel."}
+      </p>}
+      {failedAttempts > 0 && <p key={failedAttempts} role="alert" className="mt-2 text-xs leading-5 text-tm-neg">
+        {zh ? "无法确认本地存储已删除该因子，请重试。" : "Could not confirm the deletion in local storage. Try again."}
+      </p>}
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <TmButton size="md" variant="secondary" onClick={onCancel}>{zh ? "取消" : "Cancel"}</TmButton>
+        {clickMode ? (
+          <TmButton
+            ref={clickConfirmRef}
+            size="md"
+            variant="danger"
+            onKeyDown={(event) => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }}
+            onClick={confirmDelete}
+          >{zh ? "确认删除" : "Confirm deletion"}</TmButton>
+        ) : (
+          <TmHoldButton
+            label={zh ? "按住删除" : "Hold to delete"}
+            holdingLabel={zh ? "松开可取消" : "Release to cancel"}
+            describedBy={hintId}
+            onConfirm={confirmDelete}
+          />
+        )}
+      </div>
+      {!clickMode && <div className="mt-2 flex justify-end">
+        <TmButton variant="ghost" className="!px-0 !tracking-normal underline underline-offset-2" onClick={() => setClickMode(true)}>
+          {zh ? "改用点击确认" : "Use click confirmation"}
+        </TmButton>
+      </div>}
+    </>
   );
 }

@@ -52,13 +52,29 @@ describe("expanded workspace layout contracts", () => {
     expect(html).not.toContain("STOCK16");
     expect(html).toContain("1 / 2");
   });
-  it("opens directory evidence outside the equal-height tile grid", () => {
+  it("keeps directory evidence out of the results list until a detail opens", () => {
     const html = renderToStaticMarkup(<OperandCatalog catalog={{
       operators: [{ name: "rank", category: "cross_section", tier: "T1", implemented: true, description_zh: "长说明".repeat(100) }],
       operands: [], tier_summary: { operators: { total: 1, T1: 1, T2: 0, T3: 0 }, operands: { total: 0, T1: 0, T2: 0, T3: 0 } },
     }} />);
-    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain('role="listbox"');
+    expect(html).not.toContain('aria-haspopup="dialog"');
     expect(html).not.toContain("<details");
     expect(html).not.toContain("长说明");
+  });
+  it("renders every implemented match in name order in one keyboard stop", () => {
+    const operators = Array.from({ length: 12 }, (_, index) => ({
+      name: `op_${String(11 - index).padStart(2, "0")}`, category: "time_series", tier: "T1" as const, implemented: index > 0,
+    }));
+    const html = renderToStaticMarkup(<OperandCatalog catalog={{
+      operators, operands: [], tier_summary: { operators: { total: 12, T1: 12, T2: 0, T3: 0 }, operands: { total: 0, T1: 0, T2: 0, T3: 0 } },
+    }} />);
+    expect(html).toMatch(/role="listbox" tabindex="0"[^>]*aria-label="算子"/);
+    expect(html.match(/role="option"/g)).toHaveLength(11);
+    expect(html).toContain("11 项结果");
+    expect(html).toContain("时间序列");
+    expect(html.indexOf("op_00")).toBeLessThan(html.indexOf("op_10"));
+    expect(html).not.toContain("op_11");
+    expect(html).not.toContain("1 / 2");
   });
 });
