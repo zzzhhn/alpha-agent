@@ -3,7 +3,6 @@ import { rollbackMessage } from "./rollback-message";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 
 import { useState } from "react";
-import { Clipboard, Check } from "lucide-react";
 import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -20,7 +19,8 @@ import {
   TmTableRow,
   TmTableRowHeader,
 } from "@/components/tm/TmTable";
-import { TmButton, TmIconButton } from "@/components/tm/TmButton";
+import { TmButton } from "@/components/tm/TmButton";
+import { TmExpressionCopyButton, useExpressionCopyReceipt } from "@/components/tm/TmExpressionCopy";
 import {
   rollbackFactorProposal,
   type FactorProposal,
@@ -69,40 +69,6 @@ function StatusBadge({ status, zh }: { status: string; zh: boolean }) {
   );
 }
 
-// ── Copy button ────────────────────────────────────────────────────────────
-
-function CopyButton({ text, zh }: { text: string; zh: boolean }) {
-  const [copied, setCopied] = useState(false);
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // clipboard API unavailable; silently ignore
-    }
-  }
-
-  return (
-    <TmIconButton
-      label={zh ? "复制表达式" : "Copy expression"}
-      variant="ghost"
-      size="xs"
-      icon={
-        copied ? (
-          <Check className="h-3 w-3" strokeWidth={1.75} />
-        ) : (
-          <Clipboard className="h-3 w-3" strokeWidth={1.75} />
-        )
-      }
-      onClick={handleCopy}
-      title={zh ? "复制表达式" : "Copy expression"}
-      className="ml-1"
-    />
-  );
-}
-
 // ── Main component ─────────────────────────────────────────────────────────
 
 export function FactorHistoryTable({
@@ -114,6 +80,7 @@ export function FactorHistoryTable({
   const isAdmin = useAdminAccess();
   const { locale } = useLocale();
   const zh = locale === "zh";
+  const expressionCopy = useExpressionCopyReceipt(zh);
   const [requestedPage, setPage] = useState(1);
   const { page, visible } = evolutionPage(proposals, requestedPage);
   const [pendingId, setPendingId] = useState<number | null>(null);
@@ -188,10 +155,10 @@ export function FactorHistoryTable({
                 {/* Expression */}
                 <TmTableRowHeader className="max-w-[260px] px-2 py-1.5 font-normal">
                   <div className="flex items-start gap-1">
-                    <code className="break-all font-mono text-xs text-tm-fg">
+                    <code className="select-text break-all font-mono text-xs text-tm-fg">
                       {p.expression}
                     </code>
-                    <CopyButton text={p.expression} zh={zh} />
+                    <TmExpressionCopyButton text={p.expression} sourceLabel={`${zh ? "提案" : "Proposal"} #${p.id}`} controller={expressionCopy} className="ml-1" />
                   </div>
                 </TmTableRowHeader>
 
@@ -248,6 +215,7 @@ export function FactorHistoryTable({
       </TmTable>
     </TmTableFrame>
     <EvolutionPagination locale={locale} label={locale === "zh" ? "方法论提案历史分页" : "Methodology proposal history pagination"} page={page} total={proposals.length} onPageChange={setPage} />
+    {expressionCopy.receipt}
     </>
   );
 }

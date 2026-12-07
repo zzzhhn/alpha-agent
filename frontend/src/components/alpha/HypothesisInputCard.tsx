@@ -10,7 +10,8 @@ import type { FactorExample } from "@/components/alpha/FactorExamples";
 import type { FactorUniverse } from "@/lib/types";
 import type { AlphaValidationParams } from "@/components/alpha/useAlphaChain";
 import { TmButton, TmRowButton } from "@/components/tm/TmButton";
-import { TmNumberInput, TmSelect, TmTextarea } from "@/components/tm/TmField";
+import { TmNumberInput, TmSelect } from "@/components/tm/TmField";
+import { HypothesisPromptBar } from "./HypothesisPromptBar";
 
 // ---- Prop types ----
 
@@ -175,14 +176,14 @@ export function HypothesisInputCard(p: Props) {
         </div>
       </header>
       <div>
-        <TmTextarea
+        <HypothesisPromptBar
           value={p.text}
           onChange={p.onTextChange}
-          placeholder={t(locale, "alpha.placeholder" as Parameters<typeof t>[1])}
-          aria-label={t(locale, "alpha.input.title" as Parameters<typeof t>[1])}
-          rows={3}
-          textareaClassName="min-h-[116px] resize-y bg-tm-bg-2 px-4 py-3 text-sm leading-6"
+          history={p.history}
+          placeholder={t(locale, "alpha.placeholder")}
+          label={t(locale, "alpha.input.title")}
           disabled={p.disabled}
+          zh={zh}
         />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs tabular-nums text-tm-muted">{p.text.length} {t(locale, "alpha.input.chars" as Parameters<typeof t>[1])}</span>

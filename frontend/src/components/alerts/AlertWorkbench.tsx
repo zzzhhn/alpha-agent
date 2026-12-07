@@ -49,6 +49,8 @@ import {
   type AlertQueue,
 } from "./alertPresentation";
 import { AlertGroupReadWindow } from "./AlertGroupReadWindow";
+import { AlertSwipeRow } from "./AlertSwipeRow";
+import { ALERT_STACKED_QUERY, canQuickSnooze } from "./alert-quick-snooze";
 import { ALERT_INBOX_PAGE_SIZE, fetchAlertWindow } from "./alert-inbox-window";
 import { alertStockHref } from "@/components/stock/stock-navigation";
 import "./alerts-workbench.css";
@@ -77,6 +79,7 @@ const SAVED_VIEW_KEY = "alphacore.alerts.saved-view.v2";
 const RETURN_VIEW_KEY = "alphacore.alerts.return-view.v2";
 
 type QueueFilters = { queue: AlertQueue; severity: SeverityFilter; relevance: RelevanceFilter; search: string };
+type ActionOrigin = "inspector" | "list";
 type ReturnView = QueueFilters & {
   userId: string;
   selectedId: number; selectedGroup?: string | null; page: number; loadedPages: number;
@@ -171,8 +174,11 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [receipt, setReceipt] = useState<{ message: string; undo?: () => Promise<AlertTriageState>; item: AlertInboxItem; queue: AlertQueue; page: number } | null>(null);
+  const [receipt, setReceipt] = useState<{ message: string; undo?: () => Promise<AlertTriageState>; item: AlertInboxItem; queue: AlertQueue; page: number; origin: ActionOrigin } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionOrigin, setActionOrigin] = useState<ActionOrigin>("inspector");
+  const [stacked, setStacked] = useState(false);
+  const [openQuickRow, setOpenQuickRow] = useState<number | null>(null);
   const pageSize = 5;
   const locked = useRef(false);
   const loadedPages = useRef(1);
@@ -182,7 +188,24 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
   const inspectorRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLDivElement>(null);
   const researchRef = useRef<HTMLDivElement>(null);
-  const feedbackRef = useRef<HTMLDivElement>(null);
+  const inspectorFeedbackRef = useRef<HTMLDivElement>(null);
+  const listFeedbackRef = useRef<HTMLDivElement>(null);
+  const focusFeedback = useRef(false);
+
+  useEffect(() => {
+    const media = window.matchMedia(ALERT_STACKED_QUERY);
+    function sync() { setStacked(media.matches); }
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  const feedbackInList = stacked && actionOrigin === "list";
+  useLayoutEffect(() => {
+    if (!focusFeedback.current) return;
+    focusFeedback.current = false;
+    (feedbackInList ? listFeedbackRef : inspectorFeedbackRef).current?.focus({ preventScroll: true });
+  }, [busyId, feedbackInList]);
 
   const load = useCallback(async (offset = 0) => {
     if (pending || locked.current || !listScrollRef.current) return;
@@ -276,12 +299,17 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
   const selectGroup = useCallback((item: AlertInboxItem) => {
     requestDetailMotion(item.group_id ?? item.id, () => animateDetailHeading(headingRef.current));
     setSelectedId(item.id);
+    setOpenQuickRow(null);
   }, [requestDetailMotion]);
 
   useEffect(() => {
-    // Each new slice starts at its first row, without moving the page itself.
+    // Only navigation resets the list; saving can clamp the current page without a navigation.
     listScrollRef.current?.scrollTo({ top: 0, behavior: "instant" });
-  }, [currentPage, queue, search, severityFilter, relevanceFilter]);
+  }, [navigation]);
+
+  useLayoutEffect(() => {
+    setOpenQuickRow(null);
+  }, [navigation, currentPage, stacked, loading]);
 
   useEffect(() => {
     inspectorRef.current?.scrollTo({ top: 0, behavior: "instant" });
@@ -347,22 +375,23 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
     status: AlertWorkflowStatus,
     snoozeUntil: string | null = null,
     undoReceipt?: NonNullable<typeof receipt>,
+    origin: ActionOrigin = undoReceipt?.origin ?? "inspector",
   ) {
     if (pending || locked.current || !listScrollRef.current) return;
     locked.current = true;
     setBusyId(item.id);
     setActionError(null);
+    setActionOrigin(origin);
+    setOpenQuickRow(null);
     let reload = false;
     const trigger = document.activeElement;
-    if (trigger instanceof HTMLElement && (inspectorRef.current?.contains(trigger) || feedbackRef.current?.contains(trigger))) {
-      feedbackRef.current?.focus();
-    }
+    focusFeedback.current = origin === "list" || inspectorRef.current?.contains(trigger) === true || listFeedbackRef.current?.contains(trigger) === true;
     try {
       if (undoReceipt?.undo) {
         const state = await undoReceipt.undo();
         if (!listScrollRef.current) return;
         reload = !applySavedState(item, state);
-        if (latestNavigation.current === navigation && latestNavigation.current.queue === undoReceipt.queue && !reload) {
+        if (origin === "inspector" && latestNavigation.current === navigation && latestNavigation.current.queue === undoReceipt.queue && !reload) {
           setSelectedId(item.id);
           setPage(undoReceipt.page);
         }
@@ -370,12 +399,15 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
       } else {
         const result = await applyInboxAlertState(userId, item, { status, snooze_until: snoozeUntil });
         if (!listScrollRef.current) return;
+        if (origin === "list" && (result.updated !== 1 || result.state?.status !== status)) {
+          throw new ApiException(409, { detail: zh ? "服务端未确认暂缓，请重试。" : "The server did not confirm the snooze. Try again." });
+        }
         reload = !applySavedState(item, result.state);
         const message = status === "resolved"
           ? (zh ? `已处理 ${item.ticker}（${result.updated} 条）` : `Resolved ${item.ticker} (${result.updated})`)
           : status === "open" ? (zh ? `已重新打开 ${item.ticker}` : `Reopened ${item.ticker}`)
             : (zh ? `已将 ${item.ticker} 推迟 4 小时` : `Snoozed ${item.ticker} for 4 hours`);
-        setReceipt({ item, message, undo: result.undo ?? undefined, queue, page: currentPage });
+        setReceipt({ item, message, undo: result.undo ?? undefined, queue, page: currentPage, origin });
       }
     } catch (cause) {
       const conflict = cause instanceof ApiException && [403, 404, 409, 410, 422].includes(cause.status);
@@ -389,6 +421,30 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
       setBusyId(null);
       if (reload) void load();
     }
+  }
+
+  function snooze(item: AlertInboxItem, origin: ActionOrigin) {
+    if (origin === "list" && (!window.matchMedia(ALERT_STACKED_QUERY).matches || !canQuickSnooze(item, queue))) {
+      setOpenQuickRow(null);
+      return;
+    }
+    void persistState(item, "snoozed", new Date(Date.now() + 4 * 3600_000).toISOString(), undefined, origin);
+  }
+
+  function renderFeedback(inList: boolean) {
+    const populated = receipt || actionError || busyId !== null;
+    return <div ref={inList ? listFeedbackRef : inspectorFeedbackRef} role="group" tabIndex={-1}
+      aria-label={zh ? "警报处理反馈" : "Alert action feedback"}
+      className={`${inList ? "alert-inline-feedback" : ""}${populated ? " border-b border-tm-rule px-4 py-2 text-xs" : ""}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span role="status">{busyId !== null ? (zh ? "正在保存处理结果…" : "Saving alert action…") : receipt?.message}</span>
+        {receipt?.undo ? <TmButton variant="secondary" size="sm" disabled={loading || busyId !== null}
+          onClick={() => void persistState(receipt.item, receipt.item.state.status, null, receipt)}>
+          {zh ? "撤销" : "Undo"}
+        </TmButton> : null}
+      </div>
+      {actionError ? <p role="alert" className="break-words text-tm-neg">{actionError}</p> : null}
+    </div>;
   }
 
   function rememberResearch(event: React.MouseEvent, item: AlertInboxItem) {
@@ -522,7 +578,8 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
               <span className="font-semibold text-tm-fg">{queueLabel(queue, zh)} · {data ? visible.length : "—"}</span>
               <TmInput aria-label={zh ? "搜索警报" : "Search alerts"} placeholder={zh ? "搜索标的或变化" : "Search ticker or change"} value={search} onChange={value=>{setSearch(value);setPage(1);}} className="w-56 max-w-full" />
             </div>
-            <div className="flex min-h-7 shrink-0 items-center justify-between gap-3 border-b border-tm-rule px-4 text-xs text-tm-muted"><span>{zh ? "按决策优先级排序" : "Ranked by decision priority"}</span><span>{zh ? "选择一条，查看详情并处理" : "Select to inspect and act"}</span></div>
+            <div className="flex min-h-7 shrink-0 flex-wrap items-center justify-between gap-x-3 border-b border-tm-rule px-4 text-xs text-tm-muted"><span>{zh ? "按决策优先级排序" : "Ranked by decision priority"}</span><span>{stacked && pageItems.some(item => canQuickSnooze(item, queue)) ? (zh ? "候选可左滑或点「操作」" : "Swipe left or choose Actions on eligible alerts") : (zh ? "选择一条，查看详情并处理" : "Select to inspect and act")}</span></div>
+            {feedbackInList ? renderFeedback(true) : null}
             <div ref={listScrollRef} aria-busy={loading} className="alerts-list-scroll">
             {loadFailure && data ? (
               <div role="alert" className="flex items-center justify-between gap-3 border-b border-tm-neg/50 bg-tm-neg/5 px-4 py-2 text-xs">
@@ -584,24 +641,29 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
                 {pageItems.map((item) => {
                   const active = selected?.id === item.id;
                   return (
-                    <TmRowButton
+                    <AlertSwipeRow
                       key={item.group_id ?? item.id}
-                      data-alert-row={item.id}
-                      aria-pressed={active}
-                      aria-controls="alert-inspector"
-                      onClick={() => {
+                      id={item.id}
+                      ticker={item.ticker}
+                      active={active}
+                      eligible={stacked && canQuickSnooze(item, queue)}
+                      open={openQuickRow === item.id}
+                      locked={pending || loading || busyId !== null}
+                      zh={zh}
+                      onOpenChange={open => setOpenQuickRow(current => open ? item.id : current === item.id ? null : current)}
+                      onSnooze={() => snooze(item, "list")}
+                      onInspect={() => {
                         selectGroup(item);
-                        if (window.matchMedia("(max-width: 1279px)").matches) {
+                        if (window.matchMedia(ALERT_STACKED_QUERY).matches) {
                           inspectorRef.current?.focus({ preventScroll: true });
                           inspectorRef.current?.scrollIntoView({ block: "start" });
                         }
                       }}
-                      className={`alerts-inbox-row w-full border-l-2 px-4 py-3 text-left transition-colors ${active ? "border-tm-accent bg-tm-accent-soft" : "border-transparent hover:bg-tm-bg-2"}`}
                     >
                       <div className="flex flex-wrap items-center gap-2"><span className="min-w-16 font-semibold text-lg">{item.ticker}</span><span className={`border px-1.5 py-0.5 text-xs ${SEVERITY_CLASS[item.severity]}`}>{severityLabel(item.severity, locale)}</span><span className="text-xs text-tm-muted">{alertTypeLabel(item, locale)}</span>{(item.occurrences ?? 1) > 1 ? <span className="border border-tm-rule px-1.5 py-0.5 text-xs text-tm-fg-2" title={zh ? `同一标的同类警报在美东同一天出现 ${item.occurrences} 次，已合并显示` : `${item.occurrences} same-type alerts for this ticker on one New York date, shown as one`}>{zh ? `同日 ${item.occurrences} 次` : `${item.occurrences}× that day`}</span> : null}<time dateTime={item.created_at} className="ml-auto shrink-0 text-xs tabular-nums text-tm-muted">{stamp(item.created_at)} · {relativeTime(item.created_at, locale)}</time></div>
                       <p className="mt-1.5 text-sm leading-5 text-tm-fg">{changeSummary(item, locale)}</p>
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-tm-muted"><span>{relevanceLabel(item.relevance, locale)}{item.context.recommendation_rank ? ` #${item.context.recommendation_rank}` : ""}</span><span className={item.confidence === "low" ? "text-tm-warn" : ""}>{zh ? "证据" : "Evidence"} {confidenceLabel(item.confidence,locale)} · {item.confidence_score}/100</span><span>{item.source_count} {zh ? "个来源" : "source(s)"}</span><span className="ml-auto">{workflowLabel(item.state.status,locale)}{active ? " · ✓" : ""}</span></div>
-                    </TmRowButton>
+                    </AlertSwipeRow>
                   );
                 })}
               </div>
@@ -619,16 +681,7 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
 
           <aside ref={inspectorRef} tabIndex={-1} id="alert-inspector" className="alerts-inspector min-w-0 bg-tm-bg-2" aria-label={zh ? "警报详情" : "Alert details"}>
             <div className="sticky top-0 z-10 bg-tm-bg-2">
-              <div ref={feedbackRef} role="group" tabIndex={-1} aria-label={zh ? "警报处理反馈" : "Alert action feedback"} className={receipt || actionError || busyId !== null ? "border-b border-tm-rule px-4 py-2 text-xs" : undefined}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span role="status">{busyId !== null ? (zh ? "正在保存处理结果…" : "Saving alert action…") : receipt?.message}</span>
-                  {receipt?.undo ? <TmButton variant="secondary" size="sm" disabled={loading || busyId !== null}
-                    onClick={() => void persistState(receipt.item, receipt.item.state.status, null, receipt)}>
-                    {zh ? "撤销" : "Undo"}
-                  </TmButton> : null}
-                </div>
-                {actionError ? <p role="alert" className="break-words text-tm-neg">{actionError}</p> : null}
-              </div>
+              {!feedbackInList ? renderFeedback(false) : null}
               {selected && (
                 <div ref={headingRef} className="relative flex min-h-12 items-center justify-between border-b border-tm-rule px-4 text-xs">
                   <span aria-hidden="true" className="alerts-inspector-cue" />
@@ -651,7 +704,7 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
                     <TmButton disabled={loading || busyId !== null} loading={busyId === selected.id} onClick={()=>void persistState(selected,selected.state.status === "resolved" ? "open" : "resolved")} className="col-span-2">
                       <CheckCircle2 className="h-3.5 w-3.5" />{selected.state.status === "resolved" ? (zh ? "重新打开" : "Reopen alert") : (selected.occurrences ?? 1) > 1 ? (zh ? `一并处理本组 ${selected.occurrences} 条` : `Resolve all ${selected.occurrences} in group`) : (zh ? "标记已处理" : "Mark resolved")}
                     </TmButton>
-                    <TmButton disabled={loading || busyId !== null} onClick={()=>void persistState(selected,"snoozed",new Date(Date.now()+4*3600_000).toISOString())} variant="secondary" size="sm"><Clock3 className="h-3 w-3" />{zh ? "稍后 4 小时" : "Snooze 4h"}</TmButton>
+                    <TmButton disabled={loading || busyId !== null} onClick={() => snooze(selected, "inspector")} variant="secondary" size="sm"><Clock3 className="h-3 w-3" />{zh ? "稍后 4 小时" : "Snooze 4h"}</TmButton>
                     <div ref={researchRef} className="min-w-0"><TmLinkButton href={alertStockHref(selected.ticker)} onClick={event => rememberResearch(event, selected)} variant="secondary" size="sm" className="w-full"><ExternalLink className="h-3 w-3" />{zh ? "打开研究" : "Research"}</TmLinkButton></div>
                   </div>
                   <AlertGroupReadWindow item={selected} locale={locale} formatTime={stamp} />

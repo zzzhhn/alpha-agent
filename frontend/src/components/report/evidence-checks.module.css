@@ -1,0 +1,9 @@
+.row { display:flex; align-items:center; justify-content:space-between; gap:.75rem; padding:.625rem 0; border-bottom:1px solid var(--tm-rule); color:var(--tm-muted); }
+.row:last-child { border-bottom:0; }
+.mark { width:1.15rem; height:1.15rem; flex:none; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; color:var(--tm-muted); }
+.row[data-state="waiting"] .ring { stroke-dasharray:2 3; }
+.row[data-state="running"] .ring { stroke-dasharray:31 17; stroke:var(--tm-accent); transform-origin:center; }
+.row[data-state="received"] .mark { color:var(--tm-fg-2); }
+.row[data-state="failed"], .row[data-state="failed"] .mark { color:var(--tm-neg); }
+@media (prefers-reduced-motion:no-preference) { .row[data-state="running"] .ring { animation:travel 1.1s linear infinite; } }
+@keyframes travel { to { transform:rotate(360deg); } }

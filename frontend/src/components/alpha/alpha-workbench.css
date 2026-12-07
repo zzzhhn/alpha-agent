@@ -6,6 +6,16 @@
 .alpha-evidence > section[data-state="waiting"] { min-height: 144px; }
 .alpha-number input { height: 100%; border: 0; padding: 0; box-shadow: none; }
 .alpha-number > div:focus-within { border-color: var(--tm-accent); box-shadow: 0 0 0 2px var(--tm-accent-soft); }
+.alpha-prompt-tools { display: flex; align-items: center; margin-top: 4px; }
+.alpha-prompt-tools button { min-height: 36px; color: var(--tm-accent); }
+.alpha-prompt-results { margin-top: 4px; border: 1px solid var(--tm-rule); background: var(--tm-bg-2); }
+.alpha-prompt-results ul { max-height: 12rem; overflow-y: auto; overscroll-behavior-y: contain; }
+.alpha-prompt-results li { padding: 8px 12px; border-top: 1px solid var(--tm-rule); font-size: .75rem; overflow-wrap: anywhere; cursor: pointer; }
+.alpha-prompt-results li:hover, .alpha-prompt-results li[aria-selected="true"] { background: var(--tm-accent-soft); }
+.alpha-prompt-results li[aria-selected="true"] { box-shadow: inset 2px 0 var(--tm-accent); }
+@media (forced-colors: active) {
+  .alpha-prompt-results li[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 @media (max-width: 1279px) {
   .alpha-composer { grid-template-columns: minmax(0, 1fr) 340px; }
 }

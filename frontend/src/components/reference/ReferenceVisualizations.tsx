@@ -33,6 +33,7 @@ type CoverageItem = Readonly<{
 }>;
 
 const COVERAGE: readonly CoverageItem[] = [
+  { zh: "报告请求状态", en: "Report evidence requests", component: "report/ReportEvidenceChecks", route: "report", status: "registered" },
   { zh: "归因雷达", en: "Attribution radar", component: "charts/TmRadarChart", route: "stock/[ticker], reference", status: "live" },
   { zh: "日线与成交量", en: "Daily price + volume", component: "stock/PriceChart", route: "stock/[ticker]", status: "registered" },
   { zh: "解释区间", en: "Explain range", component: "stock/ExplainRangePanel", route: "stock/[ticker]", status: "registered" },

@@ -220,6 +220,8 @@ test("research arrival marks on the actual routes", async (t) => {
     await page.getByText(/正在生成 .* 的报告/).waitFor();
     await page.waitForFunction(() => performance.getEntriesByType("resource")
       .filter((entry) => entry.name.endsWith("/api/v1/signal/today")).length === 2);
+    await page.waitForFunction(() => document.querySelectorAll('[data-state="received"][data-evidence-key]').length === 3);
+    assert.equal(await page.locator('[data-evidence-key="ic"]').getAttribute("data-state"), "running");
     assert.deepEqual(await arrivals(page), []);
     release();
     await waitForArrivals(page, 1);
@@ -232,6 +234,8 @@ test("research arrival marks on the actual routes", async (t) => {
     fail(icEndpoint);
     await build.click();
     await page.getByRole("alert").filter({ hasText: "Fixture failure" }).waitFor();
+    assert.equal(await page.locator('[data-evidence-key="ic"]').getAttribute("data-state"), "failed");
+    assert.equal(await page.locator('[data-state="received"][data-evidence-key]').count(), 3);
     assert.equal((await arrivals(page)).length, 2);
     fail(null);
 

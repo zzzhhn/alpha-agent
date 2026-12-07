@@ -2,12 +2,9 @@
 
 import disclosureStyles from "@/components/tm/disclosure.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent } from "react";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
-  Clipboard,
   Loader2,
   RefreshCw,
   ShieldAlert,
@@ -19,7 +16,8 @@ import {
   type BrainRunCandidate,
   type BrainRunCandidatePage,
 } from "@/lib/api/brain";
-import { TmButton, TmIconButton, TmRowButton } from "@/components/tm/TmButton";
+import { TmButton, TmRowButton } from "@/components/tm/TmButton";
+import { TmExpressionCopyButton, useExpressionCopyReceipt, type ExpressionCopy } from "@/components/tm/TmExpressionCopy";
 import { TmPagination } from "@/components/tm/TmPagination";
 import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
 import { TmTooltip } from "@/components/tm/TmTooltip";
@@ -224,17 +222,9 @@ function CandidateDetail({ candidate, zh }: { candidate: BrainRunCandidate; zh: 
   );
 }
 
-function CandidateRow({ candidate, zh }: { candidate: BrainRunCandidate; zh: boolean }) {
+function CandidateRow({ candidate, zh, expressionCopy }: { candidate: BrainRunCandidate; zh: boolean; expressionCopy: ExpressionCopy }) {
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
   const evidence = evidenceOf(candidate);
-
-  async function copyExpression(event: MouseEvent<HTMLButtonElement>) {
-    event.stopPropagation();
-    await navigator.clipboard.writeText(candidate.expression);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
-  }
 
   return (
     <li className="border-t border-tm-rule first:border-t-0">
@@ -249,13 +239,12 @@ function CandidateRow({ candidate, zh }: { candidate: BrainRunCandidate; zh: boo
         <span className="text-right font-tm-mono text-xs tabular-nums text-tm-fg-2">{percent(evidence.coverage)}</span>
         <LlmState candidate={candidate} zh={zh} />
         <span className="flex items-center justify-end gap-1.5">
-          <TmIconButton
-            onClick={copyExpression}
-            label={zh ? "复制表达式" : "copy expression"}
+          <TmExpressionCopyButton
+            text={candidate.expression}
+            sourceLabel={`${zh ? "候选" : "Candidate"} #${candidate.ordinal + 1}`}
+            controller={expressionCopy}
             variant="secondary"
             size="sm"
-            className="w-7"
-            icon={copied ? <Check className="h-3 w-3 text-tm-pos" /> : <Clipboard className="h-3 w-3" />}
           />
           <span title={candidate.reason_text ?? undefined} className={`whitespace-nowrap border px-1.5 py-0.5 font-tm-mono text-xs ${decisionClass(candidate)}`}>{reasonLabel(candidate, zh)}</span>
         </span>
@@ -274,6 +263,7 @@ export function BrainCandidateAudit({
 }) {
   const { locale } = useLocale();
   const zh = locale === "zh";
+  const expressionCopy = useExpressionCopyReceipt(zh, runId);
   const [data, setData] = useState<BrainRunCandidatePage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -418,6 +408,7 @@ export function BrainCandidateAudit({
           value={filter}
           onChange={(value) => { setFilter(value); setPage(1); }}
           ariaLabel={zh ? "候选审计筛选" : "Candidate audit filter"}
+          className="max-w-full !overflow-x-auto"
           options={[
             {
               value: "all",
@@ -508,7 +499,7 @@ export function BrainCandidateAudit({
             {visibleCandidates.length > 0 ? (
               <ul key={`${runId}:${filter}:${currentPage}:${pageSize}`}>
                 {visibleCandidates.map((candidate) => (
-                  <CandidateRow key={candidate.id} candidate={candidate} zh={zh} />
+                  <CandidateRow key={candidate.id} candidate={candidate} zh={zh} expressionCopy={expressionCopy} />
                 ))}
               </ul>
             ) : (
@@ -555,6 +546,7 @@ export function BrainCandidateAudit({
           </div>
         </>
       ) : null}
+      {expressionCopy.receipt}
     </section>
   );
 }
