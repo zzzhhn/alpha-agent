@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { canWakePaperBot, type PaperBotConfig, type PaperBotPerformance, type PaperBotRun } from "@/lib/api/paper-bot";
-import { PaperBotActions, PaperBotOutcome, PaperBotExecutionSummary, botReason } from "../PaperBotUi";
+import { PaperBotActions, PaperBotOutcome, PaperBotExecutionSummary, PaperBotRunReviews, botReason, recordedRunReviews } from "../PaperBotUi";
 import { PaperBotReadiness, PaperBotPerformanceSummary, PaperBotScheduleNotice } from "../PaperBotEvidence";
 import PaperPositionsWithSource from "../PaperPositionsWithSource";
 import PaperBotValuation from "../PaperBotValuation";
@@ -86,6 +86,45 @@ describe("paper bot v2 evidence boundaries",()=>{
     const second=renderToStaticMarkup(<PaperBotActions run={many} page={2} />);
     expect(second).toContain("SYMBOL7");
     expect(second).not.toContain("SYMBOL4");
+  });
+
+  it("shows recorded ticker outcomes, model rationale, and historical estimates separately", () => {
+    const rows = recordedRunReviews({ ...run, result: { ticker_reviews: [
+      { ticker: "HELD", role: "held", reason: "renewed", model_reason: "Recent signal confirmed.",
+        edge: { n: 12, net_bps: 18.5, low_bps: -3, high_bps: 70, status: "estimated" },
+        comparison: { candidate: "NEXT", advantage_bps: -7, status: "estimated" } },
+      { ticker: "NEXT", role: "candidate", reason: "not_selected",
+        edge: { n: 0, net_bps: null, low_bps: null, high_bps: null, status: "insufficient" } },
+    ] } });
+    const english = renderToStaticMarkup(<PaperBotRunReviews rows={rows} locale="en" page={1} onChange={() => {}} />);
+    expect(english).toContain("Model rationale · Recent signal confirmed.");
+    expect(english).toContain("Estimated 5-session net return from historical data");
+    expect(english).toContain("+18.5 bps");
+    expect(english).toContain("[-3 bps, +70 bps]");
+    expect(english).toContain("Edge from switching to NEXT (after switching costs)");
+    expect(english).toContain("-7 bps");
+    const chinese = renderToStaticMarkup(<PaperBotRunReviews rows={rows} locale="zh" page={1} onChange={() => {}} />);
+    expect(chinese).toContain("已续期持有。");
+    expect(chinese).toContain("本轮未选为调仓目标。");
+    expect(chinese).toContain("历史样本不足，未估计净回报");
+    expect(chinese).toContain("0 个样本");
+    expect(chinese).not.toMatch(/>0 bps<|NaN|null/);
+  });
+
+  it("bounds ticker reviews while retaining old holding notes and avoiding duplicate rows", () => {
+    const rows = recordedRunReviews({ ...run, result: {
+      ticker_reviews: Array.from({ length: 6 }, (_, i) => ({ ticker: `ONLY${i}`, role: "candidate", reason: "quote_unavailable" })),
+      holding_reviews: { ONLY0: { status: "insufficient", in_snapshot: true, citation: null, evidence: [] } },
+      decision: { position_notes: [{ ticker: "LEGACY", note: "Recorded legacy note." }] },
+    } });
+    expect(rows).toHaveLength(7);
+    const first = renderToStaticMarkup(<PaperBotRunReviews rows={rows} locale="zh" page={1} onChange={() => {}} />);
+    expect(first).toContain("ONLY4");
+    expect(first).not.toContain("ONLY5");
+    const second = renderToStaticMarkup(<PaperBotRunReviews rows={rows} locale="zh" page={2} onChange={() => {}} />);
+    expect(second).toContain("ONLY5");
+    expect(second).toContain("Recorded legacy note.");
+    expect(second).not.toContain("ONLY0");
   });
   it("separates current readiness from paused scheduling, historical market state and research warnings",()=>{
     expect(canWakePaperBot(config)).toBe(true);

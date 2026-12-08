@@ -160,6 +160,18 @@ def bound_tactical_context(context):
     for position in context['account']['positions']:
         for key in ('current_price', 'mark_at', 'price_quality'):
             position.pop(key, None)
+    if len(dump(context).encode()) > 62_000:
+        # Preserve the complete citation map and cycle facts. The flat ID list
+        # duplicates its keys, and missing benchmark pairs carry no extra signal.
+        context.pop('evidence_ids', None)
+        for edge in context['tactical']['historical_net_5_session_edge'].values():
+            if not edge.get('benchmark_n'):
+                edge.pop('benchmark_n', None)
+                edge.pop('benchmark_excess_bps', None)
+        for packet in context['holding_research'].values():
+            for evidence in packet['evidence']:
+                evidence.pop('publisher', None)
+                evidence['detail'] = clip(evidence['detail'], 48)
     return context
 
 
@@ -279,7 +291,6 @@ async def build_context(pool, run, research_tickers=None):
             'screen_count': len(screen), 'detailed_alternatives': alternatives,
             'configured_round_trip_fee_bps': 2 * config.fee_bps,
             'configured_round_trip_slippage_bps': 2 * config.slippage_bps,
-            'historical_net_5_session_edge': None, 'historical_edge_status': 'unknown',
         }}
     covered = {r['ticker'] for r in recommendations} | {t for t, item in held_research.items() if item['evidence']}
     missing_research = [t for t in (research_tickers or []) if t not in covered]
@@ -304,7 +315,11 @@ async def build_context(pool, run, research_tickers=None):
                     ([] if research_usable else ['research_unavailable_or_stale_no_new_buys']) +
                     ['recommendations_are_not_return_guarantees', 'unquoted_symbols_require_research_before_trading'],
     }
-    return bound_tactical_context(context) if tactical else context
+    if tactical:
+        from alpha_agent.paper.bot_evidence import add_tactical_evidence
+        await add_tactical_evidence(pool, context)
+        return bound_tactical_context(context)
+    return context
 
 
 async def execution_context(pool, run, context, decision):
