@@ -256,10 +256,16 @@ async def enqueue(pool, user_id, account_id, *, trigger='manual', slot_key=None,
 
 async def get_run(pool, user_id, account_id, run_id):
     await bot_account(pool, user_id, account_id)
-    row = await pool.fetchrow(f'SELECT {PUBLIC_RUN_COLUMNS} FROM sim_bot_run WHERE id=$1 AND account_id=$2', uuid.UUID(str(run_id)), account_id)
+    row = await pool.fetchrow(f'SELECT {PUBLIC_RUN_COLUMNS},context FROM sim_bot_run WHERE id=$1 AND account_id=$2', uuid.UUID(str(run_id)), account_id)
     if row is None:
         raise HTTPException(404, '运行记录不存在')
-    return row
+    from alpha_agent.paper.bot_evidence import ticker_reviews
+    packet = dict(row)
+    context = unpack(packet.pop('context', None))
+    result = unpack(packet['result'])
+    if context and result:
+        packet['result'] = {**result, 'ticker_reviews': ticker_reviews(context, result)}
+    return packet
 
 
 async def claim(pool, run_id=None):

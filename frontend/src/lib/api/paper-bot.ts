@@ -94,6 +94,25 @@ export interface HoldingReview {
   readonly evidence: readonly { readonly id: string; readonly date: string; readonly detail: string; readonly source: string }[];
 }
 
+export interface PaperBotTickerReview {
+  readonly ticker: string;
+  readonly role: "held" | "candidate";
+  readonly reason: string;
+  readonly model_reason?: string | null;
+  readonly edge?: {
+    readonly n: number;
+    readonly net_bps: number | null;
+    readonly low_bps: number | null;
+    readonly high_bps: number | null;
+    readonly status: "insufficient" | "estimated";
+  };
+  readonly comparison?: {
+    readonly candidate: string;
+    readonly advantage_bps: number | null;
+    readonly status: "insufficient" | "estimated";
+  };
+}
+
 export interface PaperBotRun {
   readonly id: string;
   readonly account_id: number;
@@ -105,7 +124,10 @@ export interface PaperBotRun {
   readonly finished_at: string | null;
   readonly summary: string | null;
   readonly error: string | null;
-  readonly result: (Readonly<Record<string, unknown>> & {readonly holding_reviews?: Readonly<Record<string,HoldingReview>>}) | null;
+  readonly result: (Readonly<Record<string, unknown>> & {
+    readonly holding_reviews?: Readonly<Record<string, HoldingReview>>;
+    readonly ticker_reviews?: readonly PaperBotTickerReview[];
+  }) | null;
   readonly prompt_tokens: number | null;
   readonly completion_tokens: number | null;
   readonly provider: string | null;

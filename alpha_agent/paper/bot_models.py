@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from alpha_agent.llm.base import LLMResponse
+
 
 class BotConfig(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -99,17 +101,22 @@ class DecisionParseError(ValueError):
         self.fields = fields or []
 
 
+TacticalTicker = Annotated[str, Field(max_length=10, pattern=r'^[A-Z0-9.^-]+$')]
+TacticalReason = Annotated[str, Field(max_length=60)]
+
+
 class TacticalHoldingDecision(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    ticker: str = Field(max_length=10, pattern=r'^[A-Z0-9.^-]+$')
+    ticker: TacticalTicker
     decision: Literal['hold', 'renew', 'exit', 'defer']
     evidence_ids: list[str] = Field(default_factory=list, max_length=5)
+    reason: TacticalReason = ''
 
 
 class TacticalBotDecision(BotDecision):
-    research_tickers: list[Annotated[str, Field(max_length=10, pattern=r'^[A-Z0-9.^-]+$')]] = Field(
-        default_factory=list, max_length=5)
+    research_tickers: list[TacticalTicker] = Field(default_factory=list, max_length=5)
     holding_decisions: list[TacticalHoldingDecision] = Field(default_factory=list, max_length=20)
+    candidate_reasons: dict[TacticalTicker, TacticalReason] = Field(default_factory=dict, max_length=8)
 
     @model_validator(mode='after')
     def distinct_holdings(self):
@@ -122,7 +129,7 @@ def parse_decision(text: str, context_id: str, *, tactical: bool = False) -> Bot
     if len(text.encode()) > 24000:
         raise DecisionParseError('output_size_exceeded')
     value = text.strip()
-    if value.startswith('```'):
+    if not tactical and value.startswith('```'):
         value = value.partition('\n')[2].rsplit('```', 1)[0].strip()
     try:
         packet = json.loads(value)
@@ -143,3 +150,29 @@ def parse_decision(text: str, context_id: str, *, tactical: bool = False) -> Bot
     if decision.context_id != context_id:
         raise DecisionParseError('context_mismatch', ['context_id'])
     return decision
+
+
+_COMPLETE_FINISH_REASONS = ('end_turn', 'stop', 'stop_sequence')
+_TRUNCATED_FINISH_REASONS = ('length', 'max_tokens')
+_INCOMPLETE_FINISH_REASONS = ('tool_calls', 'tool_use', 'function_call', 'content_filter', 'refusal', 'pause_turn')
+
+
+def model_output_metadata(response: LLMResponse, *, token_limit: int) -> dict:
+    reason = getattr(response, 'finish_reason', None)
+    return {'finish_reason': reason if reason in (_COMPLETE_FINISH_REASONS + _TRUNCATED_FINISH_REASONS
+                                                   + _INCOMPLETE_FINISH_REASONS) else 'unknown',
+            'completion_tokens': response.completion_tokens,
+            'reasoning_tokens': getattr(response, 'reasoning_tokens', None),
+            'token_limit': token_limit, 'at_token_limit': response.completion_tokens >= token_limit}
+
+
+def parse_model_decision(response: LLMResponse, context_id: str, *, token_limit: int,
+                         tactical: bool = False) -> BotDecision:
+    """Validate exactly one response, without repairing, retrying or using partial JSON."""
+    reason = getattr(response, 'finish_reason', None)
+    if (reason in _TRUNCATED_FINISH_REASONS
+            or (tactical and response.completion_tokens >= token_limit and reason not in _COMPLETE_FINISH_REASONS)):
+        raise DecisionParseError('truncated')
+    if tactical and reason in _INCOMPLETE_FINISH_REASONS:
+        raise DecisionParseError('provider_output_incomplete')
+    return parse_decision(response.content, context_id, tactical=tactical)

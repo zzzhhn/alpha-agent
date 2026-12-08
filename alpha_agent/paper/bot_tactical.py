@@ -54,15 +54,25 @@ async def tactical_cycles(db, account_id, cohort_id, positions, session, asof):
     # Rebuild the current continuous episode from filled deltas instead of the
     # position row's created/updated timestamp (which also changes on marks).
     rows = await db.fetch('''
-        WITH fills AS MATERIALIZED (
+        WITH movements AS (
             SELECT id,ticker,side,qty,fill_date,filled_at,fill_price,reference_price,
-                   transaction_cost,execution_model,
+                   transaction_cost,execution_model
+            FROM sim_order WHERE account_id=$1 AND cohort_id=$2 AND ticker=ANY($3::text[])
+                AND status='filled' AND filled_at<=$4
+            UNION ALL
+            -- Opening lots carry the source clock, never its fees or slippage.
+            SELECT x.entry_order_id,x.ticker,'buy',x.qty,x.fill_date,x.filled_at,
+                   x.mark_price,x.mark_price,0,$5
+            FROM sim_bot_opening_book b CROSS JOIN LATERAL jsonb_to_recordset(b.lots)
+                x(entry_order_id bigint,ticker text,qty int,fill_date date,filled_at timestamptz,mark_price float8)
+            WHERE b.account_id=$1 AND b.cohort_id=$2 AND b.created_at<=$4 AND x.ticker=ANY($3::text[])
+        ), fills AS MATERIALIZED (
+            SELECT *,
                    SUM(CASE side WHEN 'buy' THEN qty ELSE -qty END) OVER (
                      PARTITION BY ticker ORDER BY filled_at,id) AS running_qty,
                    SUM(CASE side WHEN 'buy' THEN qty ELSE -qty END) OVER (
                      PARTITION BY ticker) AS book_qty
-            FROM sim_order WHERE account_id=$1 AND cohort_id=$2 AND ticker=ANY($3::text[])
-                AND status='filled' AND filled_at<=$4
+            FROM movements
         ), entries AS (
             SELECT DISTINCT ON (ticker) ticker,id,fill_date,filled_at,book_qty FROM fills
             WHERE side='buy' AND running_qty=qty ORDER BY ticker,filled_at DESC,id DESC

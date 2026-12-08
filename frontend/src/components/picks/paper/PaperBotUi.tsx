@@ -8,7 +8,7 @@ import { TmPagination } from "@/components/tm/TmPagination";
 import { TmDrawer } from "@/components/tm/TmDrawer";
 import { TmButton, TmLinkButton } from "@/components/tm/TmButton";
 import { PaperApiError, type OrderOut } from "@/lib/api/paper";
-import { type PaperBotRun, type PaperBotRunStatus } from "@/lib/api/paper-bot";
+import { type HoldingReview, type PaperBotRun, type PaperBotRunStatus, type PaperBotTickerReview } from "@/lib/api/paper-bot";
 import { t, type Locale, type TranslationKey } from "@/lib/i18n";
 import { holdingReviewLabel } from "./holdingReviewLabel";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
@@ -130,9 +130,11 @@ export function PaperBotState({ error, loading, onRetry }: { readonly error?: un
   </div>;
 }
 
+const BOT_PAGE_SIZE = 5;
+
 export function PaperBotPagination({ page, total, loading, onChange }: { readonly page: number; readonly total: number; readonly loading: boolean; readonly onChange: (page: number) => void }) {
   const { locale } = useLocale();
-  return <TmPagination page={page} pageSize={5} totalItems={total} pageSizeOptions={[5]} onPageChange={onChange} onPageSizeChange={() => {}} loading={loading} labels={{navigation:t(locale,"sim.bot.pagination"),previous:t(locale,"sim.bot.previous"),previousAriaLabel:t(locale,"sim.bot.previous"),next:t(locale,"sim.bot.next_page"),nextAriaLabel:t(locale,"sim.bot.next_page"),page:(current,count)=>`${current} / ${count}`,pageSize:t(locale,"sim.bot.per_page"),total:n=>t(locale,"sim.bot.total").replace("{n}",String(n))}} />;
+  return <TmPagination page={page} pageSize={BOT_PAGE_SIZE} totalItems={total} pageSizeOptions={[BOT_PAGE_SIZE]} onPageChange={onChange} onPageSizeChange={() => {}} loading={loading} labels={{navigation:t(locale,"sim.bot.pagination"),previous:t(locale,"sim.bot.previous"),previousAriaLabel:t(locale,"sim.bot.previous"),next:t(locale,"sim.bot.next_page"),nextAriaLabel:t(locale,"sim.bot.next_page"),page:(current,count)=>`${current} / ${count}`,pageSize:t(locale,"sim.bot.per_page"),total:n=>t(locale,"sim.bot.total").replace("{n}",String(n))}} />;
 }
 
 export function botRecord(value: unknown): Record<string, unknown> | null {
@@ -240,6 +242,88 @@ export function PaperBotActions({ run, limit, page, showHeading = true, timeZone
   })}</ul>{page == null && allActions.length>actions.length ? <p className="text-xs text-tm-muted">{t(locale,"sim.bot.more_actions").replace("{shown}",String(actions.length)).replace("{total}",String(allActions.length))}</p> : null}</div>;
 }
 
+const tickerReasons = [
+  "reviewed_hold", "insufficient", "not_confirmed", "target_proposed", "quote_unavailable",
+  "research_unavailable", "not_positive", "not_selected", "keep_cash", "keep_positions",
+  "evidence_insufficient", "output_truncated", "decision_unavailable", "review_deferred",
+  "renewed", "exit_proposed",
+] as const;
+const tickerReasonSet: ReadonlySet<string> = new Set(tickerReasons);
+type TickerReason = typeof tickerReasons[number];
+
+function tickerReasonKey(reason: string): TranslationKey {
+  return tickerReasonSet.has(reason) ? `sim.bot.ticker_review.reason.${reason as TickerReason}` : "sim.bot.ticker_review.reason.unknown";
+}
+
+type RecordedRunReview = {
+  readonly ticker: string;
+  readonly review?: PaperBotTickerReview;
+  readonly receipt?: HoldingReview;
+  readonly note?: Record<string, unknown>;
+};
+
+export function recordedRunReviews(run: PaperBotRun | null): RecordedRunReview[] {
+  const decision = botRecord(run?.result?.decision);
+  const receipts = run?.result?.holding_reviews ?? {};
+  const notes = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(decision?.position_notes)) for (const item of decision.position_notes) {
+    const note = botRecord(item);
+    if (typeof note?.ticker === "string" && !notes.has(note.ticker)) notes.set(note.ticker, note);
+  }
+  const reviews = new Map((run?.result?.ticker_reviews ?? []).map(review => [review.ticker, review]));
+  return [...new Set([...reviews.keys(), ...Object.keys(receipts), ...notes.keys()])].map(ticker => ({
+    ticker, review: reviews.get(ticker), receipt: receipts[ticker], note: notes.get(ticker),
+  }));
+}
+
+function TickerReviewResult({ review, locale }: { readonly review: PaperBotTickerReview; readonly locale: Locale }) {
+  const { edge, comparison, model_reason: modelReason } = review;
+  const format = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
+  const bps = (value: number | null) => value != null && Number.isFinite(value) ? `${format.format(value)} bps` : null;
+  const net = edge?.status === "estimated" ? bps(edge.net_bps) : null;
+  const low = edge?.status === "estimated" ? bps(edge.low_bps) : null;
+  const high = edge?.status === "estimated" ? bps(edge.high_bps) : null;
+  const advantage = comparison?.status === "estimated" ? bps(comparison.advantage_bps) : null;
+  return <>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+      <strong className="min-w-0 break-all font-tm-mono">{review.ticker}</strong>
+      <span className="text-xs text-tm-muted">{t(locale, `sim.bot.ticker_review.${review.role}`)}</span>
+    </div>
+    <p>{t(locale, tickerReasonKey(review.reason))}</p>
+    {modelReason?.trim() ? <p className="[overflow-wrap:anywhere] text-xs text-tm-fg-2">{t(locale, "sim.bot.ticker_review.model_reason")} · {modelReason}</p> : null}
+    {edge ? <p className="flex flex-wrap gap-x-3 text-xs text-tm-muted">
+      <span>{edge.status === "insufficient" ? t(locale, "sim.bot.ticker_review.edge_insufficient") : <>{t(locale, "sim.bot.ticker_review.edge")} <span className="font-tm-mono">{net ?? "—"}</span></>}</span>
+      {low !== null && high !== null ? <span>{t(locale, "sim.bot.ticker_review.range")} <span className="font-tm-mono">[{low}, {high}]</span></span> : null}
+      <span>{t(locale, "sim.bot.ticker_review.samples").replace("{n}", String(edge.n))}</span>
+    </p> : null}
+    {comparison ? <p className="[overflow-wrap:anywhere] text-xs text-tm-muted">
+      {t(locale, comparison.status === "insufficient" ? "sim.bot.ticker_review.comparison_insufficient" : "sim.bot.ticker_review.comparison").replace("{ticker}", comparison.candidate)}
+      {comparison.status === "estimated" ? <> <span className="font-tm-mono">{advantage ?? "—"}</span></> : null}
+    </p> : null}
+  </>;
+}
+
+export function PaperBotRunReviews({ rows, locale, page, onChange }: {
+  readonly rows: readonly RecordedRunReview[]; readonly locale: Locale; readonly page: number; readonly onChange: (page: number) => void;
+}) {
+  if (!rows.length) return <p className="text-sm text-tm-muted">{t(locale,"sim.bot.review_missing")}</p>;
+  const shownPage = Math.min(page, Math.ceil(rows.length / BOT_PAGE_SIZE));
+  return <section>
+    <ul className="divide-y divide-tm-rule">
+      {rows.slice((shownPage - 1) * BOT_PAGE_SIZE, shownPage * BOT_PAGE_SIZE).map(({ ticker, review, receipt, note }) => <li key={ticker} className="space-y-1 py-3 text-sm leading-5">
+        {review ? <TickerReviewResult review={review} locale={locale} /> : <p><strong>{ticker}</strong> · {holdingReviewLabel(locale, receipt)}</p>}
+        {(["note", "thesis", "invalidation", "review_after"] as const).map(field => {
+          const value = note?.[field];
+          if (typeof value !== "string" || (field === "note" && value === review?.model_reason)) return null;
+          const label = field === "note" ? review ? t(locale, "sim.bot.ticker_review.model_reason") : "" : t(locale, `sim.bot.position_${field}`);
+          return <p key={field} className="[overflow-wrap:anywhere] text-tm-muted">{label ? `${label} · ` : ""}{value}</p>;
+        })}
+      </li>)}
+    </ul>
+    {rows.length > BOT_PAGE_SIZE ? <PaperBotPagination page={shownPage} total={rows.length} loading={false} onChange={onChange} /> : null}
+  </section>;
+}
+
 export function PaperBotRunDrawer({ userId, run, open, onClose, loading, error, onRetry }: { readonly userId: string; readonly run: PaperBotRun | null; readonly open?: boolean; readonly onClose: () => void; readonly loading?: boolean; readonly error?: unknown; readonly onRetry?: () => void }) {
   const { locale } = useLocale();
   const { timeZone } = useTimezonePreference();
@@ -250,14 +334,12 @@ export function PaperBotRunDrawer({ userId, run, open, onClose, loading, error, 
   const diagnostics=botRecord(run?.result?.diagnostics);
   const timings=botRecord(diagnostics?.stage_timings_ms ?? diagnostics?.stage_timings);
   const stages=Array.isArray(diagnostics?.stages) ? diagnostics.stages.map(botRecord).filter((stage): stage is Record<string,unknown>=>stage !== null) : [];
-  const notes=Array.isArray(decision?.position_notes) ? decision.position_notes.map(botRecord).filter((note): note is Record<string,unknown>=>note!==null && typeof note.ticker === "string") : [];
-  const receipts = run?.result?.holding_reviews ?? {};
-  const reviewTickers = [...new Set([...Object.keys(receipts), ...notes.map(n=>String(n.ticker))])];
+  const reviews = recordedRunReviews(run);
   return <TmDrawer open={open ?? !!run} onClose={onClose} closeLabel={t(locale,"sim.bot.close")} title={t(locale,"sim.bot.decision")} width="xl">
     {!run ? <PaperBotState loading={loading} error={error} onRetry={onRetry} /> : <div className="space-y-5 text-sm leading-6 text-tm-fg">
       {loading ? <p role="status" className="text-xs text-tm-muted">{t(locale,"sim.bot.refreshing_details")}</p> : error ? <div><p className="text-xs text-tm-warn">{t(locale,"sim.bot.details_stale")}</p><PaperBotState error={error} onRetry={onRetry} /></div> : null}
       <div className="flex flex-wrap gap-3 font-tm-mono text-xs text-tm-muted"><span>{botOutcomeLabel(locale,run)}{run.status === "queued" || run.status === "running" ? ` · ${botStageLabel(locale,run)}` : ""}</span><span>{botTriggerLabel(locale,run.trigger)}</span><span>{botModelLabel(run.provider,run.model)}</span></div>
-      <SegmentedTabs active={tab} onChange={setTab} ariaLabel={t(locale,"sim.bot.details")} items={[{key:"overview",label:t(locale,"sim.bot.run_overview")},{key:"actions",label:`${t(locale,"sim.bot.actions")} (${recordedBotActions(run).length})`},{key:"reviews",label:`${t(locale,"sim.bot.holding_review")} (${reviewTickers.length})`},{key:"evidence",label:t(locale,"sim.bot.run_diagnostics")}]} />
+      <SegmentedTabs active={tab} onChange={setTab} ariaLabel={t(locale,"sim.bot.details")} items={[{key:"overview",label:t(locale,"sim.bot.run_overview")},{key:"actions",label:`${t(locale,"sim.bot.actions")} (${recordedBotActions(run).length})`},{key:"reviews",label:`${t(locale,run.result?.ticker_reviews?.length ? "sim.bot.ticker_review.title" : "sim.bot.holding_review")} (${reviews.length})`},{key:"evidence",label:t(locale,"sim.bot.run_diagnostics")}]} />
       {tab === "overview" ? <>
       <PaperBotExecutionSummary run={run} />
       <PaperBotDecisionSummary run={run} timeZone={timeZone} />
@@ -265,12 +347,7 @@ export function PaperBotRunDrawer({ userId, run, open, onClose, loading, error, 
       <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 font-tm-mono text-xs"><dt>{t(locale,"sim.bot.started")}</dt><dd>{run.started_at ? `${botZonedTime(run.started_at,locale,timeZone)}` : "—"}</dd><dt>{t(locale,"sim.bot.finished")}</dt><dd>{run.finished_at ? `${botZonedTime(run.finished_at,locale,timeZone)}` : "—"}</dd><dt>{t(locale,"sim.bot.tokens")}</dt><dd>{run.prompt_tokens == null && run.completion_tokens == null ? t(locale,"sim.bot.tokens_unknown") : `${run.prompt_tokens ?? "—"} / ${run.completion_tokens ?? "—"} tokens`}</dd></dl>
       </> : null}
       {tab === "actions" ? <><PaperBotActions run={run} page={actionPage} />{recordedBotActions(run).length ? <PaperBotPagination page={actionPage} total={recordedBotActions(run).length} loading={false} onChange={setActionPage} /> : <PaperBotOutcome run={run} />}</> : null}
-      {tab === "reviews" ? reviewTickers.length ? <section><ul className="divide-y divide-tm-rule">{reviewTickers.slice((reviewPage-1)*5,reviewPage*5).map(ticker=>{
-        const note=notes.find(n=>n.ticker===ticker);
-        return <li key={ticker} className="space-y-1 py-3 text-sm"><strong>{ticker}</strong> · {holdingReviewLabel(locale,receipts[ticker])}
-          {(["note","thesis","invalidation","review_after"] as const).map(field=>typeof note?.[field]==="string" ? <p key={field} className="break-words text-tm-muted">{field==="note"?"":t(locale,`sim.bot.position_${field}`)+" · "}{String(note[field])}</p>:null)}
-        </li>;
-      })}</ul><PaperBotPagination page={reviewPage} total={reviewTickers.length} loading={false} onChange={setReviewPage} /></section> : <p className="text-sm text-tm-muted">{t(locale,"sim.bot.review_missing")}</p> : null}
+      {tab === "reviews" ? <PaperBotRunReviews rows={reviews} locale={locale} page={reviewPage} onChange={setReviewPage} /> : null}
       {tab === "evidence" ? <>
       <RunEventEvidence userId={userId} accountId={run.account_id} runId={run.id}/>
       <PaperBotOutputEvidence value={diagnostics?.model_output} />

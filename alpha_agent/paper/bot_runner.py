@@ -7,15 +7,35 @@ from datetime import UTC, datetime
 
 from alpha_agent.api.byok import _build_byok_client
 from alpha_agent.auth.crypto_box import decrypt
+from alpha_agent.llm.base import llm_retries_disabled
 from alpha_agent.paper import bot_store as store
 from alpha_agent.paper.bot_context import build_context, execution_context
 from alpha_agent.paper.bot_execution import settle_orders, submit_targets
-from alpha_agent.paper.bot_models import BotConfig, BotDecision, DecisionParseError, TacticalBotDecision, parse_decision
+from alpha_agent.paper.bot_models import (
+    BotConfig, BotDecision, DecisionParseError, TacticalBotDecision, model_output_metadata, parse_model_decision,
+)
 from alpha_agent.paper.bot_policy import MODEL_TIMEOUT_SECONDS, model_budget
-from alpha_agent.paper.bot_prompt import PROMPT_VERSION, SYSTEM as SYSTEM, TACTICAL_PROMPT_VERSION, build_decision_messages
+from alpha_agent.paper.bot_prompt import (
+    PROMPT_VERSION, SYSTEM as SYSTEM, TACTICAL_PROMPT_VERSION, build_decision_messages,
+    decision_output_token_limit, decision_reasoning_effort,
+)
 from alpha_agent.paper.bot_tactical import fault_reviews, persist_tactical_result, review_tactical
 from alpha_agent.paper.market_clock import market_session
 from alpha_agent.paper.holding_research import review_receipts
+
+
+async def request_model_decision(client, config, context, *, llm_calls):
+    """One model request; no credential lookup, database access or order handling."""
+    tactical = bool(context.get('tactical'))
+    retry_flag = llm_retries_disabled.set(True) if tactical else None
+    try:
+        return await asyncio.wait_for(client.chat(
+            build_decision_messages(config, context, llm_calls=llm_calls),
+            temperature=0.3, max_tokens=decision_output_token_limit(tactical=tactical)),
+            timeout=MODEL_TIMEOUT_SECONDS)
+    finally:
+        if retry_flag is not None:
+            llm_retries_disabled.reset(retry_flag)
 
 
 async def model_decision(pool, run, context, config):
@@ -28,12 +48,12 @@ async def model_decision(pool, run, context, config):
     if not master:
         raise ValueError('服务器尚未配置 BYOK 解密密钥')
     key = decrypt(cred['ciphertext'], cred['nonce'], master.encode())
-    client = _build_byok_client(config.provider, key, cred['base_url'], config.model)
+    effort = decision_reasoning_effort(config, cred['base_url'], tactical=bool(context.get('tactical')))
+    options = {'reasoning_effort': effort} if effort else {}
+    client = _build_byok_client(config.provider, key, cred['base_url'], config.model, **options)
     del key
     try:
-        response = await asyncio.wait_for(client.chat(
-            build_decision_messages(config, context, llm_calls=run['llm_calls']),
-            temperature=0.3, max_tokens=4096), timeout=MODEL_TIMEOUT_SECONDS)
+        response = await request_model_decision(client, config, context, llm_calls=run['llm_calls'])
     finally:
         close = getattr(client, 'close', None)
         if close:
@@ -110,24 +130,20 @@ async def step(pool, run_id=None):
                     return {'processed': True, 'active': True, 'stage': 'lease_lost'}
                 # Provider completion is not proof that the JSON is complete.
                 # Keep metadata, not raw output or validation input values.
-                finish_reason = getattr(response, 'finish_reason', None)
-                output = {'finish_reason': finish_reason if finish_reason in
-                          {'end_turn', 'stop', 'length', 'max_tokens', 'tool_calls', 'stop_sequence', 'content_filter'} else 'unknown',
-                          'completion_tokens': response.completion_tokens, 'token_limit': 4096,
-                          'at_token_limit': response.completion_tokens >= 4096}
-                if finish_reason in {'length', 'max_tokens'}:
-                    await store.diagnose(pool, run, {'model_output': {**output, 'parse_status': 'truncated'}})
-                    await store.finish(pool, run, 'failed', summary='模型输出达到长度上限，决策不完整；未提交订单，也未自动重试。',
-                                       error='output_truncated', result=with_fault_reviews(context, 'output_truncated'))
-                    return await current_state(pool, run)
+                token_limit = decision_output_token_limit(tactical=tactical)
+                output = model_output_metadata(response, token_limit=token_limit)
                 try:
-                    if tactical and finish_reason in {'tool_calls', 'content_filter'}:
-                        raise DecisionParseError('provider_output_incomplete')
-                    decision = parse_decision(response.content, str(run['id']), tactical=tactical)
+                    decision = parse_model_decision(response, str(run['id']), token_limit=token_limit, tactical=tactical)
                 except DecisionParseError as exc:
                     await store.diagnose(pool, run, {'model_output': {**output, 'parse_status': exc.kind, 'fields': exc.fields}})
-                    await store.finish(pool, run, 'failed', summary='模型返回的决策不符合动作／证据契约；未提交订单。', error='invalid_output',
-                                       result=with_fault_reviews(context, 'invalid_output'))
+                    if exc.kind == 'truncated':
+                        error = 'output_truncated'
+                        summary = '模型输出达到长度上限，决策不完整；未提交订单，也未自动重试。'
+                    else:
+                        error = 'invalid_output'
+                        summary = '模型返回的决策不符合动作／证据契约；未提交订单。'
+                    await store.finish(pool, run, 'failed', summary=summary, error=error,
+                                       result=with_fault_reviews(context, error))
                     return await current_state(pool, run)
                 await store.diagnose(pool, run, {'model_output': {**output, 'parse_status': 'valid'}})
                 renewals = []
@@ -169,6 +185,8 @@ async def step(pool, run_id=None):
                             'configured_round_trip_slippage_bps', 'historical_net_5_session_edge',
                             'historical_edge_status',
                         )}
+                        if 'comparisons' in context['tactical']:
+                            result['tactical']['comparisons'] = context['tactical']['comparisons']
                         next_stage = 'executing' if decision.decision == 'rebalance' else 'valuing'
                         if next_stage == 'valuing':
                             result['final_status'] = 'no_trade'
