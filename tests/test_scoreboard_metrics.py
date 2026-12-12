@@ -7,8 +7,8 @@ hand-computed example so the expected value can be verified by inspection.
   - turnover computation (one-sided name overlap)
   - cost-net cumulative return formula
   - OLS beta/alpha  (hand-verified 3-point case)
-  - Newey-West t-stat (simple i.i.d. case collapses to standard t-test)
-  - IC t-stat via _newey_west_se (same HAC path)
+  - No alpha t-stat for the retrospective scoreboard
+  - IC t-stat standard-error helper (i.i.d. case and autocorrelation)
   - _nw_lag formula
 """
 
@@ -139,6 +139,7 @@ class TestOLSBetaAlpha:
         beta, alpha_ann, alpha_t = _ols_alpha_beta(y, x)
         assert beta == pytest.approx(1.0, abs=1e-6)
         assert alpha_ann == pytest.approx(daily_alpha * 252.0, rel=1e-4)
+        assert math.isnan(alpha_t)  # A near-perfect fit is not significance.
 
     def test_short_series_returns_nan(self):
         """n < 3 should return (nan, nan, nan)."""

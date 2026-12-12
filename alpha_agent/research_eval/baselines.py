@@ -8,11 +8,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
-from math import ceil, floor, isfinite, isnan
+from math import ceil, floor, isfinite, isnan, sqrt
 from pathlib import Path
+from statistics import fmean
 from typing import Mapping, Sequence
 
-from .metrics import calendar_dates, numbers
+from .metrics import annualized_vol, calendar_dates, max_drawdown, numbers
 from .protocol import PROTOCOL, DateRange, FrozenProtocol
 
 
@@ -264,16 +265,120 @@ def replay_baseline(
     )
 
 
+def _observed_nav_risk(initial: float, nav: Sequence[float]) -> dict:
+    # No synthetic first daily return. Pre-cost day 0 is the drawdown origin.
+    returns = [after / before - 1 for before, after in zip(nav, nav[1:])]
+    daily_vol = annualized_vol(returns, periods=1)
+    return {
+        "daily_return_count": len(returns),
+        "max_drawdown": max_drawdown((initial, *nav)),
+        "daily_vol": daily_vol,
+        "annualized_vol": daily_vol * sqrt(252) if daily_vol is not None else None,
+        "annualized_sharpe_zero_rf": fmean(returns) / daily_vol * sqrt(252) if daily_vol else None,
+    }
+
+
+def _matched_spy(result: BaselineResult, closes: Mapping[date, float] | None) -> dict:
+    """One buy at the arm's first filled buy close, with no missing-price fills."""
+    days = tuple(result.nav)
+    entry = next((t.date for t in result.trades if t.side == "buy" and t.qty > 0), None)
+    initial = result.initial_capital
+    receipt = {
+        "entry_date": entry.isoformat() if entry else None,
+        "initial_capital": initial,
+        "fee_bps": result.fee_bps,
+        "slippage_bps": result.slippage_bps,
+        "final_nav": None,
+        "total_return": None,
+        "observed_risk": None,
+    }
+    if entry is None:
+        return {**receipt, "status": "unavailable", "reason": "arm_has_no_filled_buy"}
+    if closes is None:
+        return {**receipt, "status": "unavailable", "reason": "unavailable_aligned_spy_closes"}
+
+    def close(day):
+        price = closes.get(day)
+        return price if price is not None and isfinite(price) and price > 0 else None
+
+    unusable = [day for day in days if day >= entry and close(day) is None]
+    entry_close, end_close = close(entry), close(days[-1])
+    receipt.update({
+        "entry_close": entry_close,
+        "end_close": end_close,
+        "unusable_close_sessions_since_entry": len(unusable),
+        "first_unusable_close_date": unusable[0].isoformat() if unusable else None,
+        "last_unusable_close_date": unusable[-1].isoformat() if unusable else None,
+    })
+    if entry_close is None:
+        return {**receipt, "status": "unavailable", "reason": "missing_or_invalid_spy_entry_close"}
+
+    fee, slip = result.fee_bps / 10000, result.slippage_bps / 10000
+    buy_rate = fee + slip + fee * slip
+    shares = floor(initial / (entry_close * (1 + buy_rate)))
+    if not shares:
+        return {**receipt, "status": "unavailable", "reason": "no_affordable_whole_spy_share"}
+    notional = shares * entry_close
+    cost = notional * buy_rate
+    cash = max(0.0, initial - notional - cost)
+    final = cash + shares * end_close if end_close is not None else None
+    receipt.update({
+        "shares": shares,
+        "total_cost": cost,
+        "ending_cash": cash,
+        "final_nav": final,
+        "total_return": final / initial - 1 if final is not None else None,
+    })
+    if unusable:
+        return {**receipt, "status": "incomplete_price_path", "reason": "missing_or_invalid_spy_close"}
+
+    nav = [initial if day < entry else cash + shares * closes[day] for day in days]
+    return {**receipt, "status": "observed", "observed_risk": _observed_nav_risk(initial, nav)}
+
+
+def _stale_exposure(result: BaselineResult, days, tickers, closes) -> dict:
+    """Size the marks at risk without filling a quote, restating NAV or inventing a haircut."""
+    last = {}
+    counts = {}
+    peak = ending = 0.0
+    peak_date = None
+    terminal = {}
+    for day, row in zip(days, closes, strict=True):
+        if day not in result.nav:
+            continue
+        carried = {}
+        for symbol, value in zip(tickers, row, strict=True):
+            if not isnan(value):
+                last[symbol] = (day, float(value))
+            elif symbol in result.holdings[day]:
+                # Held shares can only enter via a priced fill inside the block.
+                last_day, price = last[symbol]
+                carried[symbol] = {"last_session": last_day.isoformat(),
+                                   "carried_value": result.holdings[day][symbol] * price}
+                counts[symbol] = counts.get(symbol, 0) + 1
+        terminal = carried
+        ending = sum(item["carried_value"] for item in carried.values())
+        weight = ending / result.nav[day] if result.nav[day] > 0 else 0.0
+        if weight > peak:
+            peak, peak_date = weight, day.isoformat()
+    return {"peak_fraction_of_nav": peak, "peak_date": peak_date,
+            "end_carried_value": ending, "end_marks": terminal,
+            "stale_sessions_by_ticker": dict(sorted(counts.items()))}
+
+
 def run_historical_diagnostic(panel_path: str | Path | None = None) -> dict:
     """Load the local v3 bundle and replay the frozen historical block only.
 
     The existing cached loader has no path argument. An explicit local path
     temporarily overrides its price-path constant and bypasses its cache;
     neither the constant nor the cache is changed after this call. Missing
-    PIT membership/required fields are reported, never fabricated.
+    PIT membership/required fields are reported, never fabricated. Baseline
+    risk describes the replay's recorded NAV, including explicitly stale marks;
+    the SPY comparator requires observed closes and never fills gaps.
     """
     from unittest.mock import patch
 
+    from alpha_agent.core.exceptions import DataIntegrityError
     from alpha_agent.data import membership
     from alpha_agent.factor_engine import factor_backtest
 
@@ -286,13 +391,26 @@ def run_historical_diagnostic(panel_path: str | Path | None = None) -> dict:
         "price_basis": "adjusted_research_units",
         "entry": "first_in_window_month_end_d1_close",
         "buy_shortfall_priority": "reduce_ticker_ascending",
+        "risk_basis": {
+            "drawdown_origin": "initial_pre_cost_capital",
+            "returns": "simple_close_to_close_net_nav_including_cash_wait",
+            "volatility": "sample_standard_deviation",
+            "annualization_sessions": 252,
+            "sharpe_risk_free_rate": 0.0,
+            "stale_marks": "baseline_metrics_describe_last_mark_carry_not_fresh_price_risk",
+        },
+        "matched_spy_basis": "cash_until_arm_first_filled_buy_then_whole_share_buy_and_hold_no_liquidation",
     }
     path = Path(panel_path) if panel_path is not None else factor_backtest.PARQUET_V3_PATH
     if not path.is_file():
         return {**base, "status": "unavailable", "reason": f"price bundle missing: {path}"}
     # Do not silently select v2/v1, or reuse a panel cached under another path.
-    with patch.object(factor_backtest, "PARQUET_PATH", path):
-        panel = factor_backtest._load_panel.__wrapped__()
+    try:
+        with patch.object(factor_backtest, "PARQUET_PATH", path):
+            panel = factor_backtest._load_panel.__wrapped__()
+    except (DataIntegrityError, ValueError) as exc:
+        return {**base, "status": "unavailable", "reason": "local price panel rejected",
+                "detail": str(exc)[:200]}
     missing = [field for field in ("dates", "tickers", "close", "is_member")
                if getattr(panel, field, None) is None]
     if missing:
@@ -304,29 +422,75 @@ def run_historical_diagnostic(panel_path: str | Path | None = None) -> dict:
     calendar = xcals.get_calendar("XNYS", start=window.start.isoformat(), end=window.end.isoformat())
     expected = tuple(session.date() for session in calendar.sessions_in_range(window.start, window.end))
     actual = tuple(day for day in days if window.start <= day <= window.end)
-    if actual != expected:
-        return {**base, "status": "unavailable", "reason": "incomplete historical session calendar"}
+    calendar_complete = bool(expected) and actual == expected
+    observed_dates = set(actual)
+    absent = [day for day in expected if day not in observed_dates]
+    calendar_receipt = {
+        "status": "complete" if calendar_complete else "incomplete",
+        "expected_sessions": len(expected),
+        "observed_sessions": len(actual),
+        "missing_sessions": len(absent),
+        "first_missing_session": absent[0].isoformat() if absent else None,
+        "last_missing_session": absent[-1].isoformat() if absent else None,
+        "first_expected_session_observed": bool(expected) and expected[0] in observed_dates,
+        "last_expected_session_observed": bool(expected) and expected[-1] in observed_dates,
+    }
+    if not calendar_complete:
+        return {**base, "status": "unavailable", "calendar": calendar_receipt,
+                "reason": "incomplete historical session calendar"}
+    # The existing loader keeps SPY outside the stock universe but its named
+    # benchmark is the sorted, unfilled parquet close on exactly panel.dates.
+    spy = (getattr(panel, "benchmark_alts", None) or {}).get("SPY")
+    spy_closes = (dict(zip(days, spy, strict=True))
+                  if spy is not None and len(spy) == len(days) else None)
     summaries = {}
     for arm in ARMS:
         result = replay_baseline(arm, days, panel.tickers, panel.close, panel.is_member, window=window)
         final = result.nav[actual[-1]]
+        total_return = final / result.initial_capital - 1
+        stale = [day for day, count in result.stale_counts.items() if count]
+        unfilled = sum(t.reason == "missing_price" for t in result.trades)
+        if stale:
+            evidence = "stale_held_marks"
+        elif unfilled:
+            evidence = "missing_execution_prices"
+        else:
+            evidence = "no_stale_held_marks_or_missing_execution_prices"
+        matched_spy = _matched_spy(result, spy_closes)
+        comparison = None
+        if not stale and not unfilled and matched_spy["status"] == "observed":
+            spy_return = matched_spy["total_return"]
+            comparison = {
+                "return_difference": total_return - spy_return,
+                "relative_wealth_return": final / matched_spy["final_nav"] - 1,
+            }
         summaries[arm] = {
             "initial_capital": result.initial_capital,
             "final_nav": final,
-            "total_return": final / result.initial_capital - 1,
+            "total_return": total_return,
             "total_cost": result.total_costs,
             "rebalance_count": len(result.rebalances),
+            "observed_risk": _observed_nav_risk(result.initial_capital, tuple(result.nav.values())),
+            "price_evidence_status": evidence,
             "stale_stock_days": sum(result.stale_counts.values()),
-            "stale_days": sum(count > 0 for count in result.stale_counts.values()),
+            "stale_days": len(stale),
+            "stale_exposure": _stale_exposure(result, days, panel.tickers, panel.close),
+            "first_stale_date": stale[0].isoformat() if stale else None,
+            "last_stale_date": stale[-1].isoformat() if stale else None,
             "max_stale_names": max(result.stale_counts.values()),
+            "ending_stale_names": result.stale_counts[actual[-1]],
             "missing_price_cells": sum(result.missing_counts.values()),
-            "missing_price_unfilled_orders": sum(t.reason == "missing_price" for t in result.trades),
+            "opening_missing_price_cells": result.missing_counts[actual[0]],
+            "ending_missing_price_cells": result.missing_counts[actual[-1]],
+            "missing_price_unfilled_orders": unfilled,
             "gross_turnover_sum": sum(result.turnover.values()),
             "ending_cash": result.cash[actual[-1]],
             "ending_positions": len(result.holdings[actual[-1]]),
+            "matched_spy": matched_spy,
+            "matched_spy_comparison": comparison,
         }
     return {
-        **base, "status": "complete", "sessions": len(actual),
+        **base, "status": "replayed", "calendar": calendar_receipt, "sessions": len(actual),
         "warmup_sessions": sum(day < window.start for day in days),
         "price_sha256": sha256(path.read_bytes()).hexdigest(),
         "membership_sha256": sha256(membership._DEFAULT_CSV.read_bytes()).hexdigest(),

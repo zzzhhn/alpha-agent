@@ -6,9 +6,9 @@ a composite built from weeks-to-months signals: any daily cross-sectional factor
 tops out near coin-flip there. The claim a factor framework actually makes is
 CROSS-SECTIONAL: the names it ranks top should, as a BASKET, outperform the
 universe average (and the names it ranks bottom should underperform). This module
-reconstructs, for each of the trailing N trading days, the top-K / bottom-K
-baskets by the composite as stored THAT day (fast∪slow, no lookahead) and scores
-their next-day forward returns against two baselines:
+reconstructs the top-K / bottom-K baskets from mutable fast/slow signal rows
+before checking next-session returns. This retrospective diagnostic does not
+establish when a signal was published or simulate its execution:
 
   - market   = equal-weight universe-average return (beat the market, not zero);
   - base_rate = fraction of positive stock-days. It is retained in the
@@ -16,13 +16,11 @@ their next-day forward returns against two baselines:
     rendered by the picks UI.
 
 2026-07-12 additions (display-only — does NOT change ranking/selection logic):
-  - SPY benchmark: compound SPY over the same dates for a second reference line.
+  - SPY benchmark: compound over the same intervals, or omit the comparison.
   - Turnover accounting: mean daily one-sided name-overlap turnover for the long
     basket; cost-adjusted net return with a configurable cost_bps (default 10bps
     one-way); break-even cost in bps (cost at which net = SPY return).
-  - OLS alpha/beta vs SPY: regress daily long returns on daily SPY returns using
-    numpy.linalg.lstsq; alpha t-stat uses Newey-West (HAC) standard errors with
-    lag = floor(4*(n/100)^(2/9)).
+  - Descriptive OLS alpha/beta vs SPY; no alpha significance statistic.
 
 Overlap note: consecutive daily baskets share names, so day returns are not
 independent samples; the cumulative numbers are descriptive, not a t-stat.
@@ -33,12 +31,14 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from alpha_agent.market_session import next_xnys_session
+from alpha_agent.backtest.basket_execution import CloseLeg, MatchedExecution, matched_execution
+from alpha_agent.data.security_identity import valid_research_symbol
+from alpha_agent.market_session import _xnys_calendar, latest_completed_xnys_session, next_xnys_session
 
 
 # ---------------------------------------------------------------------------
@@ -46,14 +46,10 @@ from alpha_agent.market_session import next_xnys_session
 # ---------------------------------------------------------------------------
 
 def _newey_west_se(residuals: np.ndarray, x_demeaned: np.ndarray, lag: int) -> float:
-    """HAC standard error for the mean (or OLS coefficient) via Newey-West.
+    """Scalar HAC standard error for a sample mean, not an OLS covariance.
 
-    For testing mean IC significance: residuals = ic_t - mean_ic,
-    x_demeaned = array of ones (intercept only).
-    For OLS alpha: residuals = e_t, x_demeaned = [1, spy_t] demeaned column.
-
-    Returns the HAC standard error scalar. Falls back to classical OLS SE
-    if the Newey-West sandwich is degenerate.
+    Retained for historical analyses. Do not infer significance for overlapping
+    or gappy horizons using an intercept and a generic lag.
     """
     n = len(residuals)
     if n < 2:
@@ -76,35 +72,27 @@ def _nw_lag(n: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# OLS beta/alpha with HAC t-stat
+# Descriptive OLS beta/alpha
 # ---------------------------------------------------------------------------
 
 def _ols_alpha_beta(y: np.ndarray, x: np.ndarray) -> tuple[float, float, float]:
     """Regress y on x (both 1-D, same length n ≥ 3).
 
-    Returns (beta, annualized_alpha, alpha_t_stat).
-    alpha_t_stat uses Newey-West SE. Returns (nan, nan, nan) on failure.
+    Returns (beta, annualized_alpha, unavailable_t_stat). These short, possibly
+    noncontiguous diagnostic samples do not support the former alpha t-stat.
     """
     n = len(y)
     if n < 3:
         return float("nan"), float("nan"), float("nan")
     X = np.column_stack([np.ones(n), x])
     try:
-        coeffs, _, _, _ = np.linalg.lstsq(X, y, rcond=None)
+        coeffs, _, rank, _ = np.linalg.lstsq(X, y, rcond=None)
     except np.linalg.LinAlgError:
         return float("nan"), float("nan"), float("nan")
+    if rank < 2 or not np.isfinite(coeffs).all():
+        return float("nan"), float("nan"), float("nan")
     alpha_daily, beta = float(coeffs[0]), float(coeffs[1])
-    alpha_ann = alpha_daily * 252.0
-    residuals = y - X @ coeffs
-    lag = _nw_lag(n)
-    nw_se = _newey_west_se(residuals, X[:, 0], lag)  # SE for intercept
-    # For the intercept SE we use the scalar HAC variance of the residuals
-    # divided by sqrt(n): this is the standard OLS-HAC formula for the
-    # constant term when X includes only a constant + one regressor with
-    # well-behaved variance.
-    alpha_se = nw_se  # already divided by sqrt(n) inside _newey_west_se
-    alpha_t = (alpha_daily / alpha_se) if alpha_se > 0 else float("nan")
-    return beta, alpha_ann, alpha_t
+    return beta, alpha_daily * 252.0, float("nan")
 
 
 # ---------------------------------------------------------------------------
@@ -112,12 +100,25 @@ def _ols_alpha_beta(y: np.ndarray, x: np.ndarray) -> tuple[float, float, float]:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
+class RetrospectiveCoverage:
+    selected_dates: tuple[date, ...]
+    evaluated_dates: tuple[date, ...]
+    tied_boundary_dates: tuple[date, ...]
+    insufficient_breadth_days: int
+    missing_tail_days: int
+    scored_stock_days: int
+    known_stock_days: int
+    matched_universe_days: int
+    matched_spy_days: int
+
+
+@dataclass(frozen=True)
 class Scoreboard:
     days: int                 # trading days actually evaluated
     top_n: int
     long_cum: float           # gross cumulative return of the daily top-K basket
     short_cum: float          # cumulative return of the daily bottom-K basket
-    market_cum: float         # equal-weight universe average, same days
+    market_cum: float | None  # exact equal-weight universe, if complete on the same days
     spread_cum: float         # long minus short, compounded daily
     long_hit_rate: float | None   # fraction of long-basket stock-days that rose
     short_hit_rate: float | None  # fraction of short-basket stock-days that fell
@@ -130,136 +131,171 @@ class Scoreboard:
     breakeven_cost_bps: float | None  # cost at which long_net_cum == spy_cum
     beta: float | None            # OLS beta of daily long returns on SPY
     alpha_ann: float | None       # OLS annualized alpha (intercept × 252)
-    alpha_t: float | None         # Newey-West t-stat of the alpha
+    alpha_t: float | None         # compatibility field; no valid statistic for this diagnostic
+    coverage: RetrospectiveCoverage | None = None
+
+
+def _close_return(start: float | None, end: float | None) -> float | None:
+    if (start is None or end is None or not math.isfinite(start)
+            or not math.isfinite(end) or start <= 0 or end < 0):
+        return None
+    change = end / start - 1.0
+    return change if math.isfinite(change) else None
+
+
+def _price_map(rows: Sequence[Mapping[str, Any]]) -> dict[tuple[str, date], float | None]:
+    prices: dict[tuple[str, date], float | None] = {}
+    for row in rows:
+        key = (row["ticker"], row["date"])
+        price = float(row["close"]) if row["close"] is not None else None
+        # The table has a unique key. Conflicting injected receipts must not
+        # silently choose one vintage according to arbitrary input ordering.
+        prices[key] = None if key in prices and prices[key] != price else price
+    return prices
 
 
 async def compute_picks_scoreboard(
-    pool, *, top_n: int = 10, days: int = 21, cost_bps: float = 10.0
+    pool, *, top_n: int = 10, days: int = 21, cost_bps: float = 10.0,
+    as_of: datetime | None = None,
 ) -> Scoreboard | None:
     """Retrospective: reconstruct daily top/bottom baskets from stored signals.
 
     Returns None when there is not enough realized history (fewer than 3
-    evaluated days). One SQL pass: per (date) the composite ranking as stored
-    that day (fast preferred over slow per ticker+date), joined to realized
-    next-day returns. SPY daily returns are read from the same daily_prices
-    table (ticker = 'SPY').
+    evaluated days). The window is the most recent ``days`` market dates with
+    stored signal rows and a completed next XNYS session, regardless of price
+    availability. Freeze the ranked universe and tails from stored scores
+    (fast preferred over slow); missing labels never substitute other names or
+    earlier dates. A missing tail price excludes the whole interval. A matched
+    universe or SPY return requires complete exact closes on every evaluated
+    interval. The remaining sparse intervals are not a portfolio NAV path.
 
     cost_bps: one-way transaction cost in basis points (default 10 bps = 0.0010).
     """
+    if top_n < 1 or days < 1 or not math.isfinite(cost_bps) or not 0 <= cost_bps < 10000:
+        raise ValueError("invalid basket size, window or cost")
+    closed = latest_completed_xnys_session(as_of)
+    calendar = _xnys_calendar()
+    sessions = list(calendar.sessions_in_range(calendar.first_session, closed).date)
+    next_sessions = dict(zip(sessions, sessions[1:]))
+    if not next_sessions:
+        return None
     rows = await pool.fetch(
         """
-        WITH px AS (
-            SELECT ticker, date, close,
-                   LEAD(close) OVER (PARTITION BY ticker ORDER BY date) AS next_close
-            FROM daily_prices
+        WITH recent_dates AS (
+            SELECT date FROM (
+                SELECT date FROM daily_signals_fast WHERE date = ANY($1::date[])
+                UNION
+                SELECT date FROM daily_signals_slow WHERE date = ANY($1::date[])
+            ) signal_dates
+            ORDER BY date DESC LIMIT $2
         ),
         preds AS (
             SELECT DISTINCT ON (ticker, date) ticker, date, score
             FROM (
-                SELECT ticker, date, composite AS score, 1 AS pri, fetched_at
-                FROM daily_signals_fast
-                WHERE composite IS NOT NULL AND composite = composite
+                SELECT ticker, date, composite AS score, 1 AS pri
+                FROM daily_signals_fast JOIN recent_dates USING (date)
+                WHERE composite > '-Infinity'::double precision
+                  AND composite < 'Infinity'::double precision
                 UNION ALL
-                SELECT ticker, date, composite_partial AS score, 0 AS pri, fetched_at
-                FROM daily_signals_slow
-                WHERE composite_partial IS NOT NULL
-                  AND composite_partial = composite_partial
+                SELECT ticker, date, composite_partial AS score, 0 AS pri
+                FROM daily_signals_slow JOIN recent_dates USING (date)
+                WHERE composite_partial > '-Infinity'::double precision
+                  AND composite_partial < 'Infinity'::double precision
             ) u
-            ORDER BY ticker, date, pri DESC, fetched_at DESC
-        ),
-        evaluated AS (
-            SELECT p.ticker, p.date, p.score,
-                   (px.next_close / NULLIF(px.close, 0) - 1.0) AS fwd1
-            FROM preds p
-            JOIN px ON px.ticker = p.ticker AND px.date = p.date
-            WHERE px.next_close IS NOT NULL
-        ),
-        recent_dates AS (
-            SELECT DISTINCT date FROM evaluated ORDER BY date DESC LIMIT $1
+            ORDER BY ticker, date, pri DESC
         )
-        SELECT e.date, e.ticker, e.score, e.fwd1,
-               RANK() OVER (PARTITION BY e.date ORDER BY e.score DESC) AS rk_top,
-               RANK() OVER (PARTITION BY e.date ORDER BY e.score ASC)  AS rk_bot,
-               COUNT(*) OVER (PARTITION BY e.date) AS n_names
-        FROM evaluated e
-        JOIN recent_dates rd ON rd.date = e.date
+        SELECT d.date, p.ticker, p.score FROM recent_dates d LEFT JOIN preds p USING (date)
         """,
-        days,
+        list(next_sessions), days,
     )
     if not rows:
         return None
 
-    # Per-date aggregation in Python (few thousand rows).
-    by_date: dict = {}
+    scores: dict[date, dict[str, float]] = {}
+    conflicted_dates: set[date] = set()
     for r in rows:
-        d = r["date"]
-        b = by_date.setdefault(
-            d, {"long": [], "short": [], "all": [], "n_names": int(r["n_names"]),
-                "long_tickers": set(), "short_tickers": set()}
-        )
-        fwd1 = float(r["fwd1"])
-        ticker = r["ticker"]
-        b["all"].append(fwd1)
-        if int(r["rk_top"]) <= top_n:
-            b["long"].append(fwd1)
-            b["long_tickers"].add(ticker)
-        if int(r["rk_bot"]) <= top_n:
-            b["short"].append(fwd1)
+        d, ticker, score = r["date"], r["ticker"], r["score"]
+        if d not in next_sessions:
+            continue
+        members = scores.setdefault(d, {})
+        if ticker is None or score is None or not math.isfinite(score):
+            continue
+        if not valid_research_symbol(ticker, next_sessions[d]):
+            continue
+        if ticker in members and members[ticker] != score:
+            conflicted_dates.add(d)
+        members[ticker] = score
+    selected_dates = sorted(scores)[-days:]
+    if len(selected_dates) < 3:
+        return None
+    ranked = {d: sorted(scores[d], key=lambda ticker: (-scores[d][ticker], ticker)) for d in selected_dates}
+    sufficiently_broad = {d for d in selected_dates if len(ranked[d]) >= top_n * 3 and d not in conflicted_dates}
+    tied_dates = [d for d in selected_dates if d in sufficiently_broad and (
+        scores[d][ranked[d][top_n - 1]] == scores[d][ranked[d][top_n]]
+        or scores[d][ranked[d][-top_n - 1]] == scores[d][ranked[d][-top_n]]
+    )]
 
-    # Fetch SPY daily returns for the relevant dates.
-    spy_dates_set = frozenset(by_date.keys())
-    spy_rows = await pool.fetch(
+    # Fetch only bounded names and dates after membership is fixed. Exact
+    # endpoints prevent bridging a missing session or borrowing another date.
+    price_dates = sorted(set(selected_dates) | {next_sessions[d] for d in selected_dates})
+    tickers = sorted({"SPY"} | {ticker for d in selected_dates for ticker in ranked[d]})
+    price_rows = await pool.fetch(
         """
-        SELECT date, close,
-               LEAD(close) OVER (ORDER BY date) AS next_close
-        FROM daily_prices
-        WHERE ticker = 'SPY'
-        ORDER BY date
+        SELECT ticker, date, close FROM daily_prices
+        WHERE ticker = ANY($1::text[]) AND date = ANY($2::date[])
         """,
+        tickers, price_dates,
     )
-    spy_ret: dict = {}
-    for sr in spy_rows:
-        if sr["date"] in spy_dates_set and sr["next_close"] is not None:
-            spy_ret[sr["date"]] = float(sr["next_close"]) / float(sr["close"]) - 1.0
+    prices = _price_map(price_rows)
 
     long_cum = short_cum = market_cum = spread_cum = spy_cum_prod = 1.0
     long_up = long_total = short_down = short_total = all_up = all_total = 0
-    evaluated_days = 0
 
     # Turnover + cost tracking
     cost_factor = cost_bps / 10000.0
     long_net_prod = 1.0
-    prev_long_tickers: set = set()
+    prev_long_tickers: set[str] = set()
     turnover_sum = 0.0
-    turnover_days = 0
 
     # Daily series for OLS
     daily_long_rets: list[float] = []
     daily_spy_rets: list[float] = []
+    evaluated_dates: list[date] = []
+    known_stock_days = matched_universe_days = 0
 
-    for d in sorted(by_date):
-        b = by_date[d]
-        # A day needs enough breadth for "top-K vs universe" to mean anything.
-        if b["n_names"] < top_n * 3 or not b["long"] or not b["short"]:
+    for d in selected_dates:
+        members, exit_ = ranked[d], next_sessions[d]
+        returns = {ticker: ret for ticker in members if (
+            ret := _close_return(prices.get((ticker, d)), prices.get((ticker, exit_)))
+        ) is not None}
+        known_stock_days += len(returns)
+        if d not in sufficiently_broad:
             continue
-        evaluated_days += 1
-        lr = sum(b["long"]) / len(b["long"])
-        sr = sum(b["short"]) / len(b["short"])
-        mr = sum(b["all"]) / len(b["all"])
+        # Same frozen order for both tails; missing outcomes cannot affect it.
+        long_names, short_names = members[:top_n], members[-top_n:]
+        if any(ticker not in returns for ticker in (*long_names, *short_names)):
+            continue
+        evaluated_dates.append(d)
+        long = [returns[ticker] for ticker in long_names]
+        short = [returns[ticker] for ticker in short_names]
+        lr = sum(long) / top_n
+        sr = sum(short) / top_n
         long_cum *= 1.0 + lr
         short_cum *= 1.0 + sr
-        market_cum *= 1.0 + mr
         spread_cum *= 1.0 + (lr - sr)
-        long_up += sum(1 for x in b["long"] if x > 0)
-        long_total += len(b["long"])
-        short_down += sum(1 for x in b["short"] if x < 0)
-        short_total += len(b["short"])
-        all_up += sum(1 for x in b["all"] if x > 0)
-        all_total += len(b["all"])
+        long_up += sum(1 for x in long if x > 0)
+        long_total += len(long)
+        short_down += sum(1 for x in short if x < 0)
+        short_total += len(short)
+        if len(returns) == len(members):
+            matched_universe_days += 1
+            market_cum *= 1.0 + sum(returns.values()) / len(members)
+            all_up += sum(1 for r in returns.values() if r > 0)
+            all_total += len(members)
 
         # Turnover: one-sided name-overlap vs previous basket
-        cur_long = b["long_tickers"]
-        if prev_long_tickers and top_n > 0:
+        cur_long = set(long_names)
+        if prev_long_tickers:
             overlap = len(cur_long & prev_long_tickers) / top_n
             to_t = 1.0 - overlap
         else:
@@ -267,24 +303,23 @@ async def compute_picks_scoreboard(
             to_t = 1.0
         prev_long_tickers = cur_long
         turnover_sum += to_t
-        turnover_days += 1
 
         # Net return after cost drag
         net_ret = lr - to_t * cost_factor
         long_net_prod *= 1.0 + net_ret
 
-        # SPY for the same date
-        spy_r = spy_ret.get(d)
-        if spy_r is not None:
+        spy_r = _close_return(prices.get(("SPY", d)), prices.get(("SPY", exit_)))
+        if spy_r is not None and spy_r > -1.0:
             spy_cum_prod *= 1.0 + spy_r
             daily_long_rets.append(lr)
             daily_spy_rets.append(spy_r)
 
-    if evaluated_days < 3:
+    if len(evaluated_dates) < 3:
         return None
-
-    mean_turnover = (turnover_sum / turnover_days) if turnover_days > 0 else None
-    spy_cum_val = spy_cum_prod - 1.0 if len(daily_spy_rets) >= 3 else None
+    matched_spy = len(daily_spy_rets) == len(evaluated_dates)
+    matched_universe = matched_universe_days == len(evaluated_dates)
+    mean_turnover = turnover_sum / len(evaluated_dates)
+    spy_cum_val = spy_cum_prod - 1.0 if matched_spy else None
     long_net_cum_val = long_net_prod - 1.0
 
     # Break-even cost: solve product_t(1 + lr_t - to_t * c) = spy_cum_prod
@@ -292,39 +327,30 @@ async def compute_picks_scoreboard(
     # => c_be = (gross_cum - spy_cum) / (mean_to * n_days)
     # (gross_cum and spy_cum are decimal, e.g. 0.05)
     breakeven_bps: float | None = None
-    if (
-        spy_cum_val is not None
-        and mean_turnover is not None
-        and mean_turnover > 0
-        and turnover_days > 0
-    ):
-        gross_dec = long_cum - 1.0
-        spy_dec = spy_cum_val
-        total_turnover_weight = mean_turnover * turnover_days
-        be_factor = (gross_dec - spy_dec) / total_turnover_weight
+    if spy_cum_val is not None and turnover_sum > 0:
+        be_factor = ((long_cum - 1.0) - spy_cum_val) / turnover_sum
         breakeven_bps = be_factor * 10000.0  # convert to bps
 
     # OLS alpha/beta
-    beta_val = alpha_ann_val = alpha_t_val = None
-    if len(daily_long_rets) >= 3:
+    beta_val = alpha_ann_val = None
+    if matched_spy and min(daily_spy_rets) < max(daily_spy_rets):
         y_arr = np.array(daily_long_rets, dtype=float)
         x_arr = np.array(daily_spy_rets, dtype=float)
-        b_val, a_ann, a_t = _ols_alpha_beta(y_arr, x_arr)
-        if not math.isnan(b_val):
+        b_val, a_ann, _ = _ols_alpha_beta(y_arr, x_arr)
+        if math.isfinite(b_val) and math.isfinite(a_ann):
             beta_val = b_val
             alpha_ann_val = a_ann
-            alpha_t_val = a_t
 
     return Scoreboard(
-        days=evaluated_days,
+        days=len(evaluated_dates),
         top_n=top_n,
         long_cum=long_cum - 1.0,
         short_cum=short_cum - 1.0,
-        market_cum=market_cum - 1.0,
+        market_cum=market_cum - 1.0 if matched_universe else None,
         spread_cum=spread_cum - 1.0,
         long_hit_rate=(long_up / long_total) if long_total else None,
         short_hit_rate=(short_down / short_total) if short_total else None,
-        base_rate=(all_up / all_total) if all_total else None,
+        base_rate=(all_up / all_total) if matched_universe and all_total else None,
         spy_cum=spy_cum_val,
         mean_daily_turnover=mean_turnover,
         long_net_cum=long_net_cum_val,
@@ -332,8 +358,28 @@ async def compute_picks_scoreboard(
         breakeven_cost_bps=breakeven_bps,
         beta=beta_val,
         alpha_ann=alpha_ann_val,
-        alpha_t=alpha_t_val,
+        alpha_t=None,
+        coverage=RetrospectiveCoverage(
+            selected_dates=tuple(selected_dates), evaluated_dates=tuple(evaluated_dates),
+            tied_boundary_dates=tuple(tied_dates),
+            insufficient_breadth_days=len(selected_dates) - len(sufficiently_broad),
+            missing_tail_days=len(sufficiently_broad) - len(evaluated_dates),
+            scored_stock_days=sum(len(members) for members in ranked.values()),
+            known_stock_days=known_stock_days, matched_universe_days=matched_universe_days,
+            matched_spy_days=len(daily_spy_rets),
+        ),
     )
+
+
+@dataclass(frozen=True)
+class FiveSessionMark:
+    """One frozen, equally funded long basket vs SPY. Never compound these overlapping labels."""
+    exit_date: date
+    status: Literal["observed", "immature", "invalid_rank", "duplicate", "missing_stock", "missing_spy"]
+    long_net: float | None = None
+    spy_net: float | None = None
+    # Large gross endpoint moves warrant a check, not silent exclusion.
+    review_moves: dict[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -349,6 +395,9 @@ class ExecutableDayCoverage:
     long_coverage: float
     short_coverage: float
     evaluated: bool
+    boundary_tie: bool = False
+    exclusion_reason: str | None = None
+    five_session: FiveSessionMark | None = None
 
 
 @dataclass(frozen=True)
@@ -356,11 +405,11 @@ class ExecutableScoreboard:
     days_evaluated: int
     excluded_days: int
     top_n: int
-    long_gross_cum: float
-    long_net_cum: float
-    short_gross_cum: float
-    spy_cum: float
-    long_minus_spy: float
+    long_gross_cum: float | None
+    long_net_cum: float | None
+    short_gross_cum: float | None
+    spy_cum: float | None
+    long_minus_spy: float | None
     unknown_count: int
     candidate_count: int
     cost_bps_used: float
@@ -369,15 +418,49 @@ class ExecutableScoreboard:
     snapshot_run_ids: list[int]
     daily_coverage: list[ExecutableDayCoverage]
     basis: str = "executable_v1"
+    spy_net_cum: float | None = None
+    continuous: MatchedExecution | None = None
+
+
+def _utc_instant(instant: datetime) -> datetime:
+    return instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
 
 
 def _executable_interval(run: Mapping[str, Any]) -> tuple[date, date]:
-    published: datetime = run["finished_at"]
-    if published.tzinfo is None:
-        published = published.replace(tzinfo=UTC)
+    published = _utc_instant(run["finished_at"])
     publish_date = published.astimezone(ZoneInfo("America/New_York")).date()
     entry = next_xnys_session(max(run["scheduled_for_date"], publish_date))
     return entry, next_xnys_session(entry)
+
+
+def _five_day_exit(entry: date) -> date:
+    return _xnys_calendar().session_offset(entry, 5).date()
+
+
+def _published_baskets(runs, snapshot_rows, top_n):
+    """One selection rule for both exact SQL price keys and offline scoring."""
+    by_run: dict[int, dict[str, Mapping[str, Any]]] = {run["id"]: {} for run in runs}
+    conflicted_runs: set[int] = set()
+    for row in snapshot_rows:
+        if (row["run_id"] in by_run and row["eligible"] and row["in_universe"]
+                and row["rank"] is not None and row["composite_z"] is not None
+                and math.isfinite(float(row["composite_z"]))):
+            members = by_run[row["run_id"]]
+            prior = members.get(row["ticker"])
+            if prior is not None and (prior["rank"], prior["composite_z"]) != (row["rank"], row["composite_z"]):
+                conflicted_runs.add(row["run_id"])
+            members[row["ticker"]] = row
+    baskets = {}
+    for run in runs:
+        members = sorted(by_run[run["id"]].values(), key=lambda row: (row["rank"], row["ticker"]))
+        long = [row for row in members if 1 <= row["rank"] <= top_n]
+        ascending = sorted(members, key=lambda row: (row["composite_z"], row["ticker"]))
+        short = ascending[:top_n]
+        long_tie = bool(long) and any(row["rank"] > top_n and row["composite_z"] == long[-1]["composite_z"]
+                                      for row in members)
+        short_tie = len(ascending) > top_n and short[-1]["composite_z"] == ascending[top_n]["composite_z"]
+        baskets[run["id"]] = (long, short, long_tie, short_tie)
+    return baskets, conflicted_runs
 
 
 def compute_executable_scoreboard_from_rows(
@@ -385,6 +468,9 @@ def compute_executable_scoreboard_from_rows(
     snapshot_rows: Sequence[Mapping[str, Any]],
     price_rows: Sequence[Mapping[str, Any]],
     *, top_n: int = 10, days: int = 21, cost_bps: float = 10.0,
+    as_of: datetime | None = None,
+    unscored_coverage: list[ExecutableDayCoverage] | None = None,
+    long_only: bool = False,
 ) -> ExecutableScoreboard | None:
     """Score immutable published baskets over explicit XNYS close intervals.
 
@@ -392,61 +478,91 @@ def compute_executable_scoreboard_from_rows(
     incomplete/immature intervals count as exclusions, never as older backfill.
     Canonical means latest finished_at, then highest run id. Naive publication
     timestamps are interpreted as UTC (the DB supplies aware timestamptz).
+    If several market dates map to one execution interval, keep the latest
+    market date regardless of outcomes. Earlier publications remain visible
+    in coverage and count as excluded; they never compound again.
     Long members have stored ranks 1..top_n; bottom members sort by composite_z,
     then ticker ascending. ``short_gross_cum`` is the bottom basket's underlying
     return, as in the retrospective scoreboard, not a short-sale P&L.
 
-    Counts cover both baskets across ALL selected dates, including exclusions
-    (a member in both baskets counts twice). Zero exit closes are known losses;
+    The default paired test requires K uniquely ranked leaders and K distinct
+    laggards. The long-only test never conditions on an unrelated laggard.
+    Counts cover both baskets across ALL selected dates, including exclusions.
+    Zero exit closes are known losses;
     missing/nonfinite/negative closes and nonpositive entry closes are unknown.
-    At least 50% of each nonempty basket and both SPY closes must be known.
+    Both nonempty baskets and SPY need complete prices on the same interval,
+    which must have settled as of the exchange clock. Never reweight survivors.
     Run ids and daily coverage include exclusions; date bounds cover only
     evaluated intervals. Relative wealth compares gross long with SPY.
     """
     if top_n < 1 or days < 1 or not math.isfinite(cost_bps) or not 0 <= cost_bps < 10000:
         raise ValueError("invalid basket size, window or cost")
+    as_of = _utc_instant(as_of or datetime.now(UTC))
+    closed = latest_completed_xnys_session(as_of)
     canonical: dict[date, Mapping[str, Any]] = {}
     for run in run_rows:
         if (run["run_type"] != "daily_close" or run["status"] != "complete"
-                or run["finished_at"] is None):
+                or run["finished_at"] is None or _utc_instant(run["finished_at"]) > as_of):
             continue
         market_date = run["scheduled_for_date"]
         previous = canonical.get(market_date)
-        if previous is None or (run["finished_at"], run["id"]) > (
-            previous["finished_at"], previous["id"]
+        if previous is None or (_utc_instant(run["finished_at"]), run["id"]) > (
+            _utc_instant(previous["finished_at"]), previous["id"]
         ):
             canonical[market_date] = run
     runs = [canonical[d] for d in sorted(canonical)[-days:]]
-    by_run: dict[int, list[Mapping[str, Any]]] = {run["id"]: [] for run in runs}
-    for row in snapshot_rows:
-        if (row["run_id"] in by_run and row["eligible"] and row["in_universe"]
-                and row["rank"] is not None and row["composite_z"] is not None
-                and math.isfinite(float(row["composite_z"]))):
-            by_run[row["run_id"]].append(row)
-    prices = {
-        (row["ticker"], row["date"]): float(row["close"])
-        for row in price_rows if row["close"] is not None
-    }
+    intervals = {run["id"]: _executable_interval(run) for run in runs}
+    # Runs are already sorted by their market dates. A late correction to an
+    # older signal must not replace a newer signal for the same execution.
+    newest_in_interval = {intervals[run["id"]]: run["id"] for run in runs}
+    baskets, conflicted_runs = _published_baskets(runs, snapshot_rows, top_n)
+    prices = _price_map(price_rows)
 
     def realized(ticker: str, entry: date, exit_: date) -> float | None:
-        start, end = prices.get((ticker, entry)), prices.get((ticker, exit_))
-        if (start is None or end is None or not math.isfinite(start)
-                or not math.isfinite(end) or start <= 0 or end < 0):
+        if exit_ > closed or not valid_research_symbol(ticker, exit_):
             return None
-        return end / start - 1.0
+        return _close_return(prices.get((ticker, entry)), prices.get((ticker, exit_)))
 
-    # nav_from_returns semantics, full buy + sell notional, zero slippage.
-    f, s = cost_bps / 10000.0, 0.0
-    round_trip_cost = (f + s + f * s) + (f + s - f * s)
-    long_wealth = net_wealth = short_wealth = spy_wealth = 1.0
+    # Fractional, fully funded, daily round trips in BOTH arms. Fees scale
+    # with actual notional; a complete loss cannot create negative wealth.
+    f = cost_bps / 10000.0
+    after_fees = (1.0 - f) / (1.0 + f)
+
+    def five_session_mark(run_id, interval, long, valid_leaders):
+        # Independent of bottom-tail prices, membership and one-day exits.
+        # The signal is the retained version as of the report, not a claim
+        # that the user had viewed that version or traded any of its rows.
+        entry = interval[0]
+        end = _five_day_exit(entry)
+        if newest_in_interval[interval] != run_id:
+            return FiveSessionMark(end, "duplicate")
+        if run_id in conflicted_runs or not valid_leaders:
+            return FiveSessionMark(end, "invalid_rank")
+        if end > closed:
+            return FiveSessionMark(end, "immature")
+        moves = [realized(row["ticker"], entry, end) for row in long]
+        if any(move is None for move in moves):
+            return FiveSessionMark(end, "missing_stock")
+        spy_move = realized("SPY", entry, end)
+        if spy_move is None or spy_move <= -1.0:
+            return FiveSessionMark(end, "missing_spy")
+        gross = {r["ticker"]: move for r, move in zip(long, moves, strict=True)}
+        gross["SPY"] = spy_move
+        return FiveSessionMark(end, "observed", (1 + sum(moves) / top_n) * after_fees - 1,
+                               (1 + spy_move) * after_fees - 1,
+                               {name: v for name, v in gross.items() if abs(v) >= .30})
+
+    long_wealth = net_wealth = short_wealth = spy_wealth = spy_net = 1.0
     candidate_count = unknown_count = 0
     coverage = []
     evaluated_intervals = []
+    legs = []
     for run in runs:
-        members = by_run[run["id"]]
-        long = [row for row in members if 1 <= row["rank"] <= top_n]
-        short = sorted(members, key=lambda row: (row["composite_z"], row["ticker"]))[:top_n]
-        entry, exit_ = _executable_interval(run)
+        long, short, long_tie, short_tie = baskets[run["id"]]
+        if long_only:
+            short, short_tie = [], False
+        interval = intervals[run["id"]]
+        entry, exit_ = interval
         long_known = [r for row in long if (r := realized(row["ticker"], entry, exit_))
                       is not None]
         short_known = [r for row in short if (r := realized(row["ticker"], entry, exit_))
@@ -456,32 +572,62 @@ def compute_executable_scoreboard_from_rows(
         long_coverage = len(long_known) / len(long) if long else 0.0
         short_coverage = len(short_known) / len(short) if short else 0.0
         spy = realized("SPY", entry, exit_)
-        # A zero-valued benchmark cannot define relative wealth.
-        evaluated = long_coverage >= 0.5 and short_coverage >= 0.5 and spy is not None
-        evaluated = evaluated and spy > -1.0
+        valid_leaders = [row["rank"] for row in long] == list(range(1, top_n + 1))
+        full_baskets = valid_leaders and (long_only or (
+            len(short) == top_n
+            and {row["ticker"] for row in long}.isdisjoint(row["ticker"] for row in short)
+        ))
+        exclusion_reason = (
+            "duplicate_interval" if newest_in_interval[interval] != run["id"] else
+            "invalid_snapshot" if run["id"] in conflicted_runs else
+            "immature_interval" if exit_ > closed else
+            "empty_basket" if not long or (not long_only and not short) else
+            "incomplete_basket" if not full_baskets else
+            "missing_basket_prices" if long_coverage < 1.0 or (not long_only and short_coverage < 1.0) else
+            "missing_spy_prices" if spy is None or spy <= -1.0 else None
+        )
+        evaluated = exclusion_reason is None
         coverage.append(ExecutableDayCoverage(
             snapshot_run_id=run["id"], scheduled_for_date=run["scheduled_for_date"],
             entry_date=entry, exit_date=exit_, long_candidate_count=len(long),
             long_known_count=len(long_known), short_candidate_count=len(short),
             short_known_count=len(short_known), long_coverage=long_coverage,
             short_coverage=short_coverage, evaluated=evaluated,
+            boundary_tie=long_tie or short_tie, exclusion_reason=exclusion_reason,
+            five_session=five_session_mark(run["id"], interval, long, valid_leaders),
         ))
-        if not evaluated:
+        if not evaluated or spy is None:
             continue
-        lr, sr = sum(long_known) / len(long_known), sum(short_known) / len(short_known)
+        lr = sum(long_known) / len(long_known)
         long_wealth *= 1.0 + lr
-        net_wealth *= 1.0 + lr - round_trip_cost
-        short_wealth *= 1.0 + sr
+        net_wealth *= (1.0 + lr) * after_fees
+        spy_net *= (1.0 + spy) * after_fees
+        if not long_only:
+            short_wealth *= 1.0 + sum(short_known) / len(short_known)
         spy_wealth *= 1.0 + spy
-        evaluated_intervals.append((entry, exit_))
+        evaluated_intervals.append(interval)
+        legs.append(CloseLeg(entry, exit_, dict(zip((row["ticker"] for row in long), long_known, strict=True)), spy))
     if len(evaluated_intervals) < 3:
+        if unscored_coverage is not None:
+            unscored_coverage.extend(coverage)
         return None
+    continuous = matched_execution(legs, f) if all(
+        item.exclusion_reason in {None, "immature_interval", "duplicate_interval"} for item in coverage
+    ) else None
+    # Legacy combined clients expect the product of observed one-day legs.
+    # On the dedicated view never imply those legs span an unbroken path.
+    cumulative = not long_only or continuous is not None
     return ExecutableScoreboard(
+        basis="published_long_v1" if long_only else "executable_v1",
+        continuous=continuous,
         days_evaluated=len(evaluated_intervals),
         excluded_days=len(runs) - len(evaluated_intervals), top_n=top_n,
-        long_gross_cum=long_wealth - 1.0, long_net_cum=net_wealth - 1.0,
-        short_gross_cum=short_wealth - 1.0, spy_cum=spy_wealth - 1.0,
-        long_minus_spy=long_wealth / spy_wealth - 1.0,
+        long_gross_cum=long_wealth - 1.0 if cumulative else None,
+        long_net_cum=net_wealth - 1.0 if cumulative else None,
+        short_gross_cum=None if long_only else short_wealth - 1.0,
+        spy_cum=spy_wealth - 1.0 if cumulative else None,
+        spy_net_cum=spy_net - 1.0 if cumulative else None,
+        long_minus_spy=long_wealth / spy_wealth - 1.0 if cumulative else None,
         unknown_count=unknown_count, candidate_count=candidate_count,
         cost_bps_used=cost_bps, first_entry_date=min(d[0] for d in evaluated_intervals),
         last_exit_date=max(d[1] for d in evaluated_intervals),
@@ -491,36 +637,71 @@ def compute_executable_scoreboard_from_rows(
 
 async def compute_executable_scoreboard(
     pool, *, top_n: int = 10, days: int = 21, cost_bps: float = 10.0,
+    as_of: datetime | None = None,
+    unscored_coverage: list[ExecutableDayCoverage] | None = None,
+    long_only: bool = False,
+    market_dates: list[date] | None = None,
 ) -> ExecutableScoreboard | None:
     """Load canonical immutable snapshots and bounded prices for the pure core."""
+    as_of = _utc_instant(as_of or datetime.now(UTC))
+    runs, snapshots, prices = await load_published_inputs(
+        pool, days=days, top_n=top_n, as_of=as_of, long_only=long_only, market_dates=market_dates,
+    )
+    return compute_executable_scoreboard_from_rows(
+        runs, snapshots, prices, top_n=top_n, days=days, cost_bps=cost_bps, as_of=as_of,
+        unscored_coverage=unscored_coverage, long_only=long_only,
+    )
+
+
+async def load_published_inputs(
+    pool, *, days: int, top_n: int, as_of: datetime, long_only: bool,
+    market_dates: list[date] | None = None,
+):
+    """Three read-only lookups. Bound the audit calendar before choosing runs."""
+    closed = latest_completed_xnys_session(as_of)
     runs = await pool.fetch(
         """
         SELECT DISTINCT ON (scheduled_for_date)
                id, scheduled_for_date, run_type, status, finished_at
         FROM research_run
         WHERE run_type = 'daily_close' AND status = 'complete' AND finished_at IS NOT NULL
+          AND finished_at <= $2
+        """ + (" AND scheduled_for_date = ANY($3::date[])" if market_dates is not None else "") + """
         ORDER BY scheduled_for_date DESC, finished_at DESC, id DESC
         LIMIT $1
-        """, days,
+        """, days, as_of, *([market_dates] if market_dates is not None else []),
     )
     if not runs:
-        return None
+        return [], [], []
+    # Read one extra rank to detect a tie at K. Keep the combined legacy
+    # test unchanged: finding the opposite tail needs all finite scores.
+    run_ids = [run["id"] for run in runs]
     snapshots = await pool.fetch(
         """
         SELECT run_id, ticker, eligible, in_universe, rank, composite_z
         FROM rating_snapshot
         WHERE run_id = ANY($1::bigint[]) AND eligible AND in_universe
           AND rank IS NOT NULL AND composite_z IS NOT NULL
-        """, [run["id"] for run in runs],
+        """ + (" AND rank BETWEEN 1 AND $2" if long_only else ""),
+        run_ids, *([top_n + 1] if long_only else []),
     )
-    price_dates = sorted({d for run in runs for d in _executable_interval(run)})
-    tickers = sorted({row["ticker"] for row in snapshots} | {"SPY"})
+    baskets, _ = _published_baskets(runs, snapshots, top_n)
+    wanted: set[tuple[str, date]] = set()
+    for run in runs:
+        entry, exit_ = _executable_interval(run)
+        long, short, _, _ = baskets[run["id"]]
+        symbols = {row["ticker"] for row in (long if long_only else long + short)} | {"SPY"}
+        end = _five_day_exit(entry)
+        if end <= closed:
+            wanted.add(("SPY", end))
+            wanted.update((row["ticker"], end) for row in long)
+        for day in (entry, exit_):
+            if day <= closed:
+                wanted.update((ticker, day) for ticker in symbols)
     prices = await pool.fetch(
         """
-        SELECT ticker, date, close FROM daily_prices
-        WHERE ticker = ANY($1::text[]) AND date = ANY($2::date[])
-        """, tickers, price_dates,
-    )
-    return compute_executable_scoreboard_from_rows(
-        runs, snapshots, prices, top_n=top_n, days=days, cost_bps=cost_bps,
-    )
+        SELECT ticker, date, close FROM unnest($1::text[], $2::date[]) AS requested(ticker, date)
+        JOIN daily_prices USING (ticker, date)
+        """, *zip(*sorted(wanted), strict=True),
+    ) if wanted else []
+    return runs, snapshots, prices
