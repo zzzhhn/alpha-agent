@@ -47,12 +47,43 @@ async def test_profile_private_persistence_and_isolation(client_with_db, applied
         saved = await c.post("/api/user/investment/theses", json=thesis)
         assert saved.status_code == 200
         assert saved.json()["entry"]["revision"] == 1
+        entry = saved.json()["entry"]
+        assert entry["reviews"][0]["at"] == entry["tracking_since"]
+        assert entry["checkpoints"][0]["sessions"] == 5
+        assert entry["next_review"] == thesis["next_review"]
+        assert not await conn.fetchval(
+            "SELECT (extras->'investment_theses'->'AAPL') ? 'checkpoints' FROM user_preferences WHERE user_id=1")
+        q = "/api/user/investment/theses?view=queue"
+        obs = "/api/user/investment/theses/AAPL/observation?revision="
+        queue = await c.get(q)
+        assert set(queue.json()) == {"as_of", "due_count"}
+        assert "no-store" in queue.headers["cache-control"]
+        assert (await c.get(obs + "1")).json()["ticker"] == "AAPL"
+        for revision in range(1, 5):
+            result = await c.post("/api/user/investment/theses", json={
+                **thesis, "revision": revision, "status": "review", "next_review": "2030-01-01"})
+            record = result.json()["entry"]
+            assert record["tracking_since"] == entry["tracking_since"] and record["review_due"]
+        assert [r["revision"] for r in record["reviews"]] == [5, 4, 3]
+        assert (await c.get(q)).json()["due_count"] == 1
+        assert (await c.get(obs + "1")).status_code == 409
+        assert (await c.post("/api/user/investment/theses", json={
+            **thesis, "revision": 5, "review_order_id": 999})).status_code == 404
         assert (await c.post("/api/user/investment/theses", json=thesis)).status_code == 409
         assert len((await c.get("/api/user/investment/theses")).json()["entries"]) == 1
+        auto = {**thesis, "ticker": "XYZ", "next_review": "after_first_window"}
+        r = await c.post("/api/user/investment/theses", json=auto)
+        new = r.json()["entry"]
+        assert new["next_review"] == new["reviews"][0]["next_review"] == new["checkpoints"][0]["review"]
+        assert r.json()["orders_created"] == 0
+        for change in ({"revision": 1}, {"ticker": "PARA"}, {"ticker": "DEF", "status": "review"}):
+            assert (await c.post("/api/user/investment/theses", json=auto | change)).status_code == 422
         assert (await c.get("/api/user/investment/profile")).json()["profile"]["horizon_months"] == 12
         app.dependency_overrides[require_user] = lambda: 2
         assert (await c.get("/api/user/investment/profile")).json()["profile"] is None
         assert (await c.get("/api/user/investment/theses")).json()["entries"] == []
+        assert (await c.get(q)).json()["due_count"] == 0
+        assert (await c.get(obs + "5")).status_code == 404
         assert (await c.post("/api/user/investment/profile", json=profile(user_id=1))).status_code == 422
     finally:
         app.dependency_overrides.clear()
