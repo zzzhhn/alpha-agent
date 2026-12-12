@@ -91,6 +91,8 @@ async def run_daily_valuation_jobs(
     next_open = _xnys_calendar().session_open(next_xnys_session(day)).to_pydatetime()
     await _seed_jobs(pool, day, as_utc(session['close_at']))
     active_claim = None
+    completed = []
+    deadline = asyncio.get_running_loop().time() + valuation.FETCH_BUDGET_SECONDS
     try:
         async with asyncio.timeout(valuation.FETCH_BUDGET_SECONDS):
             for _ in range(min(max(limit, 1), 10)):
@@ -110,6 +112,8 @@ async def run_daily_valuation_jobs(
 
                 status = outcome.get('job_status', 'completed')
                 reason = outcome.get('reason')
+                if status == 'completed':
+                    completed.append(active_claim.account_id)
                 if status not in ('completed', 'superseded'):
                     if not await active_claim.finish(pool, status, reason):
                         status, reason = 'superseded', 'claim_lost'
@@ -132,5 +136,18 @@ async def run_daily_valuation_jobs(
         "SELECT EXISTS (SELECT 1 FROM sim_bot_valuation_job WHERE session_date=$1 "
         "AND status IN ('pending','running','deferred'))", day,
     )
+    if completed and (remaining := deadline - asyncio.get_running_loop().time()) > 1:
+        # This secondary work must never consume capacity reserved for NAV.
+        from alpha_agent.paper.review_closes import record_review_closes
+        try:
+            async with asyncio.timeout(min(remaining, 12)):
+                result['review_closes'] = await record_review_closes(
+                    pool, completed, day, cache, now=instant if now is not None else None,
+                    # Each invocation has its own budget/cache. A full, healthy
+                    # batch won't be revisited by the next ten-account batch.
+                    allow_fetch=remaining >= 12 and not any(r['status'] == 'deferred' for r in results),
+                )
+        except Exception as exc:
+            result['review_closes'] = {'unavailable': type(exc).__name__}
     result['symbols_read'] = len(cache)
     return result

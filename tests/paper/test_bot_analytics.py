@@ -14,6 +14,7 @@ NOW = datetime(2026, 11, 5, 22, tzinfo=UTC)
 
 def point(day, nav=1000, spy=100, **overrides):
     return {'as_of_date': day, 'portfolio_value': nav, 'benchmark_close': spy,
+            'benchmark_close_at': CLOSES[day] if spy is not None else None,
             'valuation_quality': 'session_close', 'valued_at': CLOSES[day]} | overrides
 
 
@@ -72,7 +73,10 @@ def test_matched_common_window_does_not_use_unmatched_first_or_last_samples():
     assert result['history']['null_nav_count'] == 1
 
 
-@pytest.mark.parametrize('middle', [None, point(DAYS[1], nav=None), point(DAYS[1], spy=None)])
+@pytest.mark.parametrize('middle', [
+    None, point(DAYS[1], nav=None), point(DAYS[1], spy=None),
+    point(DAYS[1], benchmark_close_at=None),
+])
 def test_missing_or_null_middle_day_keeps_endpoint_return_but_withholds_drawdown(middle):
     rows = [point(DAYS[0], nav=1000), point(DAYS[2], nav=900)]
     if middle is not None:
@@ -121,10 +125,24 @@ def test_cash_only_intraday_spy_is_not_treated_as_a_close_price():
     assert result['matched_window']['spy_return_pct'] is None
 
 
+@pytest.mark.parametrize('spy_at', [None, CLOSES[DAYS[0]], CLOSES[DAYS[1]] - timedelta(minutes=1),
+                                     CLOSES[DAYS[1]] + timedelta(minutes=1)])
+def test_spy_close_without_exact_session_provenance_does_not_invalidate_nav(spy_at):
+    result = analytics.calculate_history([
+        point(DAYS[0], spy=100), point(DAYS[1], spy=110, benchmark_close_at=spy_at),
+    ], CLOSES, NOW)
+    assert result['history']['valid_nav_count'] == 2
+    window = result['matched_window']
+    assert window['sample_count'] == 1
+    assert window['reason'] == 'insufficient_common_observations'
+    assert window['spy_return_pct'] is window['bot_return_pct'] is None
+
+
 class Snapshot:
     def __init__(self, rows=None, positions=None, kind='bot'):
         self.account = {'id': 22, 'user_id': 11, 'kind': kind, 'reset_count': 3, 'cash': 1000}
         self.rows = rows or []
+        self.runs = [{'created_at': NOW, 'prompt_tokens': 12, 'completion_tokens': 3, 'llm_calls': 1}]
         self.positions = positions or []
         self.calls = []
         self.transaction_options = None
@@ -157,13 +175,14 @@ class Snapshot:
         if 'FROM sim_equity_daily' in sql:
             assert args == (22, 3, 367) and 'cohort_id=$2' in sql
             assert "pre_account_invalid" in sql
+            assert 'benchmark_close_at' in sql
             return list(reversed(self.rows))[:args[2]]
         if 'FROM sim_position' in sql:
             assert args == (22, 3, 21) and 'cohort_id=$2' in sql
             return self.positions
         assert 'FROM sim_bot_run' in sql
-        assert args == (22, 20, self.account.get('reset_at')) and 'created_at>=$3' in sql
-        return [{'created_at': NOW, 'prompt_tokens': 12, 'completion_tokens': 3, 'llm_calls': 1}]
+        assert args == (22, 20) and 'WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2' in sql
+        return self.runs[:args[1]]
 
     async def execute(self, *args):
         raise AssertionError('analytics must not write')
@@ -183,6 +202,7 @@ def clock(monkeypatch):
 
 async def test_read_performance_is_owner_scoped_bounded_coherent_and_costs_are_not_subtracted_twice(clock):
     book = Snapshot([point(DAYS[0], nav=1000), point(DAYS[1], nav=1100)])
+    book.account['reset_at'] = NOW - timedelta(days=4)
     result = await analytics.read_performance(book, 11, 22)
     assert book.transaction_options == {'isolation': 'repeatable_read', 'readonly': True}
     assert result['cohort_id'] == 3
@@ -196,10 +216,26 @@ async def test_read_performance_is_owner_scoped_bounded_coherent_and_costs_are_n
     assert result['valuation']['portfolio_value'] == 1000
     assert result['valuation']['exposure_pct'] == 0
     assert result['llm']['scope'] == 'recent_20_runs_account_lifetime'
+    assert result['llm']['usage_coverage'] == 'recorded'
     assert result['llm']['prompt_tokens'] == 12
     assert result['llm']['cost_usd'] is None
     assert result['comparators']['deterministic']['return_pct'] is None
     assert result['comparators']['deterministic']['available'] is False
+
+
+async def test_model_account_usage_can_span_resets_independently_of_current_order_cohort(clock):
+    book = Snapshot()
+    book.account['reset_at'] = NOW - timedelta(days=1)
+    pre_reset = NOW - timedelta(days=2)
+    book.runs.append({'created_at': pre_reset, 'prompt_tokens': 0, 'completion_tokens': 0,
+                      'llm_calls': 1})
+    result = await analytics.read_performance(book, 11, 22)
+    usage = result['llm']
+    assert usage['first_run_at'] == pre_reset.isoformat()
+    assert usage['run_count'] == usage['llm_calls'] == 2
+    assert usage['usage_coverage'] == 'partial'
+    assert usage['prompt_tokens'] is None and usage['recorded_prompt_tokens'] == 12
+    assert result['orders']['scope'] == 'current_cohort'
 
 
 async def test_incomplete_fee_ledger_is_not_reported_as_a_known_total(clock):
@@ -260,4 +296,28 @@ def test_unreported_usage_is_null_and_unpriced_usage_never_gets_a_zero_dollar_co
                                 'completion_tokens': 4, 'llm_calls': 1}])
     assert result['prompt_tokens'] is None
     assert result['completion_tokens'] == 4
+    assert result['usage_coverage'] == 'partial'
+    assert result['cost_usd'] is None
+
+
+@pytest.mark.parametrize('runs,attempts,coverage,tokens,recorded', [
+    ([], 0, 'no_runs', (None, None), (None, None)),
+    ([(0, 0, 0)], 0, 'no_attempts', (0, 0), (None, None)),
+    ([(1, 0, 0)], 1, 'unknown', (None, None), (None, None)),
+    ([(1, 9, 5), (0, 0, 0)], 1, 'recorded', (9, 5), (9, 5)),
+    ([(1, 9, 5), (1, 0, 0)], 2, 'partial', (None, None), (9, 5)),
+    ([(2, 9, 5)], 2, 'partial', (None, None), (9, 5)),
+    ([(None, 9, 5)], None, 'partial', (None, None), (9, 5)),
+])
+def test_usage_coverage_does_not_turn_a_reserved_attempt_into_known_zero(runs, attempts,
+                                                                    coverage, tokens, recorded):
+    result = analytics._usage([
+        {'created_at': NOW, 'llm_calls': calls, 'prompt_tokens': prompt,
+         'completion_tokens': completion}
+        for calls, prompt, completion in runs
+    ])
+    assert result['llm_calls'] == attempts
+    assert result['usage_coverage'] == coverage
+    assert (result['prompt_tokens'], result['completion_tokens']) == tokens
+    assert (result['recorded_prompt_tokens'], result['recorded_completion_tokens']) == recorded
     assert result['cost_usd'] is None

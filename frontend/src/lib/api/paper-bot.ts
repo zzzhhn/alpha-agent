@@ -156,7 +156,14 @@ export interface PaperBotPerformance {
   readonly matched_window: { readonly start_date: string | null; readonly end_date: string | null; readonly sample_count: number; readonly expected_sessions: number | null; readonly missing_sessions: number | null; readonly complete: boolean; readonly bot_return_pct: number | null; readonly spy_return_pct: number | null; readonly cash_return_pct: number | null; readonly bot_max_drawdown_pct: number | null; readonly reason: string | null };
   readonly orders: { readonly scope: string; readonly filled: number; readonly pending: number; readonly failed: number; readonly expired: number; readonly cancelled: number; readonly paid_fees: number | null };
   readonly turnover: { readonly window_start: string | null; readonly window_end: string | null; readonly gross_filled_notional: number | null; readonly average_nav: number | null; readonly ratio_pct: number | null; readonly reason: string | null };
-  readonly llm: { readonly scope: string; readonly run_count: number; readonly first_run_at?: string | null; readonly last_run_at?: string | null; readonly prompt_tokens: number | null; readonly completion_tokens: number | null; readonly cost_usd: number | null; readonly cost_reason: string | null };
+  readonly llm: {
+    readonly scope: string; readonly run_count: number;
+    readonly first_run_at?: string | null; readonly last_run_at?: string | null;
+    readonly prompt_tokens: number | null; readonly completion_tokens: number | null;
+    readonly recorded_prompt_tokens?: number | null; readonly recorded_completion_tokens?: number | null;
+    readonly usage_coverage?: "no_runs" | "no_attempts" | "recorded" | "partial" | "unknown";
+    readonly cost_usd: number | null; readonly cost_reason: string | null;
+  };
   readonly comparators: { readonly spy: { readonly basis: string }; readonly cash: { readonly basis: string }; readonly deterministic: { readonly available: boolean; readonly reason: string } };
 }
 

@@ -1,11 +1,82 @@
 """Read-only shadow review of the *frozen* bot context, never an execution dependency."""
 
+import re
 from datetime import timedelta
 
 from fastapi import HTTPException
 
 from alpha_agent.paper.bot_store import bot_account, unpack
 from alpha_agent.paper.market_clock import as_utc
+
+_OFFICIAL_EVENT_ID = re.compile(r"official_event:[0-9]+")
+_TICKER = re.compile(r"[A-Z0-9^][A-Z0-9.^=\-]{0,19}")
+
+
+def _record(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _items(value):
+    return value if isinstance(value, list) else []
+
+
+def frozen_official_events(context, result):
+    """Project proven input IDs, not event prose or evidence of provider delivery."""
+    tickers_by_id = {}
+    held_tickers_by_id = {}
+
+    def add(ticker, evidence, *, held=False):
+        if not isinstance(ticker, str) or not _TICKER.fullmatch(ticker):
+            return
+        for value in _items(evidence):
+            item = _record(value)
+            event_id = item.get("id")
+            if (item.get("source") == "official_event" and isinstance(event_id, str)
+                    and _OFFICIAL_EVENT_ID.fullmatch(event_id)):
+                tickers_by_id.setdefault(event_id, set()).add(ticker)
+                if held:
+                    held_tickers_by_id.setdefault(event_id, set()).add(ticker)
+
+    for ticker, packet in _record(context.get("holding_research")).items():
+        add(ticker, _record(packet).get("evidence"), held=True)
+    for value in _items(context.get("recommendations")):
+        row = _record(value)
+        add(row.get("ticker"), row.get("recent_observations"))
+
+    # The persisted decision may have gone through policy review. An ID counts
+    # here only when the persisted citation can be matched to its frozen symbol.
+    decision = _record(result.get("decision"))
+    cited = set()
+
+    def collect(ticker, ids):
+        if not isinstance(ticker, str):
+            return
+        for event_id in _items(ids):
+            if isinstance(event_id, str) and ticker in tickers_by_id.get(event_id, ()):
+                cited.add(event_id)
+
+    for value in _items(decision.get("holding_decisions")):
+        review = _record(value)
+        collect(review.get("ticker"), review.get("evidence_ids"))
+    symbols = {
+        str(row["instrument_id"]): row.get("ticker")
+        for row in map(_record, _items(context.get("instruments"))) if "instrument_id" in row
+    }
+    for value in _items(decision.get("actions")):
+        action = _record(value)
+        if action.get("type", "set_target_weight") == "set_target_weight":
+            collect(symbols.get(str(action.get("instrument_id"))), action.get("evidence_ids"))
+    # Older decisions cite unchanged holdings with a flat list. Match only an
+    # occurrence with an unambiguous held symbol, never candidate-only evidence.
+    for event_id in _items(decision.get("hold_evidence_ids")):
+        if isinstance(event_id, str) and len(held_tickers_by_id.get(event_id, ())) == 1:
+            cited.add(event_id)
+
+    return [
+        {"id": event_id, "tickers": sorted(tickers),
+         "cited_in_recorded_decision": (event_id in cited) if decision else None}
+        for event_id, tickers in sorted(tickers_by_id.items())
+    ]
 
 
 def screen_actions(context, result):
@@ -60,17 +131,21 @@ async def decision_evidence(pool, user_id, account_id, run_id):
     )
     if row is None:
         raise HTTPException(404, "Run not found")
-    context, result = unpack(row["context"]), unpack(row["result"])
+    context, result = _record(unpack(row["context"])), _record(unpack(row["result"]))
     cutoff = context.get("created_at")
-    # Only IDs explicitly present in model input count as actually seen.
+    try:
+        at = as_utc(cutoff)
+    except (TypeError, ValueError):
+        at = cutoff = None
+    # Keep the legacy flat projection for old consumers. It is not delivery
+    # evidence, and current tactical snapshots use the nested projection below.
     seen = [
         key
-        for key in (context.get("evidence_ids") or [])
+        for key in _items(context.get("evidence_ids"))
         if isinstance(key, str) and key.startswith("official:")
     ]
     comparable = []
-    if cutoff:
-        at = as_utc(cutoff)
+    if at is not None:
         tickers = [i["ticker"] for i in context.get("instruments", []) if i.get("ticker")]
         comparable = await pool.fetch(
             "SELECT ticker,title,first_seen_at FROM official_event_watch WHERE ticker=ANY($1::text[]) "
@@ -84,5 +159,9 @@ async def decision_evidence(pool, user_id, account_id, run_id):
         "seen_event_ids": seen,
         "shadow_events_known_by_then": [dict(x) for x in comparable],
         "actions": screen_actions(context, result),
-        "context_available": bool(cutoff),
+        "context_available": at is not None,
+        "frozen_official_events": frozen_official_events(context, result) if at is not None else None,
+        "frozen_context_includes_expansion": (
+            bool(_record(context.get("previous_research_request"))) if at is not None else None
+        ),
     }

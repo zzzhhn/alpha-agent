@@ -4,8 +4,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import asyncpg
+import pytest
 
 from alpha_agent.paper import bot_valuation as valuation
+from alpha_agent.paper.intraday import SOURCE
+from alpha_agent.paper.turnover_attribution import load_turnover_attribution
 from tests.paper.test_bot_valuation import bars
 
 CLOSE = datetime(2026, 11, 2, 21, tzinfo=UTC)
@@ -23,6 +26,83 @@ async def seed_account(pool, index, *, status='active', tickers=()):
         [(account_id, ticker) for ticker in tickers],
     )
     return account_id
+
+
+async def test_closed_name_survives_mark_roll_and_stays_inside_the_book(applied_db, monkeypatch):
+    calls = []
+
+    async def fetch(ticker, now):
+        calls.append(ticker)
+        return bars(now, close=120 if ticker == 'OLD' else 100, source=SOURCE)
+
+    monkeypatch.setattr(valuation, 'fetch_bars', fetch)
+    async with asyncpg.create_pool(applied_db, min_size=1, max_size=1) as pool:
+        aid = await seed_account(pool, 1, tickers=('OLD', 'NEW'))
+        other = await seed_account(pool, 2, tickers=('NEW',))
+        uid = await pool.fetchval(
+            "UPDATE sim_account SET cash=924.705, created_at=$2 WHERE id=$1 RETURNING user_id",
+            aid, CLOSE - timedelta(days=7),
+        )
+        await pool.execute("UPDATE sim_position SET qty=0 WHERE account_id=$1 AND ticker='OLD'", aid)
+        await pool.executemany(
+            "INSERT INTO sim_order(account_id, ticker, side, qty, order_type, status, "
+            "signal_date, fill_date, filled_at, fill_price, transaction_cost, fee_bps) "
+            "VALUES ($1,$2,$3,1,'market','filled',$4,$4,$5,$6,$7,10)",
+            [(aid, ticker, side, at.date(), at, px, px / 1000) for ticker, side, at, px in [
+                ('OLD', 'buy', CLOSE - timedelta(days=3, hours=3), 90),
+                ('OLD', 'sell', CLOSE - timedelta(hours=4), 110),
+                ('NEW', 'buy', CLOSE - timedelta(hours=3), 95),
+            ]],
+        )
+        result = await valuation.refresh_daily_valuations(pool, ROUND)
+        assert result['review_closes'] == {'saved': 2, 'extra_symbols': 1}
+        assert calls == ['SPY', 'NEW', 'OLD']
+        assert not await pool.fetchval(
+            "SELECT review_closes->'prices' ? 'OLD' FROM sim_bot_valuation_job WHERE account_id=$1", other,
+        )
+        early = await load_turnover_attribution(
+            pool, uid, aid, CLOSE.date(), CLOSE.date(), observed_at=ROUND - timedelta(seconds=1),
+        )
+        assert early['coverage']['missing_terminal_tickers'] == ['NEW', 'OLD']
+        await pool.execute("UPDATE sim_position SET mark_at=$1, mark_price=999 WHERE ticker='NEW'",
+                           CLOSE + timedelta(days=1))
+
+        async def replay(at):
+            return await load_turnover_attribution(pool, uid, aid, CLOSE.date(), CLOSE.date(), observed_at=at)
+
+        report = await replay(ROUND)
+        assert report['coverage']['archived_terminal_marks'] == 2
+        assert report['scenarios']['actual']['nav'] == pytest.approx(1024.705)
+        assert report['scenarios']['hold']['nav'] == pytest.approx(1029.91)
+        assert report['scenarios']['reduce_only']['nav'] == pytest.approx(1019.80)
+        assert report['totals']['net_vs_hold_usd'] == pytest.approx(-5.205)
+        assert report['totals']['actual_vs_reduce_only_usd'] == pytest.approx(4.905)
+        before = await replay(ROUND - timedelta(seconds=1))
+        assert before['coverage']['missing_exited_tickers'] == ['OLD']
+        assert before['totals']['net_vs_hold_usd'] is None
+        await pool.execute("UPDATE sim_bot_valuation_job SET cohort_id=1 WHERE account_id=$1", aid)
+        assert (await replay(ROUND))['coverage']['archived_terminal_marks'] == 0
+        assert calls == ['SPY', 'NEW', 'OLD']
+
+
+async def test_daily_job_and_read_still_work_before_optional_review_column(applied_db, monkeypatch):
+    async def fetch(ticker, now):
+        return bars(now, source=SOURCE)
+
+    monkeypatch.setattr(valuation, 'fetch_bars', fetch)
+    async with asyncpg.create_pool(applied_db, min_size=1, max_size=1) as pool:
+        # Emulate a rolling deploy on the isolated per-test database only.
+        await pool.execute("ALTER TABLE sim_bot_valuation_job RENAME COLUMN review_closes TO not_installed")
+        try:
+            aid = await seed_account(pool, 1, tickers=('AAA',))
+            uid = await pool.fetchval("SELECT user_id FROM sim_account WHERE id=$1", aid)
+            outcome = await valuation.refresh_daily_valuations(pool, ROUND)
+            assert outcome['review_closes'] == {'saved': 0, 'extra_symbols': 0}
+            assert outcome['accounts'][0]['valuation_quality'] == 'session_close'
+            report = await load_turnover_attribution(pool, uid, aid, CLOSE.date(), CLOSE.date(), observed_at=ROUND)
+            assert report['coverage']['archived_terminal_marks'] == 0
+        finally:
+            await pool.execute("ALTER TABLE sim_bot_valuation_job RENAME COLUMN not_installed TO review_closes")
 
 
 async def test_daily_bot_valuations_resume_after_first_ten_and_recover_abandoned_claim(applied_db, monkeypatch):
@@ -100,6 +180,39 @@ async def test_daily_bot_symbol_budget_defers_whole_book_and_quote_gap_is_partia
         assert await pool.fetchval(
             "SELECT valuation_quality FROM sim_equity_daily WHERE account_id=$1", third,
         ) == 'partial'
+
+
+async def test_extra_review_quotes_are_bounded_even_when_more_books_wait(applied_db, monkeypatch):
+    calls = []
+
+    async def fetch(ticker, now):
+        calls.append(ticker)
+        if ticker.startswith('EXIT'):
+            return bars(now, source=SOURCE, dividends=1)
+        return bars(now, source=SOURCE)
+
+    monkeypatch.setattr(valuation, 'fetch_bars', fetch)
+    monkeypatch.setattr(valuation, 'MAX_SYMBOLS', 3)
+    async with asyncpg.create_pool(applied_db, min_size=1, max_size=1) as pool:
+        first = await seed_account(pool, 1, tickers=('HELD', 'EXIT1', 'EXIT2'))
+        second = await seed_account(pool, 2, tickers=('NEXT',))
+        await pool.execute("UPDATE sim_position SET qty=0 WHERE ticker LIKE 'EXIT%'")
+        await pool.executemany(
+            "INSERT INTO sim_order(account_id,ticker,side,order_type,qty,status,signal_date,fill_date) "
+            "VALUES ($1,$2,'sell','market',1,'filled',$3,$3)",
+            [(first, name, CLOSE.date()) for name in ('EXIT1', 'EXIT2')],
+        )
+        result = await valuation.refresh_daily_valuations(pool, ROUND, limit=1)
+        assert result['has_more_accounts'] and result['symbols_read'] == 3
+        assert result['review_closes'] == {'saved': 1, 'extra_symbols': 1}
+        assert calls[:2] == ['SPY', 'HELD'] and len(calls) == 3 and calls[-1].startswith('EXIT')
+        assert await pool.fetchval(
+            """SELECT review_closes->'prices'='{"HELD":100}'::jsonb FROM sim_bot_valuation_job
+               WHERE account_id=$1""", first,
+        )
+        followup = await valuation.refresh_daily_valuations(pool, ROUND, limit=1)
+        assert not followup['has_more_accounts'] and followup['accounts'][0]['account_id'] == second
+        assert calls[3:] == ['SPY', 'NEXT']
 
 
 async def test_concurrent_daily_trigger_cannot_publish_a_superseded_claim(applied_db, monkeypatch):

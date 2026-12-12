@@ -18,6 +18,19 @@ describe("normalizePaperCurve", () => {
     ])).toEqual([]);
   });
 
+  it("starts SPY at the account level on the first jointly priced date", () => {
+    const rows = normalizePaperCurve([
+      { date: "2026-07-27", portfolio_value: null, benchmark_index: 100 },
+      { date: "2026-07-28", portfolio_value: 100, benchmark_index: null },
+      { date: "2026-07-29", portfolio_value: 125, benchmark_index: 110 },
+      { date: "2026-07-30", portfolio_value: 130, benchmark_index: 121 },
+    ]);
+    expect(rows.map(r => r.portfolio_index)).toEqual([null, 100, 125, 130]);
+    expect(rows.slice(0, 2).map(r => r.benchmark_index)).toEqual([null, null]);
+    expect(rows[2].benchmark_index).toBeCloseTo(125);
+    expect(rows[3].benchmark_index).toBeCloseTo(137.5);
+  });
+
   it("preserves missing marks as dated gaps instead of zero returns", () => {
     const rows = normalizePaperCurve([
       { date: "2026-10-28", portfolio_value: 100_000, benchmark_index: 100 },

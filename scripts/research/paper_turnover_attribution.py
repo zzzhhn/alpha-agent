@@ -202,7 +202,11 @@ def main() -> int:
         print(f'Turnover attribution failed ({type(exc).__name__}).', file=sys.stderr)
         return 1
     if not args.details:
-        report = {key: report[key] for key in ('window', 'coverage', 'reasons')}
+        # New fields in private reports must not silently become public stdout.
+        allowed = ('filled', 'fees', 'slippage', 'terminal_marks', 'terminal_marks_required',
+                   'trade_attribution', 'unassigned_fills', 'ledger_complete')
+        report = {'window': report['window'], 'reasons': report['reasons'],
+                  'coverage': {k: report['coverage'][k] for k in allowed if k in report['coverage']}}
     print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 

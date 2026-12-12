@@ -27,11 +27,16 @@ def _number(value: Any, *, positive: bool = False) -> float | None:
     return number if isfinite(number) and (not positive or number > 0) else None
 
 
-def _iso(value: Any) -> str | None:
+def _instant(value: Any) -> datetime | None:
     try:
-        return as_utc(value).isoformat()
+        return as_utc(value)
     except (ValueError, TypeError):
         return None
+
+
+def _iso(value: Any) -> str | None:
+    instant = _instant(value)
+    return instant.isoformat() if instant is not None else None
 
 
 def calculate_history(
@@ -40,26 +45,23 @@ def calculate_history(
 ) -> dict:
     """Pure calculations with an explicit exchange calendar supplied by caller.
 
-    A numeric intraday NAV is not a valid close sample. Cash-only rows also
-    need a post-close acquisition time because their SPY may be intraday.
-    Sparse/missing NAV or SPY does not invalidate endpoint returns, but cannot
-    establish the path's full daily maximum drawdown or turnover denominator.
+    A numeric intraday NAV is not a valid close sample, even for a cash-only
+    book. A paired SPY price additionally needs its own exact close stamp.
+    Sparse/missing NAV or SPY does not invalidate proven endpoint returns, but
+    cannot establish the full daily drawdown path or turnover denominator.
     """
     rows = sorted(rows, key=lambda row: row['as_of_date'])
     valid, common = [], []
     for row in rows:
         closing = session_closes.get(row['as_of_date'])
-        try:
-            valued_at = as_utc(row.get('valued_at'))
-        except (ValueError, TypeError):
-            valued_at = None
+        valued_at = _instant(row.get('valued_at'))
         nav = _number(row.get('portfolio_value'), positive=True)
         if (nav is not None and closing is not None and closing <= now
                 and valued_at is not None and closing <= valued_at <= now
                 and row.get('valuation_quality') in {'cash_only', 'session_close'}):
             valid.append((row['as_of_date'], nav))
             spy = _number(row.get('benchmark_close'), positive=True)
-            if spy is not None:
+            if spy is not None and _instant(row.get('benchmark_close_at')) == closing:
                 common.append((row['as_of_date'], nav, spy))
 
     window = {
@@ -121,16 +123,43 @@ def _current_valuation(account: dict, positions: list[dict], now: datetime) -> d
 
 
 def _usage(runs: list[dict]) -> dict:
-    def total(key):
-        values = [_number(row.get(key)) for row in runs]
-        return int(sum(values)) if all(value is not None and value >= 0 for value in values) else None
+    def count(value):
+        return value if type(value) is int and value >= 0 else None
+
+    attempts = [count(row.get('llm_calls')) for row in runs]
+    attempt_total = sum(attempts) if None not in attempts else None
+
+    def tokens(key):
+        values = [count(row.get(key)) for row in runs]
+        recorded = sum(value for value in values if value is not None and value > 0) or None
+        # Zero is the DB/adapter default, not proof of a zero-token attempt.
+        # A positive per-run sum also cannot prove every attempt was reported
+        # when the run reserved multiple calls. Keep it as a recorded subtotal.
+        complete = all((calls == 0 and value in (0, None))
+                       or (calls == 1 and value is not None and value > 0)
+                       for calls, value in zip(attempts, values))
+        return (recorded or 0) if runs and complete else None, recorded
+
+    prompt, recorded_prompt = tokens('prompt_tokens')
+    completion, recorded_completion = tokens('completion_tokens')
+    if not runs:
+        coverage = 'no_runs'
+    elif attempt_total == 0 and prompt == completion == 0:
+        coverage = 'no_attempts'
+    elif prompt is not None and completion is not None:
+        coverage = 'recorded'
+    elif recorded_prompt is not None or recorded_completion is not None:
+        coverage = 'partial'
+    else:
+        coverage = 'unknown'
 
     return {
         'scope': 'recent_20_runs_account_lifetime', 'run_count': len(runs),
         'first_run_at': _iso(runs[-1].get('created_at')) if runs else None,
         'last_run_at': _iso(runs[0].get('created_at')) if runs else None,
-        'prompt_tokens': total('prompt_tokens'),
-        'completion_tokens': total('completion_tokens'), 'llm_calls': total('llm_calls'),
+        'prompt_tokens': prompt, 'completion_tokens': completion, 'llm_calls': attempt_total,
+        'recorded_prompt_tokens': recorded_prompt, 'recorded_completion_tokens': recorded_completion,
+        'usage_coverage': coverage,
         'cost_usd': None, 'cost_reason': 'provider_pricing_unavailable',
         'usage_basis': 'persisted_counts_may_omit_unreported_usage',
     }
@@ -140,8 +169,8 @@ async def read_performance(pool: Any, user_id: int, account_id: int) -> dict:
     """Read one coherent MVCC snapshot without locks, writes, or network calls.
 
     Output size is bounded: 366 daily rows, 20 run rows, 20 position rows plus
-    one guard, and one aggregate order row. Aggregate costs/counts cover only
-    the current reset cohort; recent-run usage explicitly has lifetime scope.
+    one guard, and one aggregate order row. Trading and valuation are current
+    cohort; model attempts and usage can span resets for this same account.
     """
     now = datetime.now(UTC)
     async with pool.acquire() as conn:
@@ -149,7 +178,7 @@ async def read_performance(pool: Any, user_id: int, account_id: int) -> dict:
             account = await store.bot_account(conn, user_id, account_id)
             cohort = int(account['reset_count'] or 0)
             rows = await conn.fetch(
-                'SELECT as_of_date,portfolio_value,benchmark_close,valuation_quality,valued_at '
+                'SELECT as_of_date,portfolio_value,benchmark_close,benchmark_close_at,valuation_quality,valued_at '
                 'FROM sim_equity_daily WHERE account_id=$1 AND cohort_id=$2 '
                 "AND valuation_quality IS DISTINCT FROM 'pre_account_invalid' "
                 'ORDER BY as_of_date DESC LIMIT $3', account_id, cohort, DAILY_LIMIT + 1,
@@ -192,10 +221,11 @@ async def read_performance(pool: Any, user_id: int, account_id: int) -> dict:
                 'FROM sim_order WHERE account_id=$1 AND cohort_id=$2',
                 account_id, cohort, start, end,
             ))
+            # Runs have no cohort key and resets/seeds only stamp transaction
+            # time. Joining through orders would drop no-trade/failed attempts.
             runs = await conn.fetch(
                 'SELECT created_at,prompt_tokens,completion_tokens,llm_calls FROM sim_bot_run '
-                'WHERE account_id=$1 AND ($3::timestamptz IS NULL OR created_at>=$3) '
-                'ORDER BY created_at DESC,id DESC LIMIT $2', account_id, RUN_LIMIT, account.get('reset_at'),
+                'WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2', account_id, RUN_LIMIT,
             )
 
     average_nav = history['average_nav']

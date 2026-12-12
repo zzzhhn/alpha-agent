@@ -160,7 +160,7 @@ def _latest_mark(bars: list[dict], now: datetime, session: dict) -> dict:
             or bar.get('corporate_actions') or bar.get('dividends') not in (0, 0.0)
             or bar.get('stock_splits') not in (0, 0.0)):
         return {'mark_price': None, 'mark_at': end, 'price_quality': CORPORATE_ACTION_BLOCKED}
-    return {'mark_price': price, 'mark_at': end,
+    return {'mark_price': price, 'mark_at': end, 'source': bar['source'],
             'price_quality': 'fresh' if session['is_open'] and now - end <= timedelta(minutes=5)
             else 'session_close' if end == closing else 'stale'}
 

@@ -79,7 +79,13 @@ export function PaperBotPerformanceDrawer({ data, open, onClose }: { readonly da
       </dl>
       {data.turnover.reason ? <p>{t(locale,"sim.bot.performance.turnover")} · {turnoverReasons[data.turnover.reason] ? t(locale,turnoverReasons[data.turnover.reason]) : data.turnover.reason}</p> : null}
       <p>{t(locale,"sim.bot.performance.turnover_basis")} · {botZonedTime(data.turnover.window_start,locale,timeZone)} → {botZonedTime(data.turnover.window_end,locale,timeZone)}</p>
-      <p>{t(locale,"sim.bot.performance.token_scope")} · {botZonedTime(data.llm.first_run_at,locale,timeZone)} → {botZonedTime(data.llm.last_run_at,locale,timeZone)}</p>
+      <p>{locale === "zh" ? "同一账户最近 20 轮，可跨重置" : "Last 20 runs of this account, including prior resets"} · {botZonedTime(data.llm.first_run_at,locale,timeZone)} → {botZonedTime(data.llm.last_run_at,locale,timeZone)}</p>
+      {data.llm.usage_coverage === "partial" ? <p className="text-tm-warn">
+        {locale === "zh" ? "回执不全，仅已记录的输入 / 输出：" : "Partial receipts. Recorded input / output only: "}
+        {data.llm.recorded_prompt_tokens ?? "—"} / {data.llm.recorded_completion_tokens ?? "—"}
+      </p> : data.llm.usage_coverage === "unknown" ? <p className="text-tm-warn">
+        {locale === "zh" ? "没有完整用量回执，不能视为零消耗。" : "Missing usage receipts do not establish zero usage."}
+      </p> : null}
       {data.history.truncated ? <p>{t(locale,"sim.bot.performance.truncated")}</p> : null}
       <p>{t(locale,"sim.bot.performance.basis")}</p><p>{t(locale,"sim.bot.performance.cost_unknown")}</p><p>{t(locale,"sim.bot.performance.deterministic_unavailable")}</p>
     </div> : null}
