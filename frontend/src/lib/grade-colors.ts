@@ -17,16 +17,16 @@
 // the eye lands only on what deviates from the neutral field — the
 // heatmap "disappears" except where there's signal.
 const GRADE_CHIP: Record<string, string> = {
-  "A+": "bg-tm-pos text-tm-bg font-semibold",
+  "A+": "bg-tm-pos-soft text-tm-pos font-bold ring-1 ring-inset ring-tm-pos/50",
   A: "bg-tm-pos-soft text-tm-pos font-semibold",
   "A-": "bg-tm-pos-soft text-tm-pos",
-  B: "bg-tm-pos-soft text-tm-pos",
+  B: "text-tm-pos",
   // Neutral majority recedes: no background, faint text. Quiet field.
   "C+": "text-tm-fg-2",
   C: "text-tm-muted",
   // Weakness draws attention back — red blocks against the quiet field.
-  D: "bg-tm-neg-soft text-tm-neg",
-  F: "bg-tm-neg text-tm-bg font-semibold",
+  D: "text-tm-neg",
+  F: "bg-tm-neg-soft text-tm-neg font-bold ring-1 ring-inset ring-tm-neg/50",
 };
 
 const EMPTY_CHIP = "text-tm-muted";

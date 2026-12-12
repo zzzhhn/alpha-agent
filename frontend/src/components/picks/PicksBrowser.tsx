@@ -25,8 +25,9 @@ import TimezoneMenu from "./TimezoneMenu";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
 import { formatZonedDateTime } from "@/lib/format-datetime";
 import { loadPicksView, storePicksView, clearPicksView, type PicksViewState } from "@/lib/picks-view-state";
-import { TmTooltip } from "@/components/tm/TmTooltip";
-import { Info } from "lucide-react";
+import { ArrowUpRight, BookOpen, ChevronDown, Search } from "lucide-react";
+import { RatingRibbon } from "./RatingRibbon";
+import { SnapshotLedger } from "./SnapshotLedger";
 import ConvictionBand from "./ConvictionBand";
 import { TmPane } from "@/components/tm/TmPane";
 import { TmStatePane } from "@/components/tm/TmStatePane";
@@ -384,8 +385,6 @@ function PicksBrowserView({
   const copy =
     locale === "zh"
       ? {
-          picks: "选股",
-          signals: resultQuery.search ? `${count} 条匹配` : `${count} 条信号`,
           asOf: "数据时间",
           marketDate: "交易所交易日",
           run: "快照",
@@ -414,8 +413,6 @@ function PicksBrowserView({
             "模型排名分由低到高 · 偏空候选 UW／SELL",
         }
       : {
-          picks: "PICKS",
-          signals: resultQuery.search ? `${count} matches` : `${count} signals`,
           asOf: "AS OF",
           marketDate: "EXCHANGE SESSION",
           run: "RUN",
@@ -444,32 +441,39 @@ function PicksBrowserView({
             "Lowest model rank first · bearish candidates UW / SELL",
         };
 
-  const directionalCount = data.picks.filter((card) =>
-    resultQuery.side === "short" ? ["UW", "SELL"].includes(card.rating) : ["BUY", "OW"].includes(card.rating),
-  ).length;
+  const directional = (card: RatingCard) =>
+    resultQuery.side === "short" ? ["UW", "SELL"].includes(card.rating) : ["BUY", "OW"].includes(card.rating);
+  const directionalCount = data.picks.filter(directional).length;
 
   return (
     <PaperUserScope.Provider value={{ userId, notifyOrder }}>
     <div ref={rootRef} onClickCapture={rememberView}>
       <WorkbenchHeader
-        eyebrow={`01 · ${locale === "zh" ? "理解变化" : "UNDERSTAND CHANGES"}`}
-        title={locale === "zh" ? "今日组合决策" : "Today’s Portfolio Decision"}
-        subtitle={locale === "zh" ? "核对快照与驱动，再进入模拟仓验证。" : "Review the snapshot and drivers, then validate on paper."}
+        title={locale === "zh" ? "今日推荐" : "Today’s Picks"}
+        subtitle={locale === "zh" ? "排名不是交易指令，HOLD 表示观望。" : "Rank is not an order. HOLD means wait."}
         statuses={[
           { label: locale === "zh" ? "数据时间" : "As of", value: asOf },
           { label: locale === "zh" ? "快照" : "Snapshot", value: requestError ? (locale === "zh" ? "更新失败" : "UPDATE FAILED") : queryPending ? (locale === "zh" ? "待更新" : "UPDATING") : snapshotStatus === "unknown" ? (locale === "zh" ? "未确认" : "UNCONFIRMED") : snapshotStatus === "stale" ? (locale === "zh" ? "过期" : "STALE") : (locale === "zh" ? "有效" : "CURRENT"), tone: snapshotStatus !== "current" || queryPending || requestError ? "warning" : "positive" },
-          { label: locale === "zh" ? "方向" : "Side", value: side === "short" ? (locale === "zh" ? "做空" : "SHORT") : (locale === "zh" ? "做多" : "LONG") },
         ]}
-        action={<TmLinkButton href="/paper" variant="primary" size="md">{locale === "zh" ? "02 · 打开组合工作台" : "02 · OPEN PORTFOLIO WORKSPACE"}</TmLinkButton>}
+        action={<TmLinkButton href="/paper" variant="primary" size="md">{locale === "zh" ? "打开模拟仓" : "Open paper trading"} <ArrowUpRight aria-hidden className="size-4" /></TmLinkButton>}
       />
-      <section className="border-b border-tm-rule bg-tm-bg px-4" aria-label={locale === "zh" ? "策略说明" : "Policy note"}>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
-        <p className="text-sm leading-6 text-tm-fg-2">
-          {locale === "zh"
-            ? `${data.picks.length} 只候选 · ${directionalCount} 只方向评级。排名不是交易指令，HOLD 表示观望。`
-            : `${data.picks.length} candidates · ${directionalCount} directional ratings. Rank is not an order; HOLD means wait.`}
-        </p>
-        <TmButton variant="ghost" size="sm" aria-expanded={showMethod} aria-controls="picks-method" onClick={() => setShowMethod(v => !v)}>{locale === "zh" ? "统计口径" : "Metric definitions"}</TmButton>
+      <section className="border-b border-tm-rule px-4 sm:px-5" aria-label={locale === "zh" ? "策略说明" : "Policy note"}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 py-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-tm-fg-2">
+            <span>{resultQuery.side === "short" ? (locale === "zh" ? "看空" : "Bearish") : (locale === "zh" ? "看多" : "Bullish")}</span>
+            <span className="font-tm-mono text-lg font-medium tabular-nums text-tm-fg">{directionalCount}<span className="mx-1.5 text-sm text-tm-muted">/</span>{count}</span>
+            <span>{resultQuery.search ? (locale === "zh" ? "条匹配" : "matches") : (locale === "zh" ? "只候选" : "candidates")}</span>
+            {count > 0 && <span className="hidden lg:inline-flex"><RatingRibbon ratings={data.picks.map(pick => pick.rating)} zh={locale === "zh"} /></span>}
+          </div>
+          <TmButton variant="ghost" size="xs" aria-expanded={showMethod} aria-controls="picks-method" onClick={() => setShowMethod(v => !v)}>
+            {locale === "zh" ? "统计口径" : "Metric definitions"} <ChevronDown aria-hidden className={showMethod ? "size-3.5 rotate-180" : "size-3.5"} />
+          </TmButton>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+            <TmButton variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => setRecords({})}>
+              <BookOpen className="size-3.5" aria-hidden /> {locale === "zh" ? "研究记录" : "Research records"}
+            </TmButton>
+            <InvestmentEvidence compact sleeve={data.run?.sleeve === "strategic" ? "strategic" : "tactical"} policyId={data.run?.policy_id} showPaperLink={false} />
+          </div>
         </div>
         {showMethod ? <p id="picks-method" className="border-t border-tm-rule py-3 text-sm leading-6 text-tm-fg-2">{locale === "zh" ? "五日／一月列统计的是快照截至日之前的次日方向命中率，不是持有五日／一月的收益。缺失值下方显示有效样本数／最低要求；不完整信号的更新时间以对应行提示为准。" : "Trailing windows measure next-day direction hits as of the snapshot, not holding-period returns. Missing rates show evaluated samples / minimum required. Partial signals may be older; check each row's date warning."}</p> : null}
         {factorMode === "long" ? (
@@ -479,8 +483,6 @@ function PicksBrowserView({
         ) : null}
       </section>
       <TmSubbar>
-        <TmSubbarKV label={copy.picks} value={copy.signals} />
-        <TmSubbarSep />
         <TimezoneMenu zh={locale === "zh"} />
         {data.run ? (
           <>
@@ -548,36 +550,9 @@ function PicksBrowserView({
           />
         ) : null}
         {!searching && !queryMismatch && data.changes ? (
-          <section className="border-b border-tm-rule bg-tm-bg px-4 py-3" aria-labelledby="changes-heading">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="changes-heading" className="font-tm-mono text-xs font-semibold uppercase tracking-[0.08em] text-tm-fg">
-                <span className="inline-flex items-center gap-2">{locale === "zh" ? "相对上一快照的组合变化 · 评级变化" : "PORTFOLIO / TIER CHANGES VS PRIOR SNAPSHOT"}<TmTooltip ariaLabel={locale === "zh" ? "评级变化定义" : "Tier-change definition"} width={300} content={locale === "zh" ? "同一股票在当前与上一份同政策快照各自 Top-50 中，BUY/OW/HOLD/UW/SELL 档位改变。不是 A–F 维度评级、价格涨跌、盈利或交易指令。" : "The same stock changed BUY/OW/HOLD/UW/SELL tier within each comparable same-policy snapshot’s Top-50. Not A–F grades, price moves, profit or orders."}><Info className="h-3.5 w-3.5" strokeWidth={1.75} /></TmTooltip></span>
-              </h2>
-              {data.changes.available && data.changes.turnover != null ? <span className="font-tm-mono text-xs text-tm-muted">{locale === "zh" ? "名单换手" : "NAME TURNOVER"} {(data.changes.turnover * 100).toFixed(1)}%</span> : null}
-            </div>
-            <p className="mt-1 text-xs text-tm-muted">{data.changes.prior_market_date ?? "—"} → {data.changes.current_market_date ?? data.run?.market_date ?? "—"} · {locale === "zh" ? "交易所交易日 · 同政策 · 各快照 Top-50" : "Exchange sessions · same policy · each snapshot’s Top-50"}</p>
-            {data.changes.available ? (
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <ChangeList tone="text-tm-pos" title={locale === "zh" ? "新增" : "ADDED"} empty={locale === "zh" ? "无新增" : "No additions"} items={data.changes.added.map((item) => `${item.ticker} #${item.current_rank ?? "—"}`)} />
-                <ChangeList tone="text-tm-neg" title={locale === "zh" ? "移出" : "REMOVED"} empty={locale === "zh" ? "无移出" : "No removals"} items={data.changes.removed.map((item) => `${item.ticker} #${item.prior_rank ?? "—"}`)} />
-                <ChangeList tone="text-tm-accent" title={locale === "zh" ? "评级变化" : "TIER CHANGES"} empty={locale === "zh" ? "无评级变化" : "No tier changes"} items={data.changes.tier_changes.map((item) => `${item.ticker} ${item.prior_tier ?? "—"}→${item.current_tier ?? "—"}`)} />
-              </div>
-            ) : (
-              <p className="mt-2 font-tm-mono text-xs leading-5 text-tm-muted">{factorMode === "long" ? (locale === "zh" ? "独立战略政策尚未积累两个同政策快照，因此不伪造跨政策变化。" : "The independent strategic policy does not yet have two same-policy snapshots, so cross-policy changes are not fabricated.") : (locale === "zh" ? "尚无可比的上一份同政策快照。" : "No comparable prior snapshot exists for this policy.")}</p>
-            )}
-          </section>
+          <SnapshotLedger changes={data.changes} marketDate={data.run?.market_date}
+            strategic={resultQuery.mode === "long"} zh={locale === "zh"} />
         ) : null}
-        {/* Keep personal context and policy evidence reachable without
-            placing closed panel bodies ahead of the candidate table. */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-tm-rule px-4 py-2">
-          <TmButton variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => setRecords({})}>{locale === "zh" ? "研究记录" : "Research records"}</TmButton>
-          <InvestmentEvidence compact sleeve={data.run?.sleeve === "strategic" ? "strategic" : "tactical"} policyId={data.run?.policy_id} showPaperLink={false} />
-        </div>
-
-          {/* ★ Highest-Conviction hero band — top-3 of the current board as
-              decision-first cards (ALPHACORE design). Hidden during an active
-              search, where the result set is a lookup, not a conviction ranking. */}
-
 
           <TmPane
             title={copy.paneTitle}
@@ -630,8 +605,10 @@ function PicksBrowserView({
                 {t(locale, "picks.stale_freeze_banner")}
               </div>
             ) : null}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tm-rule px-4 py-2 sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <div className="relative max-w-full">
+              <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-tm-muted" />
               <TmInput
                 ref={searchInput}
                 aria-label={copy.placeholder}
@@ -645,8 +622,10 @@ function PicksBrowserView({
                 maxLength={12}
                 fieldSize="sm"
                 className="w-64 max-w-full"
-                inputClassName="rounded-[2px]"
+                inputClassName="rounded-[2px] !pl-8"
               />
+              </div>
+              <span className="hidden text-xs text-tm-muted lg:inline">{locale === "zh" ? "点方向一致度可查看样本" : "Select agreement values for samples"}</span>
               {searching ? <TmButton variant="ghost" size="sm" onClick={() => setSearch("")}>{locale === "zh" ? "清除搜索" : "Clear search"}</TmButton> : null}
               {queryPending && queryMismatch ? (
                 <span role="status" className="font-tm-mono text-xs text-tm-muted">
@@ -692,8 +671,4 @@ function PicksBrowserView({
     </div>
     </PaperUserScope.Provider>
   );
-}
-
-function ChangeList({ title, items, empty, tone }: { readonly title: React.ReactNode; readonly items: readonly string[]; readonly empty: string; readonly tone: string }) {
-  return <div className="rounded-[2px] border border-tm-rule bg-tm-bg-2 px-3 py-2"><div className={`font-tm-mono text-xs font-semibold uppercase ${tone}`}>{title}</div><p className="mt-1 truncate font-tm-mono text-xs text-tm-fg-2" title={items.join(" · ")}>{items.length ? items.slice(0, 5).join(" · ") : empty}</p></div>;
 }

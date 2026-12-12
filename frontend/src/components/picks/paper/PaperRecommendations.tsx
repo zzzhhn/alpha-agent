@@ -101,13 +101,13 @@ export default function PaperRecommendations({
           );
         })}
       </div>
-      <TmTableFrame className="hidden sm:block">
+      <TmTableFrame className="hidden sm:block lg:grow">
       <TmTable
         density="standard"
         caption={t(locale, "sim.workspace.today_picks")}
-        className="min-w-[720px] text-left"
+        className={clsx("min-w-[680px] text-left", picks.length >= 4 && "lg:h-full")}
       >
-        <TmTableHead>
+        <TmTableHead className="lg:h-8">
           <TmTableRow>
             {[t(locale, "sim.workspace.company_ticker"), locale === "zh" ? "评级" : "Rating", t(locale, "sim.workspace.latest_close"), t(locale, "sim.workspace.day_change"), t(locale, "sim.workspace.rank_score"), t(locale, "sim.workspace.rationale"), ""].map((label) => (
               <TmTableHeaderCell key={label || "action"} className={!label ? "sticky right-0 z-10 bg-tm-bg-2" : undefined}>{label || <span className="sr-only">{locale === "zh" ? "操作" : "Action"}</span>}</TmTableHeaderCell>
@@ -129,11 +129,11 @@ export default function PaperRecommendations({
               <TmTableRow
                 key={pick.ticker}
                 selected={selected}
-                className={selected ? "outline outline-1 -outline-offset-1 outline-tm-accent" : undefined}
+                className={selected ? "[&>th]:shadow-[inset_3px_0_var(--tm-accent)] [&>*]:!bg-[color-mix(in_srgb,var(--tm-accent)_10%,var(--tm-bg))]" : undefined}
               >
                 <TmTableRowHeader className="!py-3 font-normal">
                   <div className="font-tm-mono text-sm font-semibold text-tm-accent">{pick.ticker}</div>
-                  <HoverTip content={company ?? (locale === "zh" ? "数据源未返回公司名称" : "The data source returned no company name")} className="max-w-48" width={240}><span className="truncate text-xs text-tm-muted">{company ?? (locale === "zh" ? "名称缺失" : "Name unavailable")}</span></HoverTip>
+                  <HoverTip content={company ?? (locale === "zh" ? "数据源未返回公司名称" : "The data source returned no company name")} className="max-w-[clamp(8rem,11vw,12rem)]" width={240}><span className="truncate text-xs text-tm-muted">{company ?? (locale === "zh" ? "名称缺失" : "Name unavailable")}</span></HoverTip>
                 </TmTableRowHeader>
                 <TmTableCell className={clsx("text-xs font-semibold", TIER_TONE[pick.rating] ?? "text-tm-fg-2")}>{pick.rating}</TmTableCell>
                 <TmTableCell numeric className="text-xs text-tm-fg-2">
@@ -142,14 +142,14 @@ export default function PaperRecommendations({
                 </TmTableCell>
                 <TmTableCell numeric className={clsx(
                   "text-xs",
-                  (pick.daily_change_pct ?? 0) >= 0 ? "text-tm-pos" : "text-tm-neg",
+                  pick.daily_change_pct == null ? "text-tm-muted" : pick.daily_change_pct >= 0 ? "text-tm-pos" : "text-tm-neg",
                 )}>{pct(pick.daily_change_pct)}</TmTableCell>
                 <TmTableCell numeric className="text-xs text-tm-fg-2" title={t(locale, "sim.workspace.rank_score_tip")}>
                   {typeof rankScore === "number" ? rankScore : "—"}
                 </TmTableCell>
                 <TmTableCell className="max-w-48 text-xs leading-4 text-tm-muted">{rationale || "—"}</TmTableCell>
                 <TmTableCell className="sticky right-0 border-l border-tm-rule bg-tm-bg-2 text-right">
-                  <TmButton variant="secondary" disabled={!actionable || !hasSessionClose(pick)} onClick={() => onSelect(pick)} aria-pressed={selected}>
+                  <TmButton variant="secondary" className={selected ? "!border-tm-accent !text-tm-accent" : undefined} disabled={!actionable || !hasSessionClose(pick)} onClick={() => onSelect(pick)} aria-pressed={selected}>
                     {selected ? (locale === "zh" ? "已选择" : "Selected") : (locale === "zh" ? "选择" : "Select")}
                   </TmButton>
                 </TmTableCell>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Bot, UserRound } from "lucide-react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { fetchPicks, type PicksResponse } from "@/lib/api/picks";
@@ -37,6 +38,7 @@ import { t } from "@/lib/i18n";
 import { shouldChartPaperCurve } from "@/lib/paper-curve";
 import { TmStatePane } from "@/components/tm/TmStatePane";
 import SimOrderForm from "../SimOrderForm";
+import { AccountMetrics } from "./AccountMetrics";
 import { Metric, TwoStepConfirm } from "./PaperUi";
 import PaperRecommendations from "./PaperRecommendations";
 import PaperPositionsWithSource from "./PaperPositionsWithSource";
@@ -94,10 +96,16 @@ export default function PaperScreen() {
         className="paper-account-tabs shrink-0" active={kind} idBase="paper-accounts"
         ariaLabel={t(locale, "sim.accounts.label")}
         items={[
-          { key: "human", label: t(locale, "sim.accounts.human") },
-          { key: "bot", label: t(locale, "sim.accounts.bot") },
+          { key: "human", icon: <UserRound aria-hidden className="size-[17px]" />, label: t(locale, "sim.accounts.human") },
+          { key: "bot", icon: <Bot aria-hidden className="size-[18px]" />, label: t(locale, "sim.accounts.bot") },
         ]}
-        onChange={next => { if (next !== kind) changeAccount(next); }}
+        onChange={next => {
+          if (next !== kind) changeAccount(next);
+          else if (navigating) {
+            // A second click can reverse an in-flight route. Keep the committed account and its query intact.
+            startNavigation(() => router.replace(returnUrl, { scroll: false }));
+          }
+        }}
       />
       <PaperHeaderHost.Provider value={headerHost}>
         <div role="tabpanel" id={`paper-accounts-panel-${kind === "human" ? "bot" : "human"}`} hidden />
@@ -391,7 +399,6 @@ function HumanPaperScreen({ userId, summary, pickQuery, returnUrl, receipt, onOr
   return (
     <TmScreen className="paper-account-body">
       <PaperAccountHeader
-        eyebrow={locale === "zh" ? "每日工作流 · 组合执行" : "Daily workflow · Portfolio execution"}
         title={<span className="[overflow-wrap:anywhere]">{summary.name}</span>}
         subtitle={zh ? "选择推荐、提交模拟单，再回看持仓与收益。" : "Select a recommendation, place a paper order, then review positions and returns."}
         statuses={[
@@ -407,12 +414,12 @@ function HumanPaperScreen({ userId, summary, pickQuery, returnUrl, receipt, onOr
           <TmButton variant="ghost" aria-expanded={guideOpen} aria-controls="paper-account-help" onClick={() => setGuideOpen(open => !open)}>{zh ? "账户与规则" : "Account & rules"}</TmButton>
         }
       >
-        <div className="grid grid-cols-2 gap-4 px-6 py-4 sm:grid-cols-4">
+        <AccountMetrics curve={!accountUnavailable && !equityError && shouldChartPaperCurve(account) ? curve : null}>
           <Metric label={t(locale, "sim.account.nav")} value={!accountUnavailable && account.portfolio_value !== null ? `$${FMT.format(account.portfolio_value)}` : "—"} />
           <Metric label={t(locale, "sim.account.cash")} value={!accountUnavailable ? `$${FMT.format(account.available_cash)}` : "—"} />
           <Metric label={t(locale, "sim.account.unrealized")} value={!accountUnavailable && account.unrealized_pnl !== null ? `${account.unrealized_pnl > 0 ? "+" : account.unrealized_pnl < 0 ? "-" : ""}$${FMT.format(Math.abs(account.unrealized_pnl))}` : "—"} tone={accountUnavailable || !account.unrealized_pnl ? "text-tm-fg" : account.unrealized_pnl > 0 ? "text-tm-pos" : "text-tm-neg"} />
           <Metric label={t(locale, "sim.workspace.total_return")} value={!accountUnavailable && totalReturn != null ? `${totalReturn > 0 ? "+" : ""}${totalReturn.toFixed(2)}%` : "—"} tone={accountUnavailable || !totalReturn ? "text-tm-fg" : totalReturn > 0 ? "text-tm-pos" : "text-tm-neg"} />
-        </div>
+        </AccountMetrics>
         {!accountUnavailable ? <PaperDailyValuation account={account} locale={locale} /> : null}
         {guideOpen ? (
           <div id="paper-account-help" className="flex flex-wrap items-center justify-between gap-4 border-t border-tm-rule px-6 py-3 text-xs leading-5 text-tm-muted">
@@ -430,6 +437,7 @@ function HumanPaperScreen({ userId, summary, pickQuery, returnUrl, receipt, onOr
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.85fr)]">
         <TmPane
           className="min-w-0 lg:border-r lg:border-tm-rule"
+          bodyClassName="lg:grow"
           title={zh ? "今日推荐 · 选择标的" : "Today's picks · Select a ticker"}
           meta={
             <span className="flex flex-wrap items-center gap-3"><span>{picksRun ? `${picksRun.market_date} · RUN #${picksRun.run_id}` : "—"}</span><TmLinkButton href={picksHref}>{zh ? "全部推荐" : "All picks"}</TmLinkButton></span>

@@ -22,6 +22,18 @@ describe("expanded workspace layout contracts", () => {
     expect(html).toContain("95.00%");
     expect(html).not.toContain("<details");
   });
+  it("summarizes measured fields across pages without counting missing denominators as zero", () => {
+    const fields = coverage.field_coverage.map((field, i) => ({
+      ...field, n_total: i === 0 ? 0 : 200, n_present: i === 0 ? 0 : i === 17 ? 10 : 180,
+    }));
+    const html = renderToStaticMarkup(<UniverseCoverage coverage={{ ...coverage, field_coverage: fields }} />);
+    const summary = html.split("</summary>")[0];
+    expect(summary).toContain("17/18 个字段可测");
+    expect(summary).toContain("field_17");
+    expect(summary).toContain("5.00%");
+    expect(summary).toContain("85.00%");
+  });
+
   it("bounds a long coverage group to eight fields and retains its full count", () => {
     const html = renderToStaticMarkup(<UniverseCoverage coverage={coverage} />);
     expect(html).toContain("18 个字段");

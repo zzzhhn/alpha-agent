@@ -21,7 +21,7 @@ import { TmPagination } from "@/components/tm/TmPagination";
 import PicksEvidenceDialog from "./PicksEvidenceDialog";
 import GradeLegend from "./GradeLegend";
 import { TmTooltip } from "@/components/tm/TmTooltip";
-import { slideVisibleResults, useResultMotion } from "@/hooks/useResultMotion";
+import { useResultMotion } from "@/hooks/useResultMotion";
 import styles from "./PicksTable.module.css";
 
 const HEADER_CLASS = "text-[12px] select-none";
@@ -78,8 +78,9 @@ export default function PicksTable({
     // TmPagination also calls onPageChange(1) when the page size changes.
     if (pageSizeRef.current === pageSize) {
       requestPageMotion(next, () => {
-        const list = viewportRef.current?.querySelector<HTMLElement>("[data-picks-scroll], [role=list]");
-        return slideVisibleResults(list, compact ? ":scope > article" : "tbody > tr", next > page);
+        // A page replaces records; its rows did not move between positions.
+        const body = viewportRef.current?.querySelector<HTMLElement>("[data-picks-scroll] tbody, [role=list]");
+        return body ? [body.animate([{ opacity: 0.94 }, { opacity: 1 }], { duration: 140, easing: "ease-out" })] : [];
       });
     }
     setPaging({ source: picks, page: next });
@@ -112,11 +113,8 @@ export default function PicksTable({
 
   return (
     <div ref={viewportRef}>
-    <div className="border-b border-tm-rule px-3 py-2 text-xs text-tm-muted">
-      {zh ? "点击方向一致度数值，查看样本与统计说明" : "Select direction-hit values for sample details and definitions"}
-    </div>
     {compact ? <div className={styles.cardsViewport}><PicksCards onResearchOpen={onResearchOpen} stockHref={stockHref} picks={visiblePicks} rankOffset={offset} ranked={ranked} ordersDisabled={ordersDisabled} side={side} onEvidenceOpen={card => setEvidence({ source: picks, card, open: true })} /></div> : <TmTableFrame data-picks-scroll role="region" aria-label={zh ? "候选表滚动区" : "Candidate table scroll area"} tabIndex={0} className="max-h-[min(68vh,44rem)] overflow-y-auto overscroll-contain">
-    <TmTable density="standard" caption={locale === "zh" ? "今日推荐明细" : "Today's recommendations"} className="w-full">
+    <TmTable density="compact" caption={locale === "zh" ? "今日推荐明细" : "Today's recommendations"} className="w-full [&_td]:px-2 [&_th]:px-2 2xl:[&_td]:px-3 2xl:[&_th]:px-3">
       <TmTableHead className="sticky top-0 z-10 shadow-[0_1px_0_var(--tm-rule)]">
         <TmTableRow>
           <TmTableHeaderCell className={`${HEADER_CLASS} w-8`}>
@@ -140,17 +138,17 @@ export default function PicksTable({
               <span className="cursor-help">{zh ? "排名分" : "Rank score"}</span>
             </TmTooltip>
           </TmTableHeaderCell>
-          <TmTableHeaderCell textAlign="right" className={HEADER_CLASS}>
+          <TmTableHeaderCell textAlign="right" className={`${HEADER_CLASS} w-[calc(28ch+3rem)] min-w-[calc(28ch+3rem)] border-l border-tm-rule`}>
             <HoverTip content={zh ? "次日方向的历史一致度，不是未来胜率。点击行内数值查看样本详情。" : "Historical next-day direction agreement, not future win probability. Select a row's values for sample details."} placement="bottom" width={280}>
-              <span className="flex flex-col gap-2 cursor-help">
-                <span>{t(locale, "picks_table.col_confidence")}</span>
-                <span className="grid grid-cols-4 gap-x-3 text-right font-normal normal-case tracking-normal">
-                  {(["picks_table.cons_5d", "picks_table.cons_1m", "picks_table.cons_1y", "picks_table.cons_hist"] as const).map(key => <span key={key} className="min-w-14">{t(locale, key)}</span>)}
+              <span className="flex flex-col gap-1 cursor-help">
+                <span>{zh ? "次日方向一致度" : "Next-day agreement"}</span>
+                <span className="grid grid-cols-4 gap-x-2 text-right font-normal normal-case tracking-normal">
+                  {(["picks_table.cons_5d", "picks_table.cons_1m", "picks_table.cons_1y", "picks_table.cons_hist"] as const).map(key => <span key={key} className="min-w-[7ch]">{t(locale, key).replace(/^1[日dD]\s*\/\s*/, "")}</span>)}
                 </span>
               </span>
             </HoverTip>
           </TmTableHeaderCell>
-          <TmTableHeaderCell className={HEADER_CLASS}>
+          <TmTableHeaderCell className={`${HEADER_CLASS} border-l border-tm-rule`}>
             <GradeLegend method={gradeMethod} hidden={hiddenDims} locale={locale} />
             <GradeStripHeader locale={locale} hidden={hiddenDims} />
           </TmTableHeaderCell>

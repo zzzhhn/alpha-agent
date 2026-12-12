@@ -31,6 +31,7 @@ import { TmScreen, TmPane, TmCols2 } from "@/components/tm/TmPane";
 import { TmChip } from "@/components/tm/TmSubbar";
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
 import { DecisionStrip } from "@/components/workbench/DecisionStrip";
+import { ResearchDiagram } from "@/components/workbench/ResearchDiagram";
 import { ResultArrival } from "@/components/research/ResultArrival";
 import { TmKpi, TmKpiGrid } from "@/components/tm/TmKpi";
 import { TmButton, TmIconButton } from "@/components/tm/TmButton";
@@ -382,13 +383,12 @@ export default function ScreenerPage() {
 
       {!result && (
         <TmPane title={locale === "zh" ? "候选清单" : "Candidate basket"} meta={running ? (locale === "zh" ? "运行中" : "Running") : (locale === "zh" ? "尚未运行" : "Not run")}>
-          <div className="grid min-h-[132px] items-center gap-4 px-4 py-5 md:grid-cols-[1.1fr_1fr]" role="status" aria-busy={running}>
+          <div className="flex min-h-[132px] items-center gap-5 px-5 py-4" role="status" aria-busy={running}>
+            <div className="hidden w-40 shrink-0 sm:block"><ResearchDiagram kind="screen" /></div>
             <div>
-              <p className="text-base font-semibold text-tm-fg">{running ? (locale === "zh" ? "正在计算因子排名" : "Calculating factor ranks") : (locale === "zh" ? "候选股将在这里呈现" : "Your candidate basket appears here")}</p>
-              <p className="mt-2 max-w-md font-tm-mono text-xs leading-5 text-tm-muted">{running ? (locale === "zh" ? "筛选完成后可检查综合排名、行业结构与因子贡献。" : "When complete, review ranks, sector exposure, and factor contributions.") : selections.length ? (locale === "zh" ? "已选因子。检查配置后运行选股，综合分不代表预期收益。" : "Factors selected. Review the configuration and run; rank scores are not expected returns.") : (locale === "zh" ? "先勾选一个或多个因子，再运行选股。" : "Choose one or more factors before running the screen.")}</p>
-            </div>
-            <div className="grid grid-cols-3 gap-3 border-l border-tm-rule pl-4 font-tm-mono text-xs text-tm-muted">
-              {(locale === "zh" ? ["综合排名", "行业分布", "因子贡献"] : ["Rank", "Sector mix", "Contributions"]).map((label) => <div key={label}><span>{label}</span><div aria-hidden="true" className={`mt-3 h-1.5 bg-tm-bg-3 ${running ? "animate-pulse motion-reduce:animate-none" : ""}`} /></div>)}
+              <p className="font-tm-serif text-lg font-semibold text-tm-fg">{running ? (locale === "zh" ? "正在计算因子排名" : "Calculating factor ranks") : (locale === "zh" ? "候选股将在这里呈现" : "Your candidate basket appears here")}</p>
+              <p className="mt-2 text-sm leading-5 text-tm-fg-2">{running ? (locale === "zh" ? "筛选完成后可检查综合排名、行业结构与因子贡献。" : "When complete, review ranks, sector exposure, and factor contributions.") : selections.length ? (locale === "zh" ? "已选因子。检查配置后运行选股，综合分不代表预期收益。" : "Factors selected. Review the configuration and run; rank scores are not expected returns.") : (locale === "zh" ? "先勾选一个或多个因子，再运行选股。" : "Choose one or more factors before running the screen.")}</p>
+              {!running && <p className="mt-3 font-tm-mono text-xs text-tm-muted">{locale === "zh" ? "01 综合排名　 02 行业分布　 03 因子贡献" : "01 Rank　 02 Sector mix　 03 Factor contribution"}</p>}
             </div>
           </div>
         </TmPane>
@@ -894,14 +894,12 @@ function UniverseFilterPane({
             value={minCap}
             onChange={onMinCap}
             presets={capPresets}
-            placeholder="10000000000"
           />
           <CapInputWithPresets
             label={t(locale, "screener.universe.maxCap")}
             value={maxCap}
             onChange={onMaxCap}
             presets={capPresets}
-            placeholder="3000000000000"
           />
         </div>
         <div className="border-t border-tm-rule pt-4">
@@ -917,24 +915,28 @@ function CapInputWithPresets({
   value,
   onChange,
   presets,
-  placeholder,
 }: {
   readonly label: string;
   readonly value: string;
   readonly onChange: (v: string) => void;
   readonly presets: readonly { label: string; value: string }[];
-  readonly placeholder?: string;
 }) {
+  const { locale } = useLocale();
+  const cap = Number(value);
+  const formatted = value.trim() && Number.isFinite(cap) && cap >= 1_000_000
+    ? new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US", { notation: "compact", maximumSignificantDigits: 4 }).format(cap)
+    : null;
   return (
     <div className="flex flex-col gap-1.5">
       <TmInput
         label={label}
         value={value}
         onChange={onChange}
-        placeholder={placeholder}
+        placeholder={locale === "zh" ? "不限" : "No limit"}
         type="number"
       />
       <div className="flex flex-wrap items-center gap-1">
+        {formatted && <span className="order-last ml-auto font-tm-mono text-xs tabular-nums text-tm-fg-2">≈ ${formatted}</span>}
         {presets.map((p) => (
           <TmChip
             key={p.value}

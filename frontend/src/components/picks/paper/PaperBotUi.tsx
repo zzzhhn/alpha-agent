@@ -101,7 +101,7 @@ const reasonKeys: Record<string, TranslationKey> = {
   research_stale:"sim.bot.reason.research_stale", schedule_paused:"sim.bot.reason.schedule_paused",
   schedule_disabled:"sim.bot.reason.schedule_paused", paused:"sim.bot.reason.schedule_paused",
   scheduled:"sim.bot.scheduled", no_slots_enabled:"sim.bot.reason.no_slots_enabled",
-  keep_cash:"sim.bot.reason.keep_cash", keep_positions:"sim.bot.reason.keep_positions",
+  keep_cash:"sim.bot.reason.keep_cash", keep_positions:"sim.bot.reason.keep_positions", hold:"sim.bot.text.keep_positions",
   strategy_no_op:"sim.bot.reason.strategy_no_op", evidence_insufficient:"sim.bot.reason.evidence_insufficient",
   config_changed:"sim.bot.reason.config_changed", execution_window_expired:"sim.bot.reason.execution_window_expired",
   decision_budget_exhausted:"sim.bot.reason.decision_budget_exhausted", model_timeout:"sim.bot.reason.model_timeout",
@@ -149,8 +149,8 @@ export function recordedBotActions(run: PaperBotRun) {
   return Array.isArray(raw) ? raw.map(botRecord).filter((row): row is Record<string,unknown>=>row!==null).map(action=>({...planned.find(plan=>plan.action_id === action.action_id),...action})) : [];
 }
 
-export function PaperBotDecisionSummary({ run, timeZone: explicitZone, actionLimit = 4 }: {
-  readonly run: PaperBotRun; readonly timeZone?: string; readonly actionLimit?: number;
+export function PaperBotDecisionSummary({ run, timeZone: explicitZone, actionLimit = 4, compact = false }: {
+  readonly run: PaperBotRun; readonly timeZone?: string; readonly actionLimit?: number; readonly compact?: boolean;
 }) {
   const { locale } = useLocale();
   const { timeZone: preferredZone } = useTimezonePreference();
@@ -167,16 +167,19 @@ export function PaperBotDecisionSummary({ run, timeZone: explicitZone, actionLim
   const snapshot = sources.flatMap(source => [source?.snapshot_date, source?.research_as_of]).find((value): value is string => typeof value === "string" && !!value);
   const reason = result?.outcome_reason ?? decision?.no_trade_reason;
   const active = run.status === "queued" || run.status === "running";
-  const headingClass = "text-xs font-semibold text-tm-muted";
-  return <div className="space-y-4 text-sm leading-6 text-tm-fg">
-    <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.conclusion")}</h3><p>{botOutcomeLabel(locale, run)}</p><p className="text-xs text-tm-muted">{botReason(locale, typeof reason === "string" ? reason : null)}</p></section>
-    <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.actions")}</h3>{recordedBotActions(run).length ? <PaperBotActions run={run} limit={actionLimit} showHeading={false} timeZone={timeZone} /> : <p className="text-xs text-tm-muted">{active ? "—" : t(locale, "sim.bot.no_order_evidence")}</p>}</section>
-    <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.reason")}</h3><p className="whitespace-pre-wrap break-words">{run.summary ? humanizeBotText(run.summary, locale) : t(locale, active ? "sim.bot.running_hint" : "sim.bot.no_result")}</p></section>
-    <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.evidence")}</h3><dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs text-tm-muted">
+  const hasReferences = evidenceIds.length > 0 || researchId != null || Boolean(snapshot);
+  const headingClass = "text-xs font-medium leading-6 text-tm-muted";
+  return <div className="paper-decision-notes grid min-w-0 gap-2 text-sm leading-6 text-tm-fg">
+    {(!compact || (typeof reason === "string" && reason)) && <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.conclusion")}</h3><div>{!compact && <p>{botOutcomeLabel(locale, run)}</p>}<p className="text-xs leading-6 text-tm-fg-2">{botReason(locale, typeof reason === "string" ? reason : null)}</p></div></section>}
+    <section><h3 className={headingClass}>{t(locale, "sim.bot.summary.actions")}</h3><div className="min-w-0">{recordedBotActions(run).length ? <PaperBotActions run={run} limit={actionLimit} showHeading={false} timeZone={timeZone} /> : <p className="text-xs text-tm-muted">{active ? "—" : t(locale, "sim.bot.no_order_evidence")}</p>}</div></section>
+    {(!compact || !run.summary) && <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.reason")}</h3><p className="whitespace-pre-wrap break-words">{run.summary ? humanizeBotText(run.summary, locale) : t(locale, active ? "sim.bot.running_hint" : "sim.bot.no_result")}</p></section>}
+    <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.evidence")}</h3>{compact && !hasReferences ? (
+      <p className="text-xs text-tm-muted">{active ? "—" : t(locale, "sim.bot.summary.no_references")}</p>
+    ) : <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs text-tm-muted">
       <dt>{t(locale, "sim.bot.text.evidence_ids")}</dt><dd className="break-words font-tm-mono">{evidenceIds.length ? evidenceIds.join(", ") : "—"}</dd>
       <dt>{t(locale, "sim.bot.text.research_run_id")}</dt><dd className="break-words font-tm-mono">{researchId == null ? "—" : String(researchId)}</dd>
       <dt>{t(locale, "sim.bot.summary.snapshot_date")}</dt><dd>{snapshot ? /^\d{4}-\d{2}-\d{2}$/.test(snapshot) ? snapshot : botZonedTime(snapshot, locale, timeZone) : "—"}</dd>
-    </dl></section>
+    </dl>}</section>
     <details className="text-xs text-tm-muted"><summary className="cursor-pointer">{t(locale, "sim.bot.summary.original")}</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.summary || "—"}</p></details>
   </div>;
 }
@@ -205,7 +208,7 @@ export function PaperBotExecutionSummary({ run }: { readonly run: PaperBotRun })
   const {locale}=useLocale();
   const summary=run.order_summary;
   if(!summary) return <p className="text-xs text-tm-muted">{t(locale,"sim.bot.execution_unknown")}</p>;
-  return <section aria-label={t(locale,"sim.bot.execution_summary")} className="space-y-3 border-y border-tm-rule py-3">
+  return <section aria-label={t(locale,"sim.bot.execution_summary")} className="space-y-2 border-y border-tm-rule py-2">
     <div className="flex items-center justify-between text-xs text-tm-muted"><span>{t(locale,"sim.bot.execution_summary")} · {t(locale,"sim.bot.scope.run")} · {summary.total}</span>{summary.cancelled>0 ? <span>{t(locale,"sim.bot.execution_cancelled")} {summary.cancelled}</span> : null}</div>
     <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
       <Metric label={t(locale,"sim.status.filled")} value={String(summary.filled)} />
@@ -335,7 +338,9 @@ export function PaperBotRunDrawer({ userId, run, open, onClose, loading, error, 
   const timings=botRecord(diagnostics?.stage_timings_ms ?? diagnostics?.stage_timings);
   const stages=Array.isArray(diagnostics?.stages) ? diagnostics.stages.map(botRecord).filter((stage): stage is Record<string,unknown>=>stage !== null) : [];
   const reviews = recordedRunReviews(run);
-  return <TmDrawer open={open ?? !!run} onClose={onClose} closeLabel={t(locale,"sim.bot.close")} title={t(locale,"sim.bot.decision")} width="xl">
+  return <TmDrawer open={open ?? !!run} onClose={onClose} closeLabel={t(locale,"sim.bot.close")} title={t(locale,"sim.bot.decision")}
+    description={run ? <span className="font-tm-mono [overflow-wrap:anywhere]">{botZonedTime(run.created_at,locale,timeZone)} · #{run.id}</span> : undefined}
+    width="xl">
     {!run ? <PaperBotState loading={loading} error={error} onRetry={onRetry} /> : <div className="space-y-5 text-sm leading-6 text-tm-fg">
       {loading ? <p role="status" className="text-xs text-tm-muted">{t(locale,"sim.bot.refreshing_details")}</p> : error ? <div><p className="text-xs text-tm-warn">{t(locale,"sim.bot.details_stale")}</p><PaperBotState error={error} onRetry={onRetry} /></div> : null}
       <div className="flex flex-wrap gap-3 font-tm-mono text-xs text-tm-muted"><span>{botOutcomeLabel(locale,run)}{run.status === "queued" || run.status === "running" ? ` · ${botStageLabel(locale,run)}` : ""}</span><span>{botTriggerLabel(locale,run.trigger)}</span><span>{botModelLabel(run.provider,run.model)}</span></div>

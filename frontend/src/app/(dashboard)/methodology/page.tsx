@@ -305,6 +305,7 @@ function DataTab({
   const rows: CatalogRow[] = PANEL_SCHEMA.map((field) => ({
     id: field.name,
     title: field.name,
+    preview: field.source,
     group: field.group,
     search: [field.type, field.source, SCHEMA_PATTERNS[field.coverage][locale]],
     detail: [
@@ -393,6 +394,7 @@ function OperatorsTab({ catalog }: { readonly catalog: OperandCatalogResponse })
     return {
       id: operator.name,
       title: operator.signature || operator.name,
+      preview: description || operator.example || undefined,
       code: true,
       group: category(operator),
       tier: operator.tier ?? "T1",
@@ -441,6 +443,7 @@ function BacktestTab() {
     return {
       id: row.keyBase,
       title: t(locale, key),
+      preview: row.formula,
       group: row.category,
       search: [t("zh", key), t("en", key), row.formula, row.ref],
       detail: [
@@ -485,6 +488,7 @@ const INTRO_CLASS = "px-3 py-2 text-xs leading-relaxed text-tm-fg-2";
 
 interface CatalogRow {
   readonly id: string;
+  readonly preview?: string;
   readonly title: string;
   readonly group: string;
   readonly tier?: string;
@@ -557,10 +561,11 @@ function Catalog({
           {filtered.slice(start, start + PAGE_SIZE).map((row) => (
             <li key={row.id} className="min-w-0">
               <details name={disclosureGroup} className={`group min-w-0 ${disclosureStyles.native}`}>
-                <summary className="grid min-h-8 cursor-pointer list-none grid-cols-[0.75rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-3 py-1.5 text-xs hover:bg-tm-bg-2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-tm-accent group-open:bg-tm-bg-2 sm:grid-cols-[0.75rem_minmax(0,1fr)_auto] [&::-webkit-details-marker]:hidden">
+                <summary className="grid min-h-8 cursor-pointer list-none grid-cols-[0.75rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-3 py-1.5 text-xs hover:bg-tm-bg-2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-tm-accent group-open:bg-tm-bg-2 sm:grid-cols-[0.75rem_minmax(0,1fr)_auto] lg:grid-cols-[0.75rem_minmax(0,1fr)_minmax(0,1.6fr)_minmax(8rem,auto)] lg:gap-x-3 [&::-webkit-details-marker]:hidden">
                   <span aria-hidden="true" className="text-tm-accent"><span className="group-open:hidden">+</span><span className="hidden group-open:inline">−</span></span>
                   <span className={`min-w-0 font-semibold text-tm-fg [overflow-wrap:anywhere] ${row.code ? "font-tm-mono" : ""}`}>{row.title}</span>
-                  <span className="col-start-2 min-w-0 text-tm-muted [overflow-wrap:anywhere] sm:col-start-3 sm:text-right">
+                  <span aria-hidden="true" className="hidden truncate text-tm-muted lg:block">{row.preview}</span>
+                  <span className="col-start-2 min-w-0 text-tm-muted [overflow-wrap:anywhere] sm:col-start-3 sm:text-right lg:col-start-4">
                     {[groups[row.group]?.[locale] ?? row.group, row.tier].filter(Boolean).join(" · ")}
                   </span>
                 </summary>

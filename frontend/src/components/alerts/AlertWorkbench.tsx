@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   BellRing,
   CheckCircle2,
   Clock3,
@@ -37,6 +38,7 @@ import {
 import {
   alertTypeLabel,
   changeSummary,
+  ratingMove,
   evidenceRows,
   impactSummary,
   queueFor,
@@ -68,9 +70,9 @@ const SEVERITIES = ["all", "critical", "warning", "info"] as const;
 const RELEVANCES = ["all", "position", "recommendation", "watchlist", "market", "record"] as const;
 
 const SEVERITY_CLASS = {
-  critical: "border-tm-neg text-tm-neg",
-  warning: "border-tm-warn text-tm-warn",
-  info: "border-tm-info text-tm-info",
+  critical: "text-tm-neg",
+  warning: "text-tm-warn",
+  info: "text-tm-info",
 };
 
 type SeverityFilter = "all" | AlertInboxItem["severity"];
@@ -110,7 +112,6 @@ function queueCount(data: AlertInboxResponse | null, queue: AlertQueue): number 
 
 function alertHeading(zh: boolean) {
   return {
-    eyebrow: zh ? "每日工作流" : "Daily workflow",
     title: zh ? "警报" : "Alerts",
     subtitle: zh ? "先看变化，再决定如何处理。" : "Review the change, then decide what to do.",
   };
@@ -485,6 +486,7 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
   ).length ?? 0;
   const newest = data?.alerts.reduce<string | null>((latest, item) => !latest || item.created_at > latest ? item.created_at : latest, null);
   const hasFilters = severityFilter !== "all" || relevanceFilter !== "all" || !!search.trim();
+  const move = selected && ratingMove(selected);
   const stamp = (value: string | null | undefined) => value ? new Date(value).toLocaleString(zh ? "zh-CN" : "en-US", {month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit"}) : "—";
   function clearFilters() { setSeverityFilter("all"); setRelevanceFilter("all"); setSearch(""); setPage(1); }
 
@@ -504,14 +506,14 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
       />
 
       <DecisionStrip
-        headline={<span className="inline-flex items-center gap-2"><AlertTriangle className={`h-5 w-5 ${needsAction > 0 ? "text-tm-warn" : "text-tm-muted"}`} />{data ? (zh ? `${needsAction} 组待复核` : `${needsAction} to review`) : authRequired ? (zh ? "登录后查看队列" : "Sign in to view queues") : error ? (zh ? "警报暂不可用" : "Alerts unavailable") : (zh ? "正在读取警报" : "Loading alerts")}</span>}
+        headline={<span className="inline-flex items-center gap-2"><AlertTriangle className={`h-5 w-5 ${needsAction > 0 ? "text-tm-warn" : "text-tm-muted"}`} />{data ? (zh ? `已载入 ${needsAction} 组待复核` : `${needsAction} loaded for review`) : authRequired ? (zh ? "登录后查看队列" : "Sign in to view queues") : error ? (zh ? "警报暂不可用" : "Alerts unavailable") : (zh ? "正在读取警报" : "Loading alerts")}</span>}
         description={data?.source_status === "stale"
           ? (zh ? "最新事件已超过 24 小时，以下为历史记录，并非今日新增。" : "Latest event is over 24 hours old. These are historical records, not new alerts today.")
           : data?.source_status === "empty" ? (zh ? "尚无事件记录，不能据此判断没有风险。" : "No events recorded yet; this does not establish an absence of risk.")
           : (zh ? "先复核持仓与候选相关变化；警报不是交易指令。" : "Review changes linked to holdings and picks. Alerts are not trade instructions.")}
         metrics={[
-          { label: zh ? "关联持仓" : "Holdings", value: data ? positionCount : "—" },
-          { label: zh ? "关联候选" : "Picks", value: data ? recommendationCount : "—" },
+          { label: zh ? "关联持仓组" : "Holding groups", value: data ? positionCount : "—" },
+          { label: zh ? "关联候选组" : "Pick groups", value: data ? recommendationCount : "—" },
           { label: zh ? "已载入警报组" : "Alert groups loaded", value: data?.alerts.length ?? "—" },
         ]}
         action={<TmLinkButton href="/methodology#alerts" variant="secondary" size="md">{zh ? "规则与阈值" : "Rules & thresholds"}</TmLinkButton>}
@@ -660,9 +662,9 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
                         }
                       }}
                     >
-                      <div className="flex flex-wrap items-center gap-2"><span className="min-w-16 font-semibold text-lg">{item.ticker}</span><span className={`border px-1.5 py-0.5 text-xs ${SEVERITY_CLASS[item.severity]}`}>{severityLabel(item.severity, locale)}</span><span className="text-xs text-tm-muted">{alertTypeLabel(item, locale)}</span>{(item.occurrences ?? 1) > 1 ? <span className="border border-tm-rule px-1.5 py-0.5 text-xs text-tm-fg-2" title={zh ? `同一标的同类警报在美东同一天出现 ${item.occurrences} 次，已合并显示` : `${item.occurrences} same-type alerts for this ticker on one New York date, shown as one`}>{zh ? `同日 ${item.occurrences} 次` : `${item.occurrences}× that day`}</span> : null}<time dateTime={item.created_at} className="ml-auto shrink-0 text-xs tabular-nums text-tm-muted">{stamp(item.created_at)} · {relativeTime(item.created_at, locale)}</time></div>
-                      <p className="mt-1.5 text-sm leading-5 text-tm-fg">{changeSummary(item, locale)}</p>
-                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-tm-muted"><span>{relevanceLabel(item.relevance, locale)}{item.context.recommendation_rank ? ` #${item.context.recommendation_rank}` : ""}</span><span className={item.confidence === "low" ? "text-tm-warn" : ""}>{zh ? "证据" : "Evidence"} {confidenceLabel(item.confidence,locale)} · {item.confidence_score}/100</span><span>{item.source_count} {zh ? "个来源" : "source(s)"}</span><span className="ml-auto">{workflowLabel(item.state.status,locale)}{active ? " · ✓" : ""}</span></div>
+                      <div className="flex flex-wrap items-center gap-2"><span className="min-w-16 font-semibold text-lg">{item.ticker}</span><span className={`inline-flex items-center gap-1.5 text-xs font-medium ${SEVERITY_CLASS[item.severity]}`}><span aria-hidden className="size-1.5 rounded-full bg-current" />{severityLabel(item.severity, locale)}</span><span className="text-xs text-tm-muted">{alertTypeLabel(item, locale)}</span>{(item.occurrences ?? 1) > 1 ? <span className="border border-tm-rule px-1.5 py-0.5 text-xs text-tm-fg-2" title={zh ? `同一标的同类警报在美东同一天出现 ${item.occurrences} 次，已合并显示` : `${item.occurrences} same-type alerts for this ticker on one New York date, shown as one`}>{zh ? `同日 ${item.occurrences} 次` : `${item.occurrences}× that day`}</span> : null}<time dateTime={item.created_at} className="ml-auto shrink-0 text-xs tabular-nums text-tm-muted">{stamp(item.created_at)} · {relativeTime(item.created_at, locale)}</time></div>
+                      <p className="mt-1.5 font-tm-sans text-sm leading-5 text-tm-fg">{changeSummary(item, locale)}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-tm-muted"><span>{relevanceLabel(item.relevance, locale)}{item.context.recommendation_rank ? ` #${item.context.recommendation_rank}` : ""}</span><span className={item.confidence === "low" ? "text-tm-warn" : ""}>{zh ? "证据" : "Evidence"} {confidenceLabel(item.confidence,locale)} · {item.confidence_score}/100</span><span>{item.source_count} {zh ? "个来源" : "source(s)"}</span><span className={active ? "ml-auto text-tm-fg" : "ml-auto"}>{workflowLabel(item.state.status,locale)}</span></div>
                     </AlertSwipeRow>
                   );
                 })}
@@ -686,7 +688,7 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
                 <div ref={headingRef} className="relative flex min-h-12 items-center justify-between border-b border-tm-rule px-4 text-xs">
                   <span aria-hidden="true" className="alerts-inspector-cue" />
                   <h2 className="relative font-tm-mono text-[18px] font-semibold">{selected.ticker}</h2>
-                  <span className={`relative ${SEVERITY_CLASS[selected.severity].split(" ")[1]}`}>
+                  <span className={`relative ${SEVERITY_CLASS[selected.severity]}`}>
                     {severityLabel(selected.severity, locale)} · {workflowLabel(selected.state.status,locale)}
                   </span>
                 </div>
@@ -699,37 +701,47 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
             ) : (
               <div>
                 <section className="border-b border-tm-rule px-4 py-3">
-                  <p className="text-sm leading-6 text-tm-fg">{changeSummary(selected,locale)}</p>
+                  {move ? (
+                    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
+                      <span className="sr-only">{changeSummary(selected,locale)}</span>
+                      <span aria-hidden className="font-tm-mono text-lg text-tm-muted">{move.from}</span>
+                      <ArrowRight aria-hidden className="size-4 text-tm-muted" />
+                      <strong aria-hidden className="font-tm-mono text-2xl font-semibold text-tm-fg">{move.to}</strong>
+                      <span aria-hidden className="ml-auto text-xs text-tm-muted">{alertTypeLabel(selected, locale)}</span>
+                    </p>
+                  ) : <p className="text-lg font-medium leading-6 text-tm-fg">{changeSummary(selected,locale)}</p>}
+                  {selected.stale && <p className="mt-2 border-l-2 border-tm-warn bg-tm-warn-soft px-2 py-1 text-xs leading-5 text-tm-warn">
+                    {zh ? "历史事件：请先确认最新情况，再判断影响。" : "Historical event: check current conditions before acting."}
+                  </p>}
+                  <p className="mt-1.5 font-tm-sans text-sm leading-5 text-tm-fg-2">{impactSummary(selected, locale)}</p>
+                  <AlertGroupReadWindow item={selected} locale={locale} formatTime={stamp} />
                   <div className="mt-3 grid grid-cols-2 gap-2">
-                    <TmButton disabled={loading || busyId !== null} loading={busyId === selected.id} onClick={()=>void persistState(selected,selected.state.status === "resolved" ? "open" : "resolved")} className="col-span-2">
-                      <CheckCircle2 className="h-3.5 w-3.5" />{selected.state.status === "resolved" ? (zh ? "重新打开" : "Reopen alert") : (selected.occurrences ?? 1) > 1 ? (zh ? `一并处理本组 ${selected.occurrences} 条` : `Resolve all ${selected.occurrences} in group`) : (zh ? "标记已处理" : "Mark resolved")}
+                    <TmButton disabled={loading || busyId !== null} loading={busyId === selected.id} onClick={()=>void persistState(selected,selected.state.status === "resolved" ? "open" : "resolved")} className="col-span-2 !h-auto min-h-8 !whitespace-normal py-1.5">
+                      <CheckCircle2 className="h-3.5 w-3.5" />{selected.state.status === "resolved" ? (zh ? "重新打开" : "Reopen alert") : (selected.occurrences ?? 1) > 1 ? (zh ? `将本组 ${selected.occurrences} 条标记为已处理` : `Resolve all ${selected.occurrences} in group`) : (zh ? "标记已处理" : "Mark resolved")}
                     </TmButton>
                     <TmButton disabled={loading || busyId !== null} onClick={() => snooze(selected, "inspector")} variant="secondary" size="sm"><Clock3 className="h-3 w-3" />{zh ? "稍后 4 小时" : "Snooze 4h"}</TmButton>
                     <div ref={researchRef} className="min-w-0"><TmLinkButton href={alertStockHref(selected.ticker)} onClick={event => rememberResearch(event, selected)} variant="secondary" size="sm" className="w-full"><ExternalLink className="h-3 w-3" />{zh ? "打开研究" : "Research"}</TmLinkButton></div>
                   </div>
-                  <AlertGroupReadWindow item={selected} locale={locale} formatTime={stamp} />
                 </section>
 
                 <section className="border-b border-r border-tm-rule p-4 min-[1680px]:border-r-0">
                   <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-tm-accent">
                     {zh ? "变化证据" : "Change evidence"}
                   </h2>
-                  {selected.stale ? <p className="mt-2 text-xs leading-5 text-tm-warn">{zh ? "历史事件：请先确认最新情况，再判断影响。" : "Historical event: check current conditions before acting."}</p> : null}
-                  <div className="mt-4 border border-tm-rule bg-tm-bg px-3 py-3">
+                  <div className="mt-3 bg-tm-bg px-3 py-3">
                     <p className="text-xs uppercase tracking-[0.1em] text-tm-muted">{zh ? "证据时间窗" : "Evidence window"}</p>
-                    <div className="relative mt-3 flex items-start justify-between before:absolute before:left-2 before:right-2 before:top-1.5 before:h-px before:bg-tm-rule">
-                      {[
-                        [zh ? "事件产生" : "Event", selected.created_at],
-                        [selected.state.updated_at ? (zh ? "最近处理" : "Last action") : (zh ? "尚未处理" : "Not reviewed"), selected.state.updated_at],
-                        [zh ? "队列读取" : "Fetched", data?.as_of],
-                      ].map(([label, stamp], index) => (
-                        <div key={`${label}-${index}`} className="relative z-10 w-1/3 text-center">
-                          <span className={`mx-auto block h-3 w-3 rounded-full border ${index === 0 ? "border-tm-warn bg-tm-warn" : index === 2 ? "border-tm-accent bg-tm-accent" : "border-tm-rule bg-tm-bg"}`} />
-                          <p className="mt-2 text-xs text-tm-fg-2">{label}</p>
-                          <p className="mt-0.5 text-xs leading-5 tabular-nums text-tm-muted">{stamp ? new Date(stamp).toLocaleString(zh ? "zh-CN" : "en-US", {month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}) : "—"}</p>
-                        </div>
-                      ))}
+                    <div className="mt-2 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs">
+                      <div><p className="text-tm-muted">{zh ? "事件产生" : "Event"}</p>
+                        <p className="mt-1 font-tm-mono text-tm-fg-2">{stamp(selected.created_at)}</p></div>
+                      <ArrowRight aria-hidden className="size-4 text-tm-muted" />
+                      <div className="text-right"><p className="text-tm-muted">{zh ? "队列读取" : "Fetched"}</p>
+                        <p className="mt-1 font-tm-mono text-tm-fg-2">{stamp(data?.as_of)}</p></div>
                     </div>
+                    <p className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-tm-rule pt-2 text-xs text-tm-muted">
+                      {selected.state.updated_at ? (
+                        <>{zh ? "最近处理" : "Last action"}<span className="font-tm-mono text-tm-fg-2">{stamp(selected.state.updated_at)}</span></>
+                      ) : (zh ? "暂无处理时间记录" : "No action timestamp recorded")}
+                    </p>
                   </div>
                   <div className="mt-3 divide-y divide-tm-rule border border-tm-rule">
                     {evidenceRows(selected,locale).length > 0 ? evidenceRows(selected,locale).map(([key, value]) => (
@@ -752,7 +764,6 @@ function AlertWorkbenchView({ userId, pending }: { userId: string; pending: bool
                   <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-tm-accent">
                     {zh ? "决策影响" : "Decision impact"}
                   </h2>
-                  <p className="mt-2 text-xs leading-5 text-tm-fg-2">{impactSummary(selected, locale)}</p>
                   <div className="mt-3 grid grid-cols-2 gap-px bg-tm-rule border border-tm-rule text-xs">
                     <div className="bg-tm-bg px-2 py-2">
                       <p className="text-tm-muted">{zh ? "关联对象" : "Linked object"}</p>

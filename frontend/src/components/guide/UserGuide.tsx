@@ -5,7 +5,8 @@ import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmPane, TmScreen } from "@/components/tm/TmPane";
 import { TmInput } from "@/components/tm/TmField";
 import { TmButton, TmLinkButton, TmRowButton } from "@/components/tm/TmButton";
-import { TmStatusPill } from "@/components/tm/TmSubbar";
+import { ArrowUpRight, BookOpenText, Search } from "lucide-react";
+import { ChapterPlate } from "./ChapterPlate";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
 import { GUIDE, GUIDE_SOURCES, GUIDE_VERSION, type Copy } from "./content";
@@ -29,23 +30,24 @@ export function UserGuide() {
   };
 
   const reader = (
-    <div className="grid min-w-0 md:grid-cols-[248px_minmax(0,1fr)]">
+    <div className="grid min-w-0 md:grid-cols-[clamp(230px,21vw,322px)_minmax(0,1fr)]">
       <nav aria-label={searching ? (zh ? "搜索结果" : "Search results") : (zh ? "本章主题" : "Chapter topics")}
         className="min-w-0 border-b border-tm-rule bg-tm-bg-2 md:border-b-0 md:border-r">
-        <div className="border-b border-tm-rule px-4 py-2 font-tm-mono text-xs font-semibold text-tm-muted">
+        <div className="flex items-center gap-2 border-b border-tm-rule px-4 py-3 font-tm-mono text-xs font-medium text-tm-muted">
+          {searching ? <Search aria-hidden className="size-4" /> : <BookOpenText aria-hidden className="size-4" />}
           {searching ? (
             <span role="status">{zh ? `找到 ${visible.length} 项` : `${visible.length} ${visible.length === 1 ? "result" : "results"}`}</span>
           ) : (zh ? "本章主题" : "Chapter topics")}
         </div>
         <ol key={searching ? query.trim() : chapter} role="list"
-          className="max-h-52 divide-y divide-tm-rule overflow-y-auto overscroll-y-contain md:max-h-80">
+          className="max-h-52 divide-y divide-tm-rule overflow-y-auto overscroll-y-contain md:max-h-[26rem]">
           {visible.map(({ entry, chapterTitle }, index) => {
             const active = entry.id === selected?.entry.id;
             return (
               <li key={entry.id}>
                 <TmRowButton aria-current={active || undefined} aria-controls="guide-article"
                   onClick={() => (searching ? setSearchTopic : setTopic)(entry.id)}
-                  className={`flex min-h-11 items-baseline gap-2.5 border-l-2 py-2.5 pl-3.5 pr-4 text-sm leading-5 hover:!bg-tm-bg-3 ${active
+                  className={`flex min-h-11 items-baseline gap-3 border-l-2 py-3.5 pl-3.5 pr-4 text-sm leading-5 hover:!bg-tm-bg-3 ${active
                     ? "border-tm-accent bg-tm-bg font-semibold text-tm-accent"
                     : "border-transparent text-tm-fg-2"}`}>
                   <span aria-hidden="true" className="font-tm-mono text-xs tabular-nums text-tm-muted">
@@ -62,15 +64,15 @@ export function UserGuide() {
         </ol>
       </nav>
       {selected ? (
-        <TmPane className="min-w-0" bodyClassName="px-5 py-6 md:px-8 md:py-7">
-          <article id="guide-article" aria-labelledby="guide-article-title" className="max-w-[70ch]">
+        <TmPane className="min-w-0" bodyClassName="xl:flex-row justify-between gap-8 px-5 py-6 md:px-8 md:py-8 xl:px-10">
+          <article id="guide-article" aria-labelledby="guide-article-title" className="min-w-0 max-w-[76ch] flex-1 [overflow-wrap:anywhere] [text-wrap:pretty]">
             {searching ? <p className="mb-1 font-tm-mono text-xs font-semibold text-tm-accent">{copy(selected.chapterTitle)}</p> : null}
-            <h2 id="guide-article-title" className="mb-4 text-balance font-tm-serif text-2xl font-semibold tracking-tight text-tm-fg">
+            <h2 id="guide-article-title" className="mb-4 text-balance font-tm-serif text-2xl font-semibold leading-tight text-tm-fg">
               {copy(selected.entry.title)}
             </h2>
-            <p className="text-sm leading-7 text-tm-fg-2">{copy(selected.entry.body)}</p>
+            <p className="text-base leading-7 text-tm-fg-2">{copy(selected.entry.body)}</p>
             {selected.entry.steps ? (
-              <ol role="list" className="mt-5 divide-y divide-tm-rule border-y border-tm-rule text-sm leading-6 text-tm-fg-2">
+              <ol role="list" className="mt-6 divide-y divide-tm-rule border-y border-tm-rule text-sm leading-6 text-tm-fg-2">
                 {selected.entry.steps.map((step, index) => (
                   <li key={index} className="flex items-baseline gap-3 py-3">
                     <span aria-hidden="true" className="min-w-5 font-tm-mono text-xs font-semibold tabular-nums text-tm-accent">
@@ -83,10 +85,11 @@ export function UserGuide() {
             ) : null}
             {selected.entry.href && selected.entry.link ? (
               <TmLinkButton href={selected.entry.href} prefetch={false} variant="secondary" className="mt-5">
-                {copy(selected.entry.link)}
+                {copy(selected.entry.link)} <ArrowUpRight aria-hidden className="size-4" />
               </TmLinkButton>
             ) : null}
           </article>
+          {!searching && <div className="hidden xl:block"><ChapterPlate chapter={chapter} zh={zh} /></div>}
         </TmPane>
       ) : (
         <TmPane className="min-w-0" bodyClassName="px-5 py-7 md:px-8">
@@ -118,7 +121,7 @@ export function UserGuide() {
             searchInput.current?.focus();
           }}>{zh ? "清除搜索" : "Clear search"}</TmButton> : null}
         </div>
-        <TmStatusPill tone="warn">{zh ? "不是盈利承诺，也不是实时状态页" : "No profit promise; not live service status"}</TmStatusPill>
+        <p className="pb-1.5 text-xs text-tm-muted">{zh ? "手册介绍使用方法，不承诺收益，也不显示实时状态。" : "A reference guide, not a live status page or a promise of returns."}</p>
       </div>
       {searching ? (
         <section aria-label={zh ? "全书搜索结果" : "Guide search results"}>{reader}</section>
@@ -150,7 +153,7 @@ export function UserGuide() {
             <li key={source.href} className="min-w-0">
               <TmLinkButton href={source.href} prefetch={false} variant="ghost"
                 className="!h-auto !justify-start !whitespace-normal !px-0 py-1 text-left underline decoration-tm-rule-2 underline-offset-4">
-                {copy(source.label)}
+                {copy(source.label)} <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />
               </TmLinkButton>
             </li>
           ))}

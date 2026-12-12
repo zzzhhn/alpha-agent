@@ -23,6 +23,7 @@ import { TmButton } from "@/components/tm/TmButton";
 import { TmInput } from "@/components/tm/TmField";
 import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
 import type { PickOrderSource } from "./paper-order-source";
+import { Disclaimer } from "./paper/PaperUi";
 import { PaperUserScope } from "./PaperUserScope";
 
 interface Props {
@@ -57,6 +58,7 @@ export function parseOrderQuantity(value: string): number | null {
     : null;
 }
 
+const AMOUNT = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const FMT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 const FIELD_LABEL =
@@ -128,13 +130,23 @@ export default function SimOrderForm({
     return () => { cancelled = true; };
   }, [accountId, availableCash, userId]);
 
+  const allocation = portfolioValue ?? availableCash;
   useEffect(() => {
     if (quantityEdited.current || !fixedTicker || typeof latestPrice !== "number" || latestPrice <= 0) return;
-    const allocationBase = portfolioValue ?? availableCash;
-    if (typeof allocationBase !== "number" || allocationBase <= 0) return;
-    const suggested = Math.max(1, Math.floor((allocationBase * targetWeight) / latestPrice));
+    if (typeof allocation !== "number" || allocation <= 0) return;
+    const suggested = Math.max(1, Math.floor((allocation * targetWeight) / latestPrice));
     setQty(String(suggested));
-  }, [availableCash, fixedTicker, latestPrice, portfolioValue, targetWeight]);
+  }, [allocation, fixedTicker, latestPrice, targetWeight]);
+
+  const canEstimateQuantity = allocation != null && allocation > 0 && latestPrice != null && latestPrice > 0;
+  const sizingBasis = portfolioValue != null
+    ? (locale === "zh" ? "组合净值" : "NAV")
+    : (locale === "zh" ? "可用现金" : "available cash");
+  const sizingHint = canEstimateQuantity
+    ? (locale === "zh"
+      ? `按${sizingBasis}的 ${(targetWeight * 100).toFixed(0)}% 估算初始数量，可调整。`
+      : `Initial quantity uses ${(targetWeight * 100).toFixed(0)}% of ${sizingBasis}. Adjust as needed.`)
+    : (locale === "zh" ? "请手动核对下单数量。" : "Review the share quantity manually.");
 
   const qtyNum = parseOrderQuantity(qty);
   const limitNum = parseFloat(limitPrice);
@@ -191,7 +203,7 @@ export default function SimOrderForm({
   return (
     <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-3">
       {/* Controls row — packs horizontally, wraps in the narrow drawer */}
-      <div className={layout === "ticket" ? "grid grid-cols-2 items-start gap-4" : "flex flex-wrap items-end gap-x-5 gap-y-3"}>
+      <div className={layout === "ticket" ? "grid grid-cols-2 items-start gap-4 [&_[role=radiogroup]]:w-full [&_[role=radiogroup]>button]:flex-1 [&_[role=radiogroup]>button]:px-1" : "flex flex-wrap items-end gap-x-5 gap-y-3"}>
         {!fixedTicker && (
           <TmInput
             label={t(locale, "sim.form.ticker_label")}
@@ -204,14 +216,15 @@ export default function SimOrderForm({
           />
         )}
         {fixedTicker && (
-          <div className={layout === "ticket" ? "col-span-2 flex items-baseline justify-between gap-3 border-b border-tm-rule pb-3" : undefined}>
+          <div className={layout === "ticket" ? "col-span-2 flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 border-b border-tm-rule pb-3" : undefined}>
             <div>
             <span className={FIELD_LABEL}>{t(locale, "sim.workspace.selected")}</span>
             <span className={`font-tm-mono font-semibold text-tm-fg ${layout === "ticket" ? "text-2xl" : "text-base"}`}>{fixedTicker}</span>
             </div>
             {typeof latestPrice === "number" ? (
-              <span className="ml-2 font-tm-mono text-xs tabular-nums text-tm-fg-2">
-                ${latestPrice.toFixed(2)}
+              <span className="text-right font-tm-mono text-xs tabular-nums text-tm-fg-2">
+                <span className={FIELD_LABEL}>{locale === "zh" ? "参考收盘价" : "Reference close"}</span>
+                <span className="text-base font-medium text-tm-fg">${latestPrice.toFixed(2)}</span>
                 {priceDate ? <span className="ml-1 text-tm-muted">({priceDate})</span> : null}
               </span>
             ) : null}
@@ -241,7 +254,7 @@ export default function SimOrderForm({
             ]}
           />
         </div>
-        <div>
+        <div className={layout === "ticket" && orderType === "market" ? "col-span-2" : undefined}>
           <TmInput
             label={t(locale, "sim.form.qty_label")}
             type="number"
@@ -252,9 +265,9 @@ export default function SimOrderForm({
             value={qty}
             onChange={value => { quantityEdited.current = true; setQty(value); }}
             fieldSize="sm"
-            className={layout === "ticket" ? "w-full max-w-44" : "w-24"}
+            className={layout === "ticket" ? "w-full" : "w-24"}
           />
-          {fixedTicker && layout === "compact" ? <p className="mt-1 max-w-44 font-tm-mono text-xs leading-4 text-tm-muted">{locale === "zh" ? `默认按组合净值的 ${(targetWeight * 100).toFixed(0)}% 估算，可手动调整` : `Suggested at ${(targetWeight * 100).toFixed(0)}% of portfolio NAV; editable`}</p> : null}
+          {fixedTicker && layout === "compact" ? <p className="mt-1 max-w-44 font-tm-mono text-xs leading-4 text-tm-muted">{sizingHint}</p> : null}
         </div>
         {orderType === "limit" && (
           <div>
@@ -267,26 +280,30 @@ export default function SimOrderForm({
               onChange={setLimitPrice}
               placeholder="0.00"
               fieldSize="sm"
-              className="w-28"
+              className={layout === "ticket" ? "w-full" : "w-28"}
             />
           </div>
         )}
       </div>
-      {fixedTicker && layout === "ticket" ? <p className="text-xs leading-5 text-tm-muted">{locale === "zh" ? `数量按净值的 ${(targetWeight * 100).toFixed(0)}% 预填，可调整；提交后等待下一交易日撮合。` : `Quantity is prefilled at ${(targetWeight * 100).toFixed(0)}% of NAV and is editable. Orders await next-session execution.`}</p> : null}
+      {fixedTicker && layout === "ticket" && <p className="text-xs leading-5 text-tm-muted">{sizingHint}</p>}
 
-      {/* Footer: buying power + estimate on the left, one primary action right */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-tm-rule pt-3">
-        <div className="font-tm-mono text-xs text-tm-muted">
-          {t(locale, "sim.available_cash")}{" "}
-          <span className="text-tm-fg-2">{cash !== null ? `$${FMT.format(cash)}` : "—"}</span>
-          {estimatedCost !== null && (
-            <>
-              {"　"}
-              {t(locale, "sim.estimated_cost")} <span className="text-tm-fg-2">≈ ${FMT.format(estimatedCost)}</span>
-            </>
+      <div className={layout === "ticket" ? "space-y-4 border-t border-dashed border-tm-rule-2 pt-4" : "flex flex-wrap items-center justify-between gap-3 border-t border-tm-rule pt-3"}>
+        <dl className={layout === "ticket" ? "space-y-2" : "flex flex-wrap gap-x-4 gap-y-2"}>
+          <div className="flex items-baseline justify-between gap-2 text-xs text-tm-muted">
+            <dt>{t(locale, "sim.available_cash")}</dt>
+            <dd className="font-tm-mono text-tm-fg-2">{cash !== null ? `$${FMT.format(cash)}` : "—"}</dd>
+          </div>
+          {(layout === "ticket" || estimatedCost !== null) && (
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-tm-fg-2">
+              <dt>{locale === "zh" ? "预计成交额" : "Estimated value"}</dt>
+              <dd className={`font-tm-mono text-tm-fg ${layout === "ticket" ? "text-2xl" : ""}`}>
+                {estimatedCost != null && estimatedCost > 0 ? `≈ $${AMOUNT.format(estimatedCost)}` : "—"}
+              </dd>
+            </div>
           )}
-        </div>
-        <TmButton type="submit" disabled={!userId || submitting || disabled} className={layout === "ticket" ? "ml-auto" : undefined}>
+        </dl>
+        {layout === "ticket" && <Disclaimer limitSide={orderType === "limit" ? side : undefined} />}
+        <TmButton type="submit" disabled={!userId || submitting || disabled} size={layout === "ticket" ? "md" : "sm"} className={layout === "ticket" ? "w-full" : undefined}>
           {submitting ? t(locale, "sim.form.submitting") : t(locale, "sim.place_order")}
         </TmButton>
       </div>

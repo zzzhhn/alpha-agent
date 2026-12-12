@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
+import { ChartNoAxesCombined, Settings2 } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmButton } from "@/components/tm/TmButton";
 import { TmDrawer } from "@/components/tm/TmDrawer";
@@ -25,27 +26,29 @@ export function PaperAccountSlots({ accounts, selected, onSelect, onCreate, onMa
   const zh = locale === "zh";
   const slots = Array.from({length: PAPER_SLOT_COUNT}, (_, index) => accounts.find(account => account.slot === index + 1));
   const firstFree = slots.findIndex(account => account === undefined);
-  return <div className="border-b border-tm-rule px-4 pb-3">
+  return <div className="border-b border-tm-rule px-4 py-2.5 sm:px-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div role="group" aria-label={zh ? "账户席位" : "Account slots"} className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:grid-cols-5">
+      <div role="group" aria-label={zh ? "账户席位" : "Account slots"} className="grid min-w-0 flex-[1_1_36rem] grid-cols-2 gap-1.5 sm:grid-cols-5">
         {slots.map((account, index) => {
           const slot = index + 1;
           const active = account?.account_id === selected?.account_id && !!account;
           return <TmButton key={slot} size="sm"
-            variant={active ? "primary" : "secondary"}
-            className="min-w-0 [&>span]:w-full [&>span>span]:w-full"
+            variant="secondary"
+            className={`min-w-0 !px-2.5 [&>span]:w-full [&>span]:grid-cols-1 [&>span>span]:min-w-0 [&>span>span]:w-full ${active
+              ? "!border-tm-accent !bg-tm-accent-soft !text-tm-accent"
+              : !account ? "border-dashed !bg-transparent" : ""}`}
             disabled={!account && firstFree !== index}
             aria-current={active ? "true" : undefined}
             aria-label={account ? `${slot} · ${account.name}` : zh ? `席位 ${slot}：${index === firstFree ? "创建账户" : "空席位"}` : `Slot ${slot}: ${index === firstFree ? "Create account" : "Empty"}`}
             onClick={account ? () => onSelect(account) : onCreate}>
-            <span className="shrink-0 tabular-nums opacity-70">{slot}</span>
+            <span className="shrink-0 tabular-nums opacity-70">{String(slot).padStart(2, "0")}</span>
             <span className="truncate" title={account?.name}>{account?.name ?? (index === firstFree ? (zh ? "＋ 创建" : "+ Create") : (zh ? "空席位" : "Empty"))}</span>
           </TmButton>;
         })}
       </div>
-      <div className="flex shrink-0 gap-1">
-        <TmButton variant="ghost" size="sm" onClick={onManage} disabled={!selected}>{zh ? "管理账户" : "Manage account"}</TmButton>
-        <TmButton variant="ghost" size="sm" aria-expanded={comparisonOpen} aria-controls={comparisonOpen ? "paper-comparison" : undefined} onClick={onCompare}>{zh ? "净值对比" : "Compare equity"}</TmButton>
+      <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-1">
+        <TmButton variant="ghost" size="sm" onClick={onManage} disabled={!selected}><Settings2 className="size-3.5" aria-hidden />{zh ? "管理账户" : "Manage account"}</TmButton>
+        <TmButton variant="ghost" size="sm" aria-expanded={comparisonOpen} aria-controls={comparisonOpen ? "paper-comparison" : undefined} onClick={onCompare}><ChartNoAxesCombined className="size-3.5" aria-hidden />{zh ? "净值对比" : "Compare equity"}</TmButton>
       </div>
     </div>
   </div>;

@@ -57,7 +57,7 @@ export function TmSubbarKV({ label, value }: TmSubbarKVProps) {
 
 export function TmSubbarSep() {
   return (
-    <span className="select-none text-tm-rule-2" aria-hidden="true">
+    <span className="hidden select-none text-tm-rule-2 md:inline" aria-hidden="true">
       │
     </span>
   );

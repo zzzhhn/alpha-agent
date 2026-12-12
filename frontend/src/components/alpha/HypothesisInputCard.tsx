@@ -215,7 +215,7 @@ export function HypothesisInputCard(p: Props) {
       <fieldset disabled={p.disabled} className="alpha-validation min-w-0">
         <legend className="sr-only">{zh ? "验证参数" : "Validation parameters"}</legend>
         <h3 className="mb-3 text-sm font-semibold text-tm-fg">{zh ? "验证参数" : "Validation parameters"}</h3>
-        <div className="grid grid-cols-2 items-end gap-x-4 gap-y-3">
+        <div className="grid grid-cols-2 items-start gap-x-4 gap-y-3">
           {/* Universe selector */}
           <TmSelect
             label={zh ? "股票池" : "Universe"}

@@ -55,13 +55,9 @@ export default function ConvictionBand({
           const hit =
             typeof card.confidence === "number" && isFinite(card.confidence)
               ? card.confidence
-              : 0;
-          const agr =
-            typeof card.agreement === "number" &&
-            isFinite(card.agreement) &&
-            card.agreement > 0
-              ? card.agreement
-              : hit;
+              : null;
+          const agr = typeof card.agreement === "number" && Number.isFinite(card.agreement)
+            ? card.agreement : null;
           const sug = getSuggestion(card.rating, hit, locale);
           const sugTone =
             sug.tone === "pos"
@@ -110,7 +106,7 @@ export default function ConvictionBand({
                 <span className="font-tm-mono text-xs text-tm-muted">
                   {copy.agreement}{" "}
                   <span className={clsx("tabular-nums", TIER_COLOR[card.rating] ?? "text-tm-fg-2")}>
-                    {Math.round(agr * 100)}%
+                    {agr == null ? "—" : `${Math.round(agr * 100)}%`}
                   </span>
                 </span>
               </div>

@@ -160,12 +160,12 @@ export function TmPane({
       )}
     >
       {(localizedTitle || meta) && (
-        <header className="flex items-center justify-between gap-3 border-b border-tm-rule bg-tm-bg-2 px-3 py-1.5 font-tm-mono text-xs">
-          <span className="font-semibold uppercase tracking-[0.06em] text-tm-accent">
+        <header className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-tm-rule bg-tm-bg-2 px-4 py-1.5 text-xs">
+          <span className="font-tm-sans text-sm font-semibold tracking-[0.02em] text-tm-fg">
             {localizedTitle}
           </span>
           {meta && (
-            <span className="tracking-[0.02em] text-tm-muted">{meta}</span>
+            <span className="min-w-0 font-tm-mono tracking-[0.01em] text-tm-muted [overflow-wrap:anywhere]">{meta}</span>
           )}
         </header>
       )}

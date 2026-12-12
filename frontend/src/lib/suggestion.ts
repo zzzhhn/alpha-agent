@@ -27,10 +27,10 @@ const ACTION: Record<string, { key: I18nKey; tone: "pos" | "neg" | "muted" }> = 
 // and a risk budget the engine has no basis for saying "buy" or "add".
 export function getSuggestion(
   rating: string,
-  hitRate: number,
+  hitRate: number | null,
   locale: Locale,
 ): Suggestion {
   const a = ACTION[rating] ?? ACTION.HOLD;
-  const caution = a.tone !== "muted" && hitRate <= 0.5;
+  const caution = a.tone !== "muted" && hitRate !== null && hitRate <= 0.5;
   return { label: t(locale, a.key), tone: a.tone, caution };
 }

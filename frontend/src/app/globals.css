@@ -285,21 +285,21 @@ h2 {
    ═════════════════════════════════════════════════════════════════════════ */
 :root,
 [data-theme="dark"] {
-  --tm-bg: #0a0c0f;
-  --tm-bg-2: #11141a;
-  --tm-bg-3: #19212b;
-  --tm-fg: #e7eaf0;
-  --tm-fg-2: #aab1bd;
-  --tm-muted: #868d99;  /* readability: was #6c7280 (~4.2:1), now ~5.6:1 on #0a0c0f for small labels */
-  --tm-rule: #2b333e;
-  --tm-rule-2: #3b4654;
-  --tm-accent: #39d98a;       /* terminal green */
-  --tm-accent-soft: rgba(57, 217, 138, 0.10);
+  --tm-bg: #0c1015;
+  --tm-bg-2: #12181f;
+  --tm-bg-3: #1b2630;
+  --tm-fg: #edf2f6;
+  --tm-fg-2: #bbc5d0;
+  --tm-muted: #909fae;
+  --tm-rule: #28333e;
+  --tm-rule-2: #415365;
+  --tm-accent: #54dfb1;
+  --tm-accent-soft: rgba(84, 223, 177, 0.11);
   --tm-warn: #f0b34a;
   --tm-warn-soft: rgba(240, 179, 74, 0.12);
-  --tm-neg: #f06464;
+  --tm-neg: #ff8080;
   --tm-neg-soft: rgba(240, 100, 100, 0.12);
-  --tm-info: #6aa9ff;
+  --tm-info: #8ab9fa;
   /* Interaction accent and positive outcome are intentionally distinct:
      emerald drives actions, leaf green communicates validated performance. */
   --tm-pos: #9fdf6c;
@@ -318,7 +318,7 @@ h2 {
   --tm-bg-3: #e8dfd0;
   --tm-fg: #211f1a;            /* warm near-black, was cool blue-black #161a20 */
   --tm-fg-2: #4b463d;
-  --tm-muted: #675f54;        /* readable on base, raised, and hover surfaces */
+  --tm-muted: #5e574c;        /* readable on base, raised, and hover surfaces */
   --tm-rule: #cbbfad;
   --tm-rule-2: #aa9b86;
   /* P1-5: #0c8a4f green was ~3.5:1 on the cream bg — below WCAG AA (4.5:1)

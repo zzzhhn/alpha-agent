@@ -1,27 +1,9 @@
 "use client";
 
-/**
- * Topbar — workstation titlebar (Variation C, Stage 2).
- *
- * Replaces the previous Breadcrumb + ThemeToggle fragment that lived
- * inline in (dashboard)/layout.tsx. Holds:
- *   - Brand: ▲ logo + "ALPHACORE.WORKSTATION" name
- *   - Status: pulse LED + "system online" / 系统在线
- *   - Locale toggle (EN / 中)
- *   - Theme toggle (LT / DK)
- *
- * State management is unchanged from the legacy ThemeToggle component:
- *   - Theme persists in `localStorage["alphacore-theme"]`
- *   - Locale persists via the LocaleProvider context (which itself
- *     persists to localStorage via lib/i18n)
- *
- * The legacy ThemeToggle.tsx and Breadcrumb.tsx components are kept on
- * disk during the redesign branch in case any other route imports them;
- * they will be removed in Stage 5 (polish) once a full grep confirms no
- * remaining consumers.
- */
+import { WorkstationMark } from "./WorkstationMark";
 
 import { useCallback, useEffect, useState } from "react";
+import { Moon, Sun } from "lucide-react";
 import { useLocale } from "./LocaleProvider";
 import { t, type Locale } from "@/lib/i18n";
 import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
@@ -64,18 +46,16 @@ export function Topbar() {
 
   return (
     <header
-      className="flex shrink-0 flex-wrap items-center justify-between gap-y-1 border-b border-tm-rule bg-tm-bg-2 px-3 py-1.5 font-tm-mono text-xs"
+      className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-y-1 border-b border-tm-rule bg-tm-bg-2 px-3 py-2 font-tm-mono text-xs sm:px-5"
       role="banner"
     >
-      <div className="flex items-center gap-3.5 text-tm-fg-2">
-        <span className="text-[14px] text-tm-accent" aria-hidden="true">
-          ▲
+      <div className="flex items-center gap-2 text-tm-fg">
+        <WorkstationMark />
+        <span className="font-tm-sans text-base font-bold tracking-[0.07em]">ALPHACORE</span>
+        <span className="ml-1 hidden border-l border-tm-rule-2 pl-3 text-xs tracking-[0.14em] text-tm-fg-2 sm:inline">
+          WORKSTATION
         </span>
-        <span className="font-semibold tracking-[0.04em] text-tm-fg">
-          <span className="sm:hidden">ALPHACORE</span>
-          <span className="hidden sm:inline">ALPHACORE.WORKSTATION</span>
-        </span>
-        <span className="hidden items-center gap-1.5 text-tm-muted md:flex">
+        <span className="ml-4 hidden items-center gap-1.5 md:flex">
           <SystemHealthIndicator />
         </span>
       </div>
@@ -98,12 +78,12 @@ export function Topbar() {
           options={[
             {
               value: "light",
-              label: locale === "zh" ? "浅色" : "Light",
+              label: <span className="flex items-center gap-1.5"><Sun aria-hidden className="size-3.5" /><span className="hidden sm:inline">{locale === "zh" ? "浅色" : "Light"}</span></span>,
               ariaLabel: t(locale, "theme.light" as Parameters<typeof t>[1]),
             },
             {
               value: "dark",
-              label: locale === "zh" ? "深色" : "Dark",
+              label: <span className="flex items-center gap-1.5"><Moon aria-hidden className="size-3.5" /><span className="hidden sm:inline">{locale === "zh" ? "深色" : "Dark"}</span></span>,
               ariaLabel: t(locale, "theme.dark" as Parameters<typeof t>[1]),
             },
           ]}

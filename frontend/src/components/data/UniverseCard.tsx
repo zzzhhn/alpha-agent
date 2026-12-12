@@ -29,8 +29,8 @@ function fieldRate(field: FieldCoverage): number | null {
 
 function CoverageMeter({ rate }: { rate: number | null }) {
   return (
-    <span className="flex items-center gap-2.5">
-      <span aria-hidden="true" className="hidden h-1.5 w-16 bg-tm-bg-3 sm:block">
+    <span className="flex shrink-0 items-center gap-2.5">
+      <span aria-hidden="true" className="hidden h-1.5 w-24 overflow-hidden bg-tm-bg-3 sm:block lg:w-48 xl:w-64">
         {rate !== null && <span
           className={`block h-full ${rate >= .99 ? "bg-tm-pos" : rate >= .85 ? "bg-tm-warn" : "bg-tm-neg"}`}
           style={{ width: `${rate * 100}%` }}
@@ -97,9 +97,24 @@ function CoverageFieldGroup({ fields, title, group }: { fields: FieldCoverage[];
   const [page, setPage] = useState(1);
   const pageSize = 8;
   const current = Math.min(page, Math.max(1, Math.ceil(fields.length / pageSize)));
-  const rates = fields.map(fieldRate).filter((rate): rate is number => rate !== null);
-  const average = rates.length ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length : null;
-  return <CoverageDisclosure group={group} title={title} meta={<CoverageMeter rate={average} />}>
+  const measured = fields.flatMap(field => {
+    const rate = fieldRate(field);
+    return rate === null ? [] : [{ name: field.name, rate }];
+  });
+  const average = measured.length ? measured.reduce((sum, field) => sum + field.rate, 0) / measured.length : null;
+  const weakest = measured.reduce<typeof measured[number] | null>((lowest, field) =>
+    field.rate < (lowest?.rate ?? 1) ? field : lowest, null);
+  const zh = locale === "zh";
+  return <CoverageDisclosure group={group} title={title} meta={
+    <span className="flex min-w-0 items-center gap-4">
+      <span className="hidden min-w-0 grid-cols-[auto_minmax(0,16rem)_auto] items-center gap-5 text-tm-muted lg:grid">
+        <span>{zh ? `${measured.length}/${fields.length} 个字段可测` : `${measured.length}/${fields.length} fields measured`}</span>
+        <span className="truncate">{weakest && <>{zh ? "最低" : "Lowest"} <span className="text-tm-fg-2">{weakest.name}</span> {percentage(weakest.rate)}</>}</span>
+        <span>{zh ? "平均" : "Mean"}</span>
+      </span>
+      <CoverageMeter rate={average} />
+    </span>
+  }>
     {fields.slice((current - 1) * pageSize, current * pageSize).map((field) => (
       <div key={field.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5 font-tm-mono text-xs">
         <code className="min-w-0 break-all text-tm-fg">{field.name}</code>

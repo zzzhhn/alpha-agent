@@ -2,7 +2,9 @@
 
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
-import type { AccountResponse } from "@/lib/api/paper";
+import { AccountMetrics } from "./AccountMetrics";
+import { shouldChartPaperCurve } from "@/lib/paper-curve";
+import type { AccountResponse, EquityCurveResponse } from "@/lib/api/paper";
 import { t } from "@/lib/i18n";
 import { Metric } from "./PaperUi";
 import { botZonedTime } from "./PaperBotUi";
@@ -11,7 +13,7 @@ const money = (value: number) => `$${value.toLocaleString("en-US", { maximumFrac
 const tone = (value: number | null | undefined) => value ? value > 0 ? "text-tm-pos" : "text-tm-neg" : "text-tm-fg";
 
 /** Display history without replacing current values consumed by trading APIs. */
-export default function PaperBotValuation({ account }: { readonly account: AccountResponse | null }) {
+export default function PaperBotValuation({ account, curve }: { readonly account: AccountResponse | null; readonly curve?: EquityCurveResponse | null }) {
   const { locale } = useLocale();
   const { timeZone } = useTimezonePreference();
   const current = account?.portfolio_value != null && account.unrealized_pnl != null;
@@ -21,13 +23,13 @@ export default function PaperBotValuation({ account }: { readonly account: Accou
   const pnl = valuation?.unrealized_pnl;
   const returns = valuation?.total_return_pct;
   return <>
-    <div className="grid grid-cols-2 gap-4 px-6 py-4 sm:grid-cols-4">
+    <AccountMetrics curve={account && shouldChartPaperCurve(account) ? curve : null}>
       <Metric label={t(locale, reference ? "sim.bot.reference_nav" : historical ? "sim.bot.last_valid_nav" : "sim.account.nav")} value={valuation?.portfolio_value != null ? money(valuation.portfolio_value) : "—"} />
       <Metric label={t(locale,"sim.bot.current_cash")} value={account ? money(account.available_cash) : "—"} />
       <Metric label={t(locale,reference ? "sim.bot.reference_pnl" : historical ? "sim.bot.snapshot_pnl" : "sim.account.unrealized")} value={pnl != null ? `${pnl > 0 ? "+" : pnl < 0 ? "-" : ""}${money(Math.abs(pnl))}` : "—"} tone={tone(pnl)} />
       <Metric label={t(locale,reference ? "sim.bot.reference_return" : historical ? "sim.bot.snapshot_return" : "sim.workspace.total_return")} value={returns != null ? `${returns > 0 ? "+" : ""}${returns.toFixed(2)}%` : "—"} tone={tone(returns)} />
-    </div>
-    <div className="space-y-1 px-6 pb-3 text-xs leading-5">
+    </AccountMetrics>
+    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 px-5 pb-3 text-xs leading-5">
       {valuation?.valued_at ? <p className={historical || reference ? "text-tm-warn" : "text-tm-muted"}>
         {t(locale,reference ? "sim.bot.reference_range" : historical ? "sim.bot.last_valid_at" : "sim.bot.valuation_snapshot")} · <time dateTime={valuation.valued_at}>{botZonedTime(valuation.valued_at,locale,timeZone)}</time>
         {reference && reference.newest_mark_at !== reference.valued_at ? <> → <time dateTime={reference.newest_mark_at}>{botZonedTime(reference.newest_mark_at,locale,timeZone)}</time></> : null}

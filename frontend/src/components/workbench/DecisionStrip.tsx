@@ -26,9 +26,9 @@ export function DecisionStrip({
   readonly action?: ReactNode;
 }) {
   return (
-    <section className="border-b border-tm-rule bg-tm-bg-2/35 px-4 py-4 lg:px-6">
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-stretch xl:gap-5">
-        <div className="flex min-w-0 flex-1 flex-col justify-center border-b border-tm-rule pb-4 xl:min-w-[260px] xl:border-b-0 xl:border-r xl:pb-0 xl:pr-5">
+    <section className="border-b border-tm-rule bg-tm-bg-2/35 px-4 py-3 lg:px-5">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-stretch xl:gap-5">
+        <div className="flex min-w-0 flex-1 flex-col justify-center border-b border-tm-rule pb-2 xl:min-w-[260px] xl:border-b-0 xl:border-r xl:pb-0 xl:pr-5">
           <div className="text-[18px] font-semibold leading-6 text-tm-fg">{headline}</div>
           {description ? <p className="mt-1 text-xs leading-5 text-tm-muted">{description}</p> : null}
         </div>
@@ -37,14 +37,14 @@ export function DecisionStrip({
           style={{ gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))" }}
         >
           {metrics.map((metric) => (
-            <div key={metric.label} className="min-w-0 bg-tm-bg px-3 py-3">
+            <div key={metric.label} className="min-w-0 bg-tm-bg px-4 py-1">
               <p className="font-tm-mono text-xs uppercase tracking-[0.06em] text-tm-muted">
                 {metric.label}
               </p>
-              <div className={`mt-1.5 font-tm-mono text-[18px] leading-none tabular-nums ${TONE[metric.tone ?? "default"]}`}>
+              <div className={`mt-1.5 font-tm-mono text-2xl font-medium leading-tight tabular-nums ${TONE[metric.tone ?? "default"]}`}>
                 {metric.value}
               </div>
-              {metric.detail ? <p className="mt-1.5 truncate text-xs text-tm-muted">{metric.detail}</p> : null}
+              {metric.detail ? <p className="mt-1.5 text-xs text-tm-muted [overflow-wrap:anywhere]">{metric.detail}</p> : null}
             </div>
           ))}
         </div>

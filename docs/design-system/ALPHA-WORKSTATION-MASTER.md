@@ -12,6 +12,8 @@ Reference viewport: 1672 × 941 px
 
 Reference images: `references/alpha-workbench/proposed-*-native.png`
 
+Current composition and interaction evidence: [Workstation visual pass, 2026-12-12](2026-12-12-workstation-visual-pass.md).
+
 ## 1. Product contract
 
 AlphaCore is a decision workstation, not a generic dashboard. Each screen must let a researcher answer, in order:
@@ -35,13 +37,13 @@ The current approved production page is the baseline for in-place refinement. Ge
 
 | Element | Contract |
 | --- | --- |
-| App chrome | 36 px top bar, 200 px desktop sidebar, no page-level rounded canvas |
+| App chrome | 44 px minimum top bar, 200 px expanded desktop sidebar, no page-level rounded canvas |
 | Page background | `--tm-bg` |
-| Header | 80 px nominal height, title left, compact operational context right |
-| Horizontal padding | 24 px |
+| Header | 76 px minimum height, title left, compact operational context right |
+| Horizontal padding | 20 px desktop workbench header; 16 px when narrow |
 | Pane padding | 16 px default, 12 px for dense tables |
 | Rules | 1 px `--tm-rule`; stronger divisions use `--tm-rule-2` |
-| Radius | 0 to 2 px. Do not use consumer-card rounding |
+| Radius | Square panes; controls up to 3 px. Do not use consumer-card rounding |
 | Row density | 32 to 44 px for single-line tables; multi-line alert summaries use about 84 px with five-row pagination |
 | Primary action | One filled `--tm-accent` action per screen |
 | Secondary actions | Outline or text actions; refresh must not compete with the primary action |

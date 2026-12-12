@@ -7,6 +7,8 @@ import {
   ShieldCheck, Sparkles, Square, Star, Trash2, UserCircle, Wallet, X, XCircle,
   BookOpen, ChartLine, Database, FileText, ListOrdered, Menu, Network, PanelLeftClose,
   PanelLeftOpen, Settings, Sigma,
+  ArrowRightLeft, ArrowUpRight, BookOpenText, Bot, ChartNoAxesCombined, ListMinus,
+  ListPlus, Moon, Search, Settings2, Sun, UserRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { t, type Locale } from "@/lib/i18n";
@@ -16,6 +18,18 @@ const ICONS: ReadonlyArray<{ readonly name: string; readonly icon: LucideIcon }>
   { name: "AlertCircle", icon: AlertCircle }, { name: "AlertTriangle", icon: AlertTriangle },
   { name: "ArrowDown", icon: ArrowDown }, { name: "ArrowRight", icon: ArrowRight },
   { name: "ArrowUp", icon: ArrowUp }, { name: "BellRing", icon: BellRing },
+  { name: "ArrowRightLeft", icon: ArrowRightLeft },
+  { name: "ArrowUpRight", icon: ArrowUpRight },
+  { name: "BookOpenText", icon: BookOpenText },
+  { name: "Bot", icon: Bot },
+  { name: "ChartNoAxesCombined", icon: ChartNoAxesCombined },
+  { name: "ListMinus", icon: ListMinus },
+  { name: "ListPlus", icon: ListPlus },
+  { name: "Moon", icon: Moon },
+  { name: "Search", icon: Search },
+  { name: "Settings2", icon: Settings2 },
+  { name: "Sun", icon: Sun },
+  { name: "UserRound", icon: UserRound },
   { name: "GripVertical", icon: GripVertical },
   { name: "Bookmark", icon: Bookmark }, { name: "Check", icon: Check },
   { name: "CheckCircle", icon: CheckCircle }, { name: "CheckCircle2", icon: CheckCircle2 },

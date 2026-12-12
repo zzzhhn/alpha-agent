@@ -79,7 +79,7 @@ export default function PickRow({
   const hit =
     typeof card.confidence === "number" && isFinite(card.confidence)
       ? card.confidence
-      : 0;
+      : null;
   const rawZ = composite === null ? "—" : `${composite >= 0 ? "+" : ""}${composite.toFixed(3)}σ`;
 
   // Descriptive 1-day direction agreement: predicted tier vs next-day actual
@@ -112,7 +112,7 @@ export default function PickRow({
   const heldQty = simPositions?.get(card.ticker) ?? 0;
 
   return (
-    <TmTableRow className="h-11 [&>td]:py-2 [&>th]:py-2">
+    <TmTableRow className="h-12 [&>td]:py-1.5 [&>th]:py-1.5">
       <TmTableCell numeric className="text-xs text-tm-muted">
         {rank ?? "—"}
       </TmTableCell>
@@ -122,7 +122,7 @@ export default function PickRow({
         ) : null}
         <Link
           href={stockHref?.(card.ticker) ?? `/stock/${card.ticker}`}
-          className="text-tm-accent hover:underline"
+          className="text-base tracking-tight text-tm-fg decoration-tm-accent underline-offset-4 hover:text-tm-accent hover:underline"
         >
           {card.ticker}
         </Link>
@@ -191,22 +191,22 @@ export default function PickRow({
         })()}
       </TmTableCell>
       <TmTableCell numeric textAlign="right" className="text-sm">
-        <TmTooltip content={`${locale === "zh" ? "原始综合分" : "Raw composite"}: ${rawZ} · ${locale === "zh" ? "快照" : "Run"} #${card.run_id ?? "—"}`}><span>{card.rank_score ?? "—"}</span></TmTooltip>
+        <TmTooltip content={`${locale === "zh" ? "原始综合分" : "Raw composite"}: ${rawZ} · ${locale === "zh" ? "快照" : "Run"} #${card.run_id ?? "—"}`}><span className="font-semibold text-tm-fg">{card.rank_score ?? "—"}</span></TmTooltip>
       </TmTableCell>
-      <TmTableCell numeric textAlign="right" className="text-xs">
+      <TmTableCell numeric textAlign="right" className="border-l border-tm-rule bg-tm-bg-2/60 text-xs">
         <TmButton
           variant="ghost"
-          className="!h-auto !p-0 !font-normal !tracking-normal hover:bg-tm-bg-3"
+          className="group !h-auto !p-0 !font-normal !tracking-normal hover:bg-tm-bg-3"
           aria-label={`${card.ticker}：${locale === "zh" ? "查看历史方向证据" : "View historical direction evidence"}`}
           aria-haspopup="dialog"
           onClick={() => onEvidenceOpen(card)}
         >
-          <span className="grid grid-cols-4 gap-x-3 text-right">
+          <span className="grid grid-cols-4 gap-x-2 text-right">
             {consVals.map((c) => (
               <span
                 key={c.label + "_v"}
                 className={clsx(
-                  "min-w-14 tabular-nums",
+                  "min-w-[7ch] tabular-nums",
                   c.pct === null
                     ? "text-tm-muted"
                     : c.pct >= 55
@@ -217,14 +217,14 @@ export default function PickRow({
                 )}
               >
                 <span className="sr-only">{c.label}：</span>
-                <span className="block text-sm underline decoration-dotted underline-offset-4">{c.pct === null ? "—" : `${c.pct}%`}</span>
+                <span className="block text-sm font-medium tabular-nums underline decoration-tm-rule-2 decoration-dotted underline-offset-2 group-hover:decoration-tm-accent">{c.pct === null ? "—" : `${c.pct}%`}</span>
                 <span className="block whitespace-nowrap text-xs text-tm-muted">{c.sampleLabel}</span>
               </span>
             ))}
           </span>
         </TmButton>
       </TmTableCell>
-      <TmTableCell>
+      <TmTableCell className="border-x border-tm-rule bg-tm-bg-2/25">
         <GradeStrip grades={card.dimension_grades ?? {}} scores={card.dimension_scores} method={gradeMethod} locale={locale} hidden={hiddenDims} />
       </TmTableCell>
       <TmTableCell className="font-tm-sans text-[12px]">
@@ -250,6 +250,7 @@ export default function PickRow({
           type="button"
           variant="secondary"
           size="xs"
+          aria-haspopup="dialog"
           onClick={() => setDrawer(current => ({ id: (current?.id ?? 0) + 1, open: true }))}
           disabled={!source}
           title={ordersDisabled ? t(locale, "picks.stale_order_disabled") : !source ? (

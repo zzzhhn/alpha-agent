@@ -1,5 +1,10 @@
 import { t, type Locale } from "@/lib/i18n";
 import dynamic from "next/dynamic";
+import { RatingRibbon } from "@/components/picks/RatingRibbon";
+import { WorkstationMark } from "@/components/layout/WorkstationMark";
+import { ChapterPlate } from "@/components/guide/ChapterPlate";
+import { ResearchDiagram } from "@/components/workbench/ResearchDiagram";
+import { NavTrace } from "@/components/picks/paper/AccountMetrics";
 import { TM_CHART_CSS } from "@/components/charts";
 import { TmRadarChart, type TmRadarDatum } from "@/components/charts/TmRadarChart";
 import { TmCols2, TmPane } from "@/components/tm/TmPane";
@@ -33,6 +38,11 @@ type CoverageItem = Readonly<{
 }>;
 
 const COVERAGE: readonly CoverageItem[] = [
+  { zh: "候选评级刻度", en: "Candidate rating ribbon", component: "picks/RatingRibbon", route: "picks", status: "live" },
+  { zh: "工作站标记", en: "Workstation mark", component: "layout/WorkstationMark", route: "shared", status: "live" },
+  { zh: "近期净值缩略线", en: "Recent NAV trace", component: "picks/paper/AccountMetrics · NavTrace", route: "paper", status: "live" },
+  { zh: "手册章节索引", en: "Guide chapter index", component: "guide/ChapterPlate", route: "guide", status: "live" },
+  { zh: "研究流程示意", en: "Research schematics", component: "workbench/ResearchDiagram", route: "alpha, backtest, screener", status: "live" },
   { zh: "报告请求状态", en: "Report evidence requests", component: "report/ReportEvidenceChecks", route: "report", status: "registered" },
   { zh: "归因雷达", en: "Attribution radar", component: "charts/TmRadarChart", route: "stock/[ticker], reference", status: "live" },
   { zh: "日线与成交量", en: "Daily price + volume", component: "stock/PriceChart", route: "stock/[ticker]", status: "registered" },
@@ -119,6 +129,30 @@ export function ReferenceVisualizations({ locale }: { readonly locale: Locale })
             <p className="text-xs text-tm-muted">{zh ? "示例使用报告页组件。模拟仓对比以共同交易日为起点，账户与 SPY 均从 100 开始，缺失估值处断线。" : "Shown with the report chart. Paper accounts and SPY start at 100 on a common session; missing valuations leave gaps."}</p>
           </div>
         </TmCols2>
+      </TmPane>
+
+      <TmPane title={zh ? "工作站标记与研究图版" : "Workstation mark and research plates"}
+        meta={zh ? "图版说明流程；净值使用示例数据" : "Diagrams explain the process. NAV uses example data."}>
+        <div className="grid grid-cols-1 gap-px bg-tm-rule sm:grid-cols-2 xl:grid-cols-5 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:items-center [&>div]:justify-center [&>div]:gap-4 [&>div]:bg-tm-bg [&>div]:p-5">
+          <div>
+            <WorkstationMark className="size-8" />
+            <RatingRibbon ratings={["BUY", "BUY", ...Array<string>(18).fill("OW"), ...Array<string>(12).fill("HOLD"), "UW", "SELL"]} zh={zh} />
+            <div className="w-full max-w-56"><NavTrace curve={{
+              base_date: SAMPLE_EQUITY[0].date,
+              series: SAMPLE_EQUITY.map(p => ({ date: p.date, portfolio_value: p.value, benchmark_index: null })),
+            }} /></div>
+          </div>
+          <div className="sm:col-span-2 xl:col-span-1"><ChapterPlate chapter="research" zh={zh} /></div>
+          {(["expression", "validation", "screen"] as const).map(kind => (
+            <div key={kind}>
+              <div className="w-full max-w-48"><ResearchDiagram kind={kind} /></div>
+              <p className="text-xs text-tm-muted">{kind === "expression"
+                ? (zh ? "因子假设" : "Factor hypothesis")
+                : kind === "screen" ? (zh ? "筛选流程示意" : "Stock selection schematic")
+                : (zh ? "滚动验证示意" : "Walk-forward schematic")}</p>
+            </div>
+          ))}
+        </div>
       </TmPane>
 
       <TmPane

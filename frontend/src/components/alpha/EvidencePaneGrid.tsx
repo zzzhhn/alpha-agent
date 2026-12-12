@@ -7,7 +7,7 @@ import type {
 import { BacktestPane } from "./BacktestPane";
 import { SmokePane } from "./SmokePane";
 import { SpecPane } from "./SpecPane";
-import { TmStatePane } from "@/components/tm/TmStatePane";
+import { ResearchDiagram } from "@/components/workbench/ResearchDiagram";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import type { ChainPaneStates, ChainState } from "./types";
 
@@ -49,12 +49,18 @@ export function EvidencePaneGrid({
 
   if (state.kind === "idle") {
     return (
-      <TmStatePane
-        state="empty"
-        title={locale === "zh" ? "尚未运行" : "Not run yet"}
-        description={locale === "zh" ? "输入假设并翻译后，这里依次显示表达式、冒烟检查与样本外回测。" : "Translate a hypothesis to see its expression, smoke check and out-of-sample backtest here."}
-        className="alpha-evidence !min-h-[160px]"
-      />
+      <section role="status" data-state="empty" className="alpha-evidence flex min-h-[160px] items-center gap-8 border border-tm-rule bg-tm-bg-2 px-6 py-5">
+        <div className="hidden w-44 shrink-0 sm:block"><ResearchDiagram kind="expression" /></div>
+        <div>
+          <h3 className="font-tm-serif text-lg font-semibold text-tm-fg">{locale === "zh" ? "尚未运行" : "Not run yet"}</h3>
+          <p className="mt-2 text-sm leading-6 text-tm-fg-2">{locale === "zh" ? "输入因子假设，或从示例中选一个起点。运行后在这里核对三项证据。" : "Enter a hypothesis or start with an example. Review three checks here after the run."}</p>
+          <ol className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs text-tm-fg-2">
+            {(locale === "zh" ? ["因子表达式", "冒烟检查", "样本外回测"] : ["Expression", "Smoke check", "Out-of-sample backtest"]).map((step, index) => (
+              <li key={step}><span className="mr-2 font-tm-mono text-tm-muted">0{index + 1}</span>{step}</li>
+            ))}
+          </ol>
+        </div>
+      </section>
     );
   }
 

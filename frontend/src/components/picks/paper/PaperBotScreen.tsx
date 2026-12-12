@@ -18,7 +18,7 @@ import {
   isActivePaperRun, canWakePaperBot, type PaperAccountSummary, type PaperBotConfig, type PaperBotRun, type PaperBotRunList, type PaperBotPerformance,
 } from "@/lib/api/paper-bot";
 import PaperBotConfigDrawer from "./PaperBotConfigDrawer";
-import { PaperBotState, PaperBotPagination, PaperBotRunDrawer, PaperBotOrderDrawer, PaperBotExecutionSummary, PaperBotDecisionSummary, botZonedTime, botZoneLabel, botOutcomeLabel, botStageLabel, botTriggerLabel, botModelLabel, humanizeBotText } from "./PaperBotUi";
+import { PaperBotState, PaperBotPagination, PaperBotRunDrawer, PaperBotOrderDrawer, PaperBotExecutionSummary, PaperBotDecisionSummary, botZonedTime, botZoneLabel, botOutcomeLabel, botStageLabel, botTriggerLabel, botModelLabel, botReason, humanizeBotText } from "./PaperBotUi";
 import { PaperBotReadiness, PaperBotPerformanceSummary, PaperBotPerformanceDrawer, PaperBotScheduleDrawer, PaperBotScheduleNotice } from "./PaperBotEvidence";
 import PaperPositionsWithSource from "./PaperPositionsWithSource";
 import PaperCurvePane from "./PaperCurvePane";
@@ -211,17 +211,19 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
     <PaperAccountHeader title={<span className="[overflow-wrap:anywhere]">{summary.name || t(locale,"sim.bot.title")}</span>}
       subtitle={summary.strategy === "tactical5" ? (locale === "zh" ? "5 个交易日战术策略" : "5-session tactical strategy") : t(locale,"sim.bot.subtitle")} statuses={[
       {label:t(locale,"sim.bot.model"),value:cfg ? botModelLabel(cfg.provider,cfg.model) : "—"},
-      {label:t(locale,"sim.bot.readiness"),value:cfg?.readiness ? t(locale,cfg.readiness.can_wake ? "sim.bot.can_wake" : "sim.bot.cannot_wake") : "—",tone:cfg?.readiness && !cfg.readiness.can_wake ? "warning" : "default"},
       {label:t(locale,currentWindow ? "sim.bot.schedule.current_window" : "sim.bot.next"),value:cfg?.schedule_enabled && wakeTime ? `${botZonedTime(wakeTime,locale,timeZone)}` : cfg && !cfg.schedule_enabled ? t(locale,"sim.bot.paused") : "—"},
-    ]} action={<div className="flex flex-wrap gap-2">
-      <TmButton variant="secondary" onClick={refresh} disabled={busy} loading={refreshing}>{t(locale,"sim.bot.refresh")}</TmButton>
+    ]} action={<div className="grid justify-items-end gap-1">
+      <div className="flex flex-wrap gap-2"><TmButton variant="secondary" onClick={refresh} disabled={busy} loading={refreshing}>{t(locale,"sim.bot.refresh")}</TmButton>
       <TmButton variant="secondary" onClick={()=>setConfigDraft(cfg)} disabled={!cfg || busy}>{t(locale,"sim.bot.configure")}</TmButton>
       <TmButton onClick={()=>void runNow()} loading={waking} disabled={busy || active || latest.loading || !!latest.error || !canWakePaperBot(cfg)}>{active ? t(locale,"sim.bot.status.running") : t(locale,"sim.bot.wake")}</TmButton>
+      </div>
+      {cfg?.readiness && !cfg.readiness.can_wake && cfg.readiness.blocked_reasons.length > 0 &&
+        <span className="max-w-sm text-xs text-tm-warn">{botReason(locale, cfg.readiness.blocked_reasons[0])}</span>}
     </div>} />
     {refreshing && acc ? <p role="status" className="px-6 py-2 text-xs text-tm-muted">{t(locale,"sim.bot.refreshing")}</p> : null}
     {actionError ? <PaperBotState error={actionError} onRetry={()=>{setActionError(null);refresh();}} /> : null}
     <TmPane title={t(locale,"sim.account.tab")} meta={cfg ? `${t(locale,"sim.bot.version")} ${cfg.config_version}` : "—"}>
-      <PaperBotValuation account={acc} />
+      <PaperBotValuation account={acc} curve={curve.error || account.error ? null : curve.data} />
       {account.error ? <PaperBotState error={account.error} onRetry={refresh} /> : null}
     </TmPane>
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.85fr)]">
@@ -229,10 +231,11 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
         <TmPane title={t(locale,active ? "sim.bot.decision" : "sim.bot.last_decision")} meta={current ? `${botZonedTime(current.created_at,locale,timeZone)}` : "—"}>
           {(latest.loading && !current) || latest.error ? (
             <PaperBotState loading={latest.loading} error={latest.error} onRetry={refresh} />
-          ) : current ? <div className="space-y-3 px-6 py-5">
-            <div role="status" aria-live="polite" className="flex flex-wrap justify-between gap-2 font-tm-mono text-xs text-tm-accent"><span>{botOutcomeLabel(locale,current)}{active ? ` · ${botStageLabel(locale,current)}` : ""}</span><span className="text-tm-muted">{botTriggerLabel(locale,current.trigger)}</span></div>
-            <PaperBotExecutionSummary run={current} />
-            <PaperBotDecisionSummary run={current} timeZone={timeZone} />
+          ) : current ? <div className="space-y-2.5 px-5 py-3">
+            <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 font-tm-mono text-xs"><span className="font-tm-serif text-2xl font-semibold leading-tight text-tm-fg">{botOutcomeLabel(locale,current)}{active ? ` · ${botStageLabel(locale,current)}` : ""}</span><span className="text-tm-muted">{botTriggerLabel(locale,current.trigger)}</span></div>
+            {current.summary && <p className="max-w-[74ch] whitespace-pre-wrap break-words text-base leading-7 text-tm-fg-2 [text-wrap:pretty]">{humanizeBotText(current.summary, locale)}</p>}
+            <div className="border-t border-tm-rule pt-3"><PaperBotExecutionSummary run={current} /></div>
+            <PaperBotDecisionSummary run={current} timeZone={timeZone} compact />
             {active && current.summary ? <p className="text-xs leading-5 text-tm-muted">{t(locale,"sim.bot.running_hint")}</p> : null}
             <TmButton variant="secondary" onClick={()=>void inspectRun(current)}>{t(locale,"sim.bot.details")}</TmButton>
             {active ? <p role={pollError ? "alert" : undefined} className={`text-xs ${pollError ? "text-tm-warn" : "text-tm-muted"}`}>{t(locale,pollError ? "sim.bot.stale_poll" : "sim.bot.status_synced")}{lastPollAt ? ` · ${botZonedTime(lastPollAt,locale,timeZone)}` : null}</p> : null}
@@ -240,12 +243,20 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
         </TmPane>
       </div>
       <div className="min-w-0"><TmPane title={t(locale,"sim.bot.run_panel")}>
-        {(config.loading && !cfg) || config.error ? <PaperBotState loading={config.loading} error={config.error} onRetry={refresh} /> : cfg ? <div className="space-y-3 px-4 py-4 text-xs leading-5 text-tm-muted">
+        {(config.loading && !cfg) || config.error ? <PaperBotState loading={config.loading} error={config.error} onRetry={refresh} /> : cfg ? <div className="space-y-2 px-5 py-3 text-xs leading-5 text-tm-fg-2">
           <PaperBotReadiness config={cfg} />
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold text-tm-fg">{t(locale,cfg.schedule_enabled ? "sim.bot.scheduled" : "sim.bot.paused")}</span><TmButton variant="secondary" disabled={busy || (!cfg.schedule_enabled && !cfg.credential_configured)} onClick={()=>void mutate(()=>patchPaperBotConfig(userId,id,{schedule_enabled:!cfg.schedule_enabled}))}>{t(locale,cfg.schedule_enabled ? "sim.bot.pause" : "sim.bot.resume")}</TmButton></div>
           <p>{t(locale,"sim.bot.open_slot")} {cfg.open_enabled ? `${cfg.open_offset_minutes} ${t(locale,"sim.bot.minutes")}` : "—"} · {t(locale,"sim.bot.close_slot")} {cfg.close_enabled ? `${cfg.close_offset_minutes} ${t(locale,"sim.bot.minutes")}` : "—"}</p>
-          <div className="border-t border-tm-rule pt-3"><p className="text-tm-fg">{t(locale,currentWindow ? "sim.bot.schedule.current_window" : "sim.bot.next")} · {wakeTime ? botZonedTime(wakeTime,locale,timeZone) : "—"}</p>{wakeTime && timeZone !== "America/New_York" ? <p>{botZonedTime(wakeTime,locale,"America/New_York")}</p> : null}</div>
-          <p>{cfg.market.session_date} · {t(locale,cfg.market.is_open ? "sim.bot.market_open" : "sim.bot.market_closed_hint")}</p>
+          <div className="space-y-1 border-t border-tm-rule pt-2">
+            {cfg.schedule_enabled && <p className="flex flex-wrap justify-between gap-x-3">
+              <span>{t(locale,currentWindow ? "sim.bot.schedule.current_window" : "sim.bot.next")}</span>
+              <span className="font-tm-mono text-tm-fg">{wakeTime ? botZonedTime(wakeTime,locale,timeZone) : "—"}</span>
+            </p>}
+            <p className="flex flex-wrap justify-between gap-x-3 text-tm-muted">
+              <span>{cfg.market.session_date} · {t(locale,cfg.market.is_open ? "sim.bot.market_open" : "sim.bot.market_closed_hint")}</span>
+              {cfg.schedule_enabled && wakeTime && timeZone !== "America/New_York" && <span className="font-tm-mono">{botZonedTime(wakeTime,locale,"America/New_York")}</span>}
+            </p>
+          </div>
           <TmButton variant="secondary" size="xs" onClick={()=>setScheduleOpen(true)}>{t(locale,"sim.bot.schedule_observations")}</TmButton>
           <PaperBotScheduleNotice config={cfg} />
           {!cfg.credential_configured ? <p className="text-tm-warn">{t(locale,"sim.bot.byok_missing")} <TmLinkButton href="/settings">{t(locale,"sim.bot.settings")}</TmLinkButton></p> : null}

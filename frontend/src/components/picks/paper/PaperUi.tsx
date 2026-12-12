@@ -52,15 +52,22 @@ export function StatusChip({ status, label }: { readonly status: string; readonl
   );
 }
 
-export function Disclaimer() {
+export function Disclaimer({ limitSide }: { limitSide?: "buy" | "sell" } = {}) {
   const { locale } = useLocale();
+  const limitRule = limitSide === "buy"
+    ? (locale === "zh" ? "低于" : "below")
+    : (locale === "zh" ? "高于" : "above");
   return (
     <p
       data-tour="sim-disclaimer"
       className="flex items-center gap-1.5 font-tm-mono text-xs leading-snug text-tm-muted"
     >
       <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-      {t(locale, "sim.disclaimer")}
+      {limitSide ? (
+        locale === "zh"
+          ? `模拟限价单：最多等 5 个交易日。收盘价须${limitRule}限价，才按限价撮合；相等不成交。`
+          : `Paper limit order: a close strictly ${limitRule} the limit fills at the limit price. Expires after 5 trading sessions.`
+      ) : t(locale, "sim.disclaimer")}
     </p>
   );
 }

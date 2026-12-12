@@ -93,11 +93,12 @@ export function Sidebar({
 
   return (
     <aside
-      className="hidden h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-r border-tm-rule bg-tm-bg font-tm-mono text-[12px] md:flex"
+      className="hidden h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-r border-tm-rule bg-tm-bg-2 font-tm-sans text-[12px] md:flex"
       aria-label={zh ? "主导航 Main navigation" : "Main navigation 主导航"}
       data-sidebar={mode}
     >
-      <div className={clsx("flex border-b border-tm-rule", collapsed ? "justify-center py-2" : "justify-end px-2 py-1.5")}>
+      <div className={clsx("flex items-center", collapsed ? "justify-center py-2" : "justify-between pb-1 pl-5 pr-2 pt-3")}>
+        {!collapsed && <span className="font-tm-mono text-xs font-medium tracking-[0.09em] text-tm-fg-2">{zh ? "工作区" : "Workspace"}</span>}
         <TmIconButton
           label={toggleLabel}
           title={toggleLabel}
@@ -108,7 +109,7 @@ export function Sidebar({
         />
       </div>
 
-      <nav ref={routeRail.rootRef} className={clsx("relative space-y-2.5 border-b border-tm-rule", collapsed ? "px-1.5 py-3" : "p-3")}>
+      <nav ref={routeRail.rootRef} className={clsx("relative space-y-4", collapsed ? "px-1.5 py-3" : "px-2.5 pb-4 pt-2")}>
         {NAV_GROUPS.map((group) => {
           const containsActive = group.items.some((item) => isNavActive(pathname, item.href));
           const groupSignal = group.items.map((item) => signals[item.id]).find(Boolean);
@@ -137,8 +138,8 @@ export function Sidebar({
                 }}
                 className={clsx(
                   "group relative flex w-full items-center transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tm-accent motion-reduce:transition-none",
-                  collapsed ? "h-9 justify-center" : "min-h-[36px] gap-2 px-1.5 py-0.5",
-                  active ? "bg-tm-accent-soft text-tm-accent" : "text-tm-fg-2 hover:bg-tm-bg-2 hover:text-tm-fg",
+                  collapsed ? "h-9 justify-center" : "min-h-[38px] gap-2.5 px-2.5 py-1",
+                  active ? "bg-tm-accent-soft text-tm-accent" : "text-tm-fg-2 hover:bg-tm-bg-3 hover:text-tm-fg",
                 )}
               >
                 <PendingRoute />
@@ -148,9 +149,9 @@ export function Sidebar({
                   signal ? <span aria-hidden className={clsx("absolute right-2 top-1.5 h-2 w-2 ring-2 ring-tm-bg", DOT[signal.tone])} /> : null
                 ) : (
                   <>
-                    <span className="flex min-w-0 flex-1 flex-col leading-4">
-                      <span className="truncate text-xs">{primary}</span>
-                      <span className={clsx("truncate text-xs", active ? "text-tm-accent/70" : "text-tm-muted")}>{secondary}</span>
+                    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 leading-4">
+                      <span className="text-sm font-medium tracking-[0.01em]">{primary}</span>
+                      <span className={clsx("text-xs", active ? "text-tm-accent" : "text-tm-muted")}>{secondary}</span>
                     </span>
                     {signal ? (
                       <span aria-hidden className={clsx("shrink-0 border px-1 text-xs leading-4 tabular-nums", TONE[signal.tone])}>
@@ -187,7 +188,7 @@ export function Sidebar({
           // Group headings stay single-language so they never wrap at 200px;
           // the bilingual name remains available to assistive technology.
           const heading = (
-            <span className="min-w-0 truncate text-xs font-semibold tracking-[0.08em] text-tm-muted">
+            <span className="min-w-0 truncate font-tm-mono text-xs tracking-[0.08em] text-tm-muted">
               {zh ? group.zh : group.en}
             </span>
           );
@@ -257,7 +258,7 @@ export function MobileNav() {
   return (
     <div className="shrink-0 border-b border-tm-rule bg-tm-bg md:hidden">
       <TmRowButton type="button" className="flex min-h-10 w-full items-center gap-2 px-3 py-1 text-left font-tm-mono text-xs text-tm-fg"
-        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        aria-haspopup="dialog" aria-expanded={open} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
         <Menu aria-hidden className="h-4 w-4 shrink-0 text-tm-accent" />
         {label}
         {current && <span className="ml-auto min-w-0 text-right text-tm-fg-2 [overflow-wrap:anywhere]">{current}</span>}

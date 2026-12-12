@@ -67,6 +67,13 @@ export function alertTypeLabel(item: AlertInboxItem, locale: Locale): string {
   }[item.type] ?? item.type;
 }
 
+export function ratingMove(item: AlertInboxItem) {
+  if (item.type !== "rating_change") return null;
+  const { from, to } = facts(item);
+  if (typeof from !== "string" || typeof to !== "string" || !from.trim() || !to.trim()) return null;
+  return { from, to };
+}
+
 export function changeSummary(item: AlertInboxItem, locale: Locale): string {
   const zh = locale === "zh";
   const payload = facts(item);

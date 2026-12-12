@@ -5,7 +5,6 @@ import type { RatingCard } from "@/lib/api/picks";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmDrawer } from "@/components/tm/TmDrawer";
 import SimOrderForm from "./SimOrderForm";
-import { Disclaimer } from "./paper/PaperUi";
 import { t } from "@/lib/i18n";
 import type { PickOrderSource } from "./paper-order-source";
 import { useContext } from "react";
@@ -22,23 +21,25 @@ interface Props {
 
 export default function SimOrderDrawer({ open, source, card, cash, onClose, onOrderPlaced }: Props) {
   const { locale } = useLocale();
-  const { notifyOrder } = useContext(PaperUserScope);
+  const { notifyOrder, accountId } = useContext(PaperUserScope);
 
   return (
     <TmDrawer
       open={open}
       onClose={onClose}
       closeLabel={t(locale, "sim.close")}
-      eyebrow="PAPER.ORDER"
+      eyebrow={`${locale === "zh" ? "推荐快照" : "Pick snapshot"} #${source.runId} · ${source.marketDate}`}
       title={locale === "zh" ? "模拟下单" : "Simulated Order"}
       description={
         locale === "zh"
-          ? "在保留推荐上下文的同时创建模拟订单。"
-          : "Create a paper order without losing the recommendation context."
+          ? (accountId == null ? "默认人类账户 · 不涉及真实资金" : `人类账户 #${accountId} · 不涉及真实资金`)
+          : (accountId == null ? "Default human account · Paper funds only" : `Human account #${accountId} · Paper funds only`)
       }
-      width="sm"
+      width="md"
+      bodyClassName="sm:p-6"
     >
       <SimOrderForm
+        layout="ticket"
         fixedTicker={source.ticker}
         locale={locale}
         onOrderCommitted={() => {
@@ -52,9 +53,6 @@ export default function SimOrderDrawer({ open, source, card, cash, onClose, onOr
         priceDate={card.price_date}
         availableCash={cash}
       />
-      <div className="mt-3">
-        <Disclaimer />
-      </div>
     </TmDrawer>
   );
 }

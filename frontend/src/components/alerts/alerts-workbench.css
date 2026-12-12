@@ -1,13 +1,22 @@
 .alerts-workbench > header,
 .alerts-workbench > section { flex-shrink: 0; }
-.alerts-body { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 16px; }
+.alerts-body { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 12px 16px; }
+/* Expanding both research and history must leave a usable triage queue.
+   When height runs short the workspace scrolls, rather than crushing the list. */
+@media (min-width: 1280px) {
+  .alerts-workbench { overflow-y: auto; }
+  /* The auto basis includes the *actual* audit height, even in short windows.
+     Only the queue absorbs spare space; the footer follows both regions. */
+  .alerts-body { flex: 1 0 auto; }
+  .alerts-body > .alerts-grid { flex: 1 0 22rem; }
+}
 .alerts-grid { display: grid; flex: 1; min-height: 0; grid-template-columns: 184px minmax(0, 1fr) 400px; border: 1px solid var(--tm-rule); }
 .alerts-filters, .alerts-inspector, .alerts-list-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .alerts-inbox { display: flex; flex-direction: column; min-height: 0; }
 .alerts-list-scroll { flex: 1; }
 .alerts-inbox .alerts-inbox-row { display: block; min-height: 84px; padding-block: 6px; }
 .alerts-inbox-row > p, .alerts-inbox-row > div:last-child { margin-top: 4px; }
-.alerts-audit { flex-shrink: 0; }
+.alerts-audit { flex-shrink: 0; overflow-x: auto; }
 .alerts-inspector-cue {
   position: absolute;
   inset: 0;

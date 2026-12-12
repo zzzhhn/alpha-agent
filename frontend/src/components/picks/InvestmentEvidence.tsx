@@ -41,7 +41,7 @@ export default function InvestmentEvidence({ sleeve, policyId, showStudy = true,
   const data = result?.sleeve === sleeve ? result : null;
   const mismatch = !!data?.policy_id && !!policyId && data.policy_id !== policyId;
   const comparison = !mismatch ? data?.comparison : null;
-  const summary = error ? (zh ? "证据暂不可用，可展开重试" : "Evidence unavailable; expand to retry")
+  const summary = error ? (zh ? "暂不可用，可展开重试" : "Unavailable · open to retry")
     : !data ? (zh ? "正在读取策略账本…" : "Loading policy book…")
     : data.status === "identity_quarantined" ? (zh ? "旧账本已隔离，收益不可用" : "Book quarantined; returns unavailable")
     : mismatch ? (zh ? "策略版本不匹配，收益已隐藏" : "Policy mismatch; returns hidden")
@@ -92,11 +92,11 @@ export default function InvestmentEvidence({ sleeve, policyId, showStudy = true,
   </TmPane>;
   return compact ? <>
     <TmButton variant="ghost" size="sm" onClick={() => setExpanded(true)} aria-haspopup="dialog" className="!h-auto min-h-7 flex-wrap justify-start !font-normal !tracking-normal">
-      <span>{zh ? "策略跟随验证" : "Policy-following evidence"}</span><span className="text-tm-muted">{summary}</span>
+      <span>{zh ? "策略跟随验证" : "Policy evidence"}</span><span className="text-tm-muted">{summary}</span>
     </TmButton>
     <TmDialog open={expanded} onClose={() => setExpanded(false)} title={zh ? "策略跟随验证" : "Policy-following evidence"} closeLabel={zh ? "关闭验证" : "Close evidence"}>
       <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-tm-muted"><span>{zh ? "固定规则验证账本，独立于个人与机器人账户。" : "Fixed-rule validation book, separate from personal and bot accounts."}</span><TmButton variant="secondary" size="sm" onClick={() => setRetry(n => n + 1)}>{zh ? "重新读取证据" : "Reload evidence"}</TmButton></div>
-      {expanded ? content : null}
+      {content}
     </TmDialog>
   </> : content;
 }

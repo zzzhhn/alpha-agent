@@ -8,6 +8,7 @@ import styles from "./SelectionIndicator.module.css";
 export interface SegmentedTabItem<K extends string> {
   readonly key: K;
   readonly label: string;
+  readonly icon?: ReactNode;
   /** Optional trailing node, such as a count pill or warning badge. */
   readonly badge?: ReactNode;
 }
@@ -77,6 +78,7 @@ export function SegmentedTabs<K extends string>({
                 : "font-medium text-tm-muted hover:bg-tm-bg-3 hover:text-tm-fg",
             ].join(" ")}
           >
+            {item.icon}
             <span>{item.label}</span>
             {item.badge}
           </button>

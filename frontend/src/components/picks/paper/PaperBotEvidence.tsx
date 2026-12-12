@@ -18,8 +18,12 @@ export function PaperBotReadiness({ config }: { readonly config: PaperBotConfig 
     {ready ? <>
       <ul className="space-y-1">{ready.blocked_reasons.map(reason=><li key={reason}>{botReason(locale,reason)}</li>)}</ul>
       {ready.warnings?.length ? <ul className="space-y-1 text-tm-warn">{ready.warnings.map(reason=><li key={reason}>{botReason(locale,reason)}</li>)}</ul> : null}
-      <p className="font-tm-mono">{t(locale,"sim.bot.evaluated_at")} · {botZonedTime(ready.evaluated_at,locale,timeZone)}</p>
-      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1"><dt>{t(locale,"sim.bot.today_runs")}</dt><dd>{ready.today_runs} / {config.max_daily_runs}</dd><dt>{t(locale,"sim.bot.research_as_of")}</dt><dd>{botZonedTime(ready.research_as_of,locale,timeZone)}</dd><dt>{t(locale,"sim.bot.research_age")}</dt><dd>{ready.research_age_sessions ?? "—"}</dd></dl>
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-tm-muted [&>dd]:text-right [&>dd]:font-tm-mono [&>dd]:text-tm-fg-2">
+        <dt>{t(locale,"sim.bot.evaluated_at")}</dt><dd>{botZonedTime(ready.evaluated_at,locale,timeZone)}</dd>
+        <dt>{t(locale,"sim.bot.today_runs")}</dt><dd>{ready.today_runs} / {config.max_daily_runs}</dd>
+        <dt>{t(locale,"sim.bot.research_as_of")}</dt><dd>{botZonedTime(ready.research_as_of,locale,timeZone)}</dd>
+        <dt>{t(locale,"sim.bot.research_age")}</dt><dd>{ready.research_age_sessions ?? "—"}</dd>
+      </dl>
     </> : <p>{t(locale,"sim.bot.readiness_unknown_hint")}</p>}
     {!config.schedule_enabled ? <p>{t(locale,"sim.bot.manual_independent")}</p> : null}
   </section>;
