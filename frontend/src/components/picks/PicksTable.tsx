@@ -157,7 +157,7 @@ export default function PicksTable({
               <span className="cursor-help">{t(locale, "picks_table.col_drivers_drags")}</span>
             </HoverTip>
           </TmTableHeaderCell>
-          <TmTableHeaderCell className={HEADER_CLASS}>{t(locale, "sim.tab")}</TmTableHeaderCell>
+          <TmTableHeaderCell className={HEADER_CLASS}>{zh ? "操作" : "Actions"}</TmTableHeaderCell>
         </TmTableRow>
       </TmTableHead>
       <TmTableBody>

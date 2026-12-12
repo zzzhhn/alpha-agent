@@ -69,6 +69,7 @@ const COVERAGE: readonly CoverageItem[] = [
   { zh: "模拟仓净值", en: "Paper equity", component: "picks/paper/PaperCurvePane", route: "paper", status: "registered" },
   { zh: "多账户净值与同期 SPY（起点 100）", en: "Paper accounts vs SPY (base 100)", component: "picks/paper/PaperComparison", route: "paper", status: "registered" },
   { zh: "推荐扣费净值", en: "Net recommendation NAV", component: "charts/RecommendationNavChart", route: "picks, paper", status: "registered" },
+  { zh: "日终榜五日差值与缺榜日", en: "Published five-session gaps and missing dates", component: "charts/PublishedIntervals", route: "picks", status: "registered" },
   { zh: "旧版净值面板", en: "Legacy equity pane", component: "backtest/EquityCurvePane", route: "source-only", status: "source-only" },
   { zh: "旧版回撤面板", en: "Legacy drawdown pane", component: "backtest/DrawdownPane", route: "source-only", status: "source-only" },
   { zh: "旧版 IC 时序", en: "Legacy IC timeseries", component: "signal/ICTimeseriesChart", route: "source-only", status: "source-only" },

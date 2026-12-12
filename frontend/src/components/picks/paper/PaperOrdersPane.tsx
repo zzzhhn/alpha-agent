@@ -5,6 +5,7 @@
 import type { TickerAttribution, OrderOut } from "@/lib/api/paper";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { useState } from "react";
+import ResearchRecords from "../ResearchRecords";
 import { TmPagination } from "@/components/tm/TmPagination";
 import { TmButton } from "@/components/tm/TmButton";
 import { t, type Locale } from "@/lib/i18n";
@@ -49,6 +50,8 @@ export default function PaperOrdersPane({
   const zh = locale === "zh";
   const [pageSize, setPageSize] = useState(5);
   const [requestedPage, setPage] = useState(1);
+  const [reviewId, setReviewId] = useState<number | null>(null);
+  const review = !botMode ? orders.find(order => order.id === reviewId) : undefined;
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(orders.length / pageSize)));
   const visibleOrders = orders.slice((page - 1) * pageSize, page * pageSize);
   const waitingForClose = !botMode && visibleOrders.some((order) => (
@@ -74,7 +77,8 @@ export default function PaperOrdersPane({
             </TmTableHead>
             <TmTableBody>
               {visibleOrders.map((o) => (
-                <OrderRow key={o.id} order={o} locale={locale} onCancel={onCancel} botMode={botMode} onInspectOrder={onInspectOrder} />
+                <OrderRow key={o.id} order={o} locale={locale} onCancel={onCancel} botMode={botMode}
+                  onInspectOrder={botMode ? onInspectOrder : order => setReviewId(order.id)} />
               ))}
             </TmTableBody>
           </TmTable>
@@ -90,6 +94,8 @@ export default function PaperOrdersPane({
       </div> : null}
 
       {showDisclaimer || waitingForClose ? <Disclaimer /> : null}
+      {!botMode ? <ResearchRecords open={!!review} order={review} zh={zh}
+        orderStatus={review ? orderStatus(review, locale) : undefined} onClose={() => setReviewId(null)} /> : null}
     </div>
   );
 }
@@ -112,6 +118,14 @@ function marketOrderNote(order: OrderOut, locale: Locale): string | null {
   return (zh ? "缺少目标收盘价" : "Awaiting the target close") + due + reserved;
 }
 
+function orderStatus(o: OrderOut, locale: Locale) {
+  return o.status === "failed"
+    ? t(locale, "sim.status.failed")
+    : ["accepted", "pending_market_data", "expired", "rejected", "cancel_requested"].includes(o.status)
+      ? t(locale, `sim.bot.order.${o.status}` as "sim.bot.order.accepted")
+      : ["pending", "filled", "cancelled"].includes(o.status) ? t(locale, `sim.status.${o.status}` as "sim.status.pending") : (locale === "zh" ? "状态待确认" : "Status unavailable");
+}
+
 function OrderRow({
   order: o,
   locale,
@@ -125,12 +139,7 @@ function OrderRow({
   readonly botMode: boolean;
   readonly onInspectOrder?: (order: OrderOut) => void;
 }) {
-  const statusLabel =
-    o.status === "failed"
-      ? t(locale, "sim.status.failed")
-      : ["accepted", "pending_market_data", "expired", "rejected", "cancel_requested"].includes(o.status)
-        ? t(locale, `sim.bot.order.${o.status}` as "sim.bot.order.accepted")
-        : ["pending", "filled", "cancelled"].includes(o.status) ? t(locale, `sim.status.${o.status}` as "sim.status.pending") : (locale === "zh" ? "状态待确认" : "Status unavailable");
+  const statusLabel = orderStatus(o, locale);
   const missingDates = o.execution_evidence?.missing_quote_dates;
   let expiryDetail: string | undefined;
   if (!botMode && o.status === "expired" && o.order_type === "limit") {
@@ -173,6 +182,9 @@ function OrderRow({
       <TmTableCell className="text-xs">
         <div className="flex items-center gap-2">
           <StatusChip status={o.status} label={statusLabel} />
+          {!botMode && onInspectOrder ? <TmButton size="xs" variant="ghost" aria-haspopup="dialog"
+            aria-label={`${locale === "zh" ? "复查订单" : "Review order"} ${o.ticker} #${o.id}`}
+            onClick={() => onInspectOrder(o)}>{locale === "zh" ? "复查" : "Review"}</TmButton> : null}
           {detail ? (
             <span className="font-tm-mono text-xs text-tm-muted">
               {detail}

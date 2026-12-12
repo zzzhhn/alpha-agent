@@ -6,5 +6,7 @@ import { createContext } from "react";
 export const PaperUserScope = createContext<{
   userId: string | null;
   accountId?: number;
+  manualFeeBps?: number | null;
+  manualPositions?: ReadonlyMap<string, number>;
   notifyOrder?: (ticker: string) => void;
 }>({ userId: null });

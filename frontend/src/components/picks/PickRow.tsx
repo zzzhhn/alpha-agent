@@ -126,6 +126,9 @@ export default function PickRow({
         >
           {card.ticker}
         </Link>
+        {heldQty > 0 ? <span className="block text-xs font-normal text-tm-muted">
+          {locale === "zh" ? `模拟持有 ${heldQty} 股` : `${heldQty} paper shares`}
+        </span> : null}
         {card.tier_flip_today ? (
           <HoverTip
             content={t(locale, "picks_table.tier_flip_tooltip")}
@@ -245,12 +248,13 @@ export default function PickRow({
         </span>
       </TmTableCell>
       <TmTableCell className="px-2">
-        {onResearchOpen ? <TmButton variant="ghost" size="xs" aria-haspopup="dialog" aria-label={`${card.ticker} ${locale === "zh" ? "研究记录" : "research records"}`} onClick={() => onResearchOpen(card)}>{locale === "zh" ? "记录" : "Record"}</TmButton> : null}
+        {onResearchOpen ? <TmButton variant="ghost" size="xs" aria-haspopup="dialog" aria-label={`${card.ticker} ${locale === "zh" ? "研究记录" : "research records"}`} onClick={() => onResearchOpen(card)}>{locale === "zh" ? "研究记录" : "Research"}</TmButton> : null}
         <TmButton
           type="button"
           variant="secondary"
           size="xs"
           aria-haspopup="dialog"
+          aria-label={`${card.ticker} ${locale === "zh" ? "模拟下单" : "Paper order"}`}
           onClick={() => setDrawer(current => ({ id: (current?.id ?? 0) + 1, open: true }))}
           disabled={!source}
           title={ordersDisabled ? t(locale, "picks.stale_order_disabled") : !source ? (
@@ -265,9 +269,7 @@ export default function PickRow({
               : "text-tm-muted hover:border-tm-accent hover:text-tm-accent",
           )}
         >
-          {heldQty > 0
-            ? t(locale, "sim.held_btn")
-            : t(locale, "sim.order_btn")}
+          {locale === "zh" ? "模拟下单" : "Paper order"}
         </TmButton>
         {drawer && source && (
           <SimOrderDrawer

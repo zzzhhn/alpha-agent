@@ -68,7 +68,7 @@ export default function PicksCards({
             <p className="min-h-5 text-xs leading-5 text-tm-fg-2">{drivers || (locale === "zh" ? "当前没有足够的有效驱动信号" : "Not enough active drivers")}</p>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-tm-mono text-xs text-tm-muted">{card.price_date ?? card.market_date ?? "—"}</span>
-              {onResearchOpen ? <TmButton variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => onResearchOpen(card)}>{locale === "zh" ? "研究记录" : "Research records"}</TmButton> : null}
+              {onResearchOpen ? <TmButton variant="ghost" size="sm" aria-haspopup="dialog" aria-label={card.ticker + (locale === "zh" ? " 研究记录" : " research records")} onClick={() => onResearchOpen(card)}>{locale === "zh" ? "研究记录" : "Research records"}</TmButton> : null}
               <TmButton variant="ghost" aria-haspopup="dialog" onClick={() => onEvidenceOpen(card)}>{locale === "zh" ? "证据说明" : "Evidence"}</TmButton>
               <TmLinkButton variant="secondary" size="md"
                 href={source ? paperOrderHref(source) : detailHref}

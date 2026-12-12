@@ -5,7 +5,7 @@
 // re-queries /api/picks/lean. A search widens the limit to 600 so a match
 // anywhere in the full ~557-ticker universe (including slow-only "partial"
 // rows) is reachable, not just the top of the default board.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   fetchPicks,
   type FactorMode,
@@ -18,14 +18,14 @@ import { RECOMMENDATION_BOARD_SIZE } from "./paper-order-source";
 import PremarketReview from "./PremarketReview";
 import { fetchPaperAccount } from "@/lib/api/paper";
 import RefreshButton from "./RefreshButton";
-import BasketEdgeStrip from "./BasketEdgeStrip";
 import InvestmentEvidence from "./InvestmentEvidence";
-import ResearchRecords from "./ResearchRecords";
+import ResearchRecords, { reviewUnavailable } from "./ResearchRecords";
+import { useReviewQueue } from "@/hooks/useReviewQueue";
 import TimezoneMenu from "./TimezoneMenu";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
 import { formatZonedDateTime } from "@/lib/format-datetime";
 import { loadPicksView, storePicksView, clearPicksView, type PicksViewState } from "@/lib/picks-view-state";
-import { ArrowUpRight, BookOpen, ChevronDown, Search } from "lucide-react";
+import { ArrowUpRight, BookOpen, ChevronDown, Scale, Search } from "lucide-react";
 import { RatingRibbon } from "./RatingRibbon";
 import { SnapshotLedger } from "./SnapshotLedger";
 import ConvictionBand from "./ConvictionBand";
@@ -60,6 +60,8 @@ import {
 } from "@/lib/dispatch-state";
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
 import { picksEntryHref, picksStockHref } from "@/components/stock/stock-navigation";
+
+const BasketEdgeStrip = lazy(() => import("./BasketEdgeStrip").catch(reviewUnavailable));
 
 type PicksData = PicksResponse;
 type PicksQuery = { search: string; mode: FactorMode; side: PicksSide };
@@ -104,10 +106,14 @@ function PicksBrowserView({
   // default), short = bottom-N (most bearish UW/SELL names the top view
   // never surfaces). A link from Paper can select either board.
   const [side, setSide] = useState<PicksSide>(initialSide);
-  const [simPositions, setSimPositions] = useState<ReadonlyMap<string, number>>(new Map());
-  const [paperCash, setPaperCash] = useState<number | undefined>();
+  const [paper, setPaper] = useState<{
+    id: number; cash: number; positions: ReadonlyMap<string, number>; manual: ReadonlyMap<string, number>;
+    feeBps?: number | null;
+  } | null>();
+  const accountRequest = useRef(0);
   const [showResearch, setShowResearch] = useState(false);
-  const [records, setRecords] = useState<{ card?: RatingCard } | null>(null);
+  const { dueCount, setCount } = useReviewQueue(userId);
+  const [records, setRecords] = useState<{ card?: RatingCard; plan?: boolean } | null>(null);
   const [pagination, setPagination] = useState({ page: 1, pageSize: 10 });
   const paginationRef = useRef(pagination);
   paginationRef.current = pagination;
@@ -140,15 +146,17 @@ function PicksBrowserView({
   // anything.
   const loadSimPositions = useCallback(async () => {
     if (!userId || !rootRef.current) return;
+    const request = ++accountRequest.current;
     try {
       const acct = await fetchPaperAccount(userId);
-      if (!rootRef.current) return;
-      setSimPositions(new Map(acct.positions.map((p) => [p.ticker, p.qty])));
-      setPaperCash(acct.available_cash);
+      if (!rootRef.current || accountRequest.current !== request) return;
+      setPaper(!Number.isSafeInteger(acct.account_id) || acct.account_id < 1 ? null : {
+        id: acct.account_id, cash: acct.available_cash, feeBps: acct.manual_fee_bps,
+        positions: new Map(acct.positions.map(p => [p.ticker, p.qty])),
+        manual: new Map(acct.positions.map(p => [p.ticker, p.manual_qty ?? 0])),
+      });
     } catch {
-      if (!rootRef.current) return;
-      setSimPositions(new Map());
-      setPaperCash(undefined);
+      if (rootRef.current && accountRequest.current === request) setPaper(null);
     }
   }, [userId]);
 
@@ -446,7 +454,7 @@ function PicksBrowserView({
   const directionalCount = data.picks.filter(directional).length;
 
   return (
-    <PaperUserScope.Provider value={{ userId, notifyOrder }}>
+    <PaperUserScope.Provider value={{ userId, notifyOrder, accountId: paper?.id, manualPositions: paper?.manual, manualFeeBps: paper?.feeBps }}>
     <div ref={rootRef} onClickCapture={rememberView}>
       <WorkbenchHeader
         title={locale === "zh" ? "今日推荐" : "Today’s Picks"}
@@ -455,7 +463,7 @@ function PicksBrowserView({
           { label: locale === "zh" ? "数据时间" : "As of", value: asOf },
           { label: locale === "zh" ? "快照" : "Snapshot", value: requestError ? (locale === "zh" ? "更新失败" : "UPDATE FAILED") : queryPending ? (locale === "zh" ? "待更新" : "UPDATING") : snapshotStatus === "unknown" ? (locale === "zh" ? "未确认" : "UNCONFIRMED") : snapshotStatus === "stale" ? (locale === "zh" ? "过期" : "STALE") : (locale === "zh" ? "有效" : "CURRENT"), tone: snapshotStatus !== "current" || queryPending || requestError ? "warning" : "positive" },
         ]}
-        action={<TmLinkButton href="/paper" variant="primary" size="md">{locale === "zh" ? "打开模拟仓" : "Open paper trading"} <ArrowUpRight aria-hidden className="size-4" /></TmLinkButton>}
+        action={<TmLinkButton href={`/paper?mode=${resultQuery.mode}&side=${resultQuery.side}`} variant="primary" size="md">{locale === "zh" ? "打开模拟仓" : "Open paper trading"} <ArrowUpRight aria-hidden className="size-4" /></TmLinkButton>}
       />
       <section className="border-b border-tm-rule px-4 sm:px-5" aria-label={locale === "zh" ? "策略说明" : "Policy note"}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2 py-2">
@@ -471,7 +479,11 @@ function PicksBrowserView({
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
             <TmButton variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => setRecords({})}>
               <BookOpen className="size-3.5" aria-hidden /> {locale === "zh" ? "研究记录" : "Research records"}
+              {dueCount ? <span className="border-l border-tm-rule-2 pl-2 tabular-nums text-tm-warn">{locale === "zh" ? `待复查 ${dueCount}` : `${dueCount} due`}</span> : null}
             </TmButton>
+            {userId ? <TmButton variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => setRecords({ plan: true })}>
+              <Scale className="size-3.5" aria-hidden /> {locale === "zh" ? "计划试算" : "Plan replay"}
+            </TmButton> : null}
             <InvestmentEvidence compact sleeve={data.run?.sleeve === "strategic" ? "strategic" : "tactical"} policyId={data.run?.policy_id} showPaperLink={false} />
           </div>
         </div>
@@ -553,6 +565,14 @@ function PicksBrowserView({
           <SnapshotLedger changes={data.changes} marketDate={data.run?.market_date}
             strategic={resultQuery.mode === "long"} zh={locale === "zh"} />
         ) : null}
+
+          <TmDisclosureButton expanded={showResearch} aria-controls="picks-research" onClick={() => setShowResearch(v => !v)} label={locale === "zh" ? "日终推荐扣费后跑赢 SPY 了吗？" : "Did the daily list beat SPY after costs?"} meta={locale === "zh" ? "战术做多 · 假设模拟，非账户收益" : "Tactical long · hypothetical, not account P&L"} />
+          {showResearch ? <div id="picks-research">
+            <Suspense fallback={<p role="status" className="px-4 py-2 text-xs text-tm-muted">
+              {locale === "zh" ? "正在打开榜单对照…" : "Opening comparison…"}</p>}>
+              <BasketEdgeStrip />
+            </Suspense>
+          </div> : null}
 
           <TmPane
             title={copy.paneTitle}
@@ -644,6 +664,10 @@ function PicksBrowserView({
             ) : count === 0 ? (
               <TmStatePane state="empty" title={locale === "zh" ? "当前快照暂无可用候选" : "No candidates in this snapshot"} />
             ) : (
+              <>{userId && paper === null ? <p role="status" className="flex flex-wrap items-center gap-2 px-3 py-1 text-xs text-tm-warn">
+                {locale === "zh" ? "未确认模拟账户，暂不能快捷下单。" : "Confirm the paper account before placing a quick order."}
+                <TmButton size="xs" variant="secondary" onClick={() => void loadSimPositions()}>{locale === "zh" ? "重读账户" : "Reload account"}</TmButton>
+              </p> : null}
               <PicksTable
                 stockHref={stockHref}
                 picks={data.picks}
@@ -654,20 +678,18 @@ function PicksBrowserView({
                 onResearchOpen={card => setRecords({ card })}
                 pending={queryPending}
                 isWatched={isWatched}
-                simPositions={userId ? simPositions : undefined}
-                cash={userId ? paperCash : undefined}
+                simPositions={userId ? paper?.positions : undefined}
+                cash={userId ? paper?.cash : undefined}
                 onOrderPlaced={loadSimPositions}
                 ranked={data.ranked && !resultQuery.search}
                 side={resultQuery.side}
-                ordersDisabled={!userId || snapshotStale || !data.tradable || searching || queryPending || !!requestError || !viewReady}
-              />
+                ordersDisabled={!userId || !paper || snapshotStale || !data.tradable || searching || queryPending || !!requestError || !viewReady}
+              /></>
             )}
           </TmPane>
           {!searching && !snapshotStale && !queryMismatch ? <ConvictionBand picks={data.picks} gradeMethod={data.grade_method} stockHref={stockHref} /> : null}
-          <TmDisclosureButton expanded={showResearch} aria-controls="picks-research" onClick={() => setShowResearch(v => !v)} label={locale === "zh" ? "辅助研究指标" : "Research diagnostics"} meta={locale === "zh" ? "非当前策略跟随收益" : "Not this policy's following return"} />
-          {showResearch ? <div id="picks-research"><BasketEdgeStrip paperHref={`/paper?mode=${factorMode}&side=${side}`} /></div> : null}
         </>
-      <ResearchRecords open={records !== null} onClose={() => setRecords(null)} card={records?.card} run={data.run} zh={locale === "zh"} />
+      <ResearchRecords open={records !== null} onClose={() => setRecords(null)} card={records?.card} plan={records?.plan} onCount={setCount} zh={locale === "zh"} />
     </div>
     </PaperUserScope.Provider>
   );

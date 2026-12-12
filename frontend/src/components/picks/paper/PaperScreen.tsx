@@ -468,8 +468,9 @@ function HumanPaperScreen({ userId, summary, pickQuery, returnUrl, receipt, onOr
                   availableCash={paperError ? null : account.available_cash}
                   portfolioValue={paperError ? null : account.portfolio_value}
                   targetWeight={0.02}
-                  manualSellQuantity={selectedPosition?.manual_qty ?? selectedPosition?.qty ?? 0}
-                  initialSide={selectedPick.rating === "SELL" || selectedPick.rating === "UW" ? "sell" : "buy"}
+                  manualSellQuantity={selectedPosition?.manual_qty ?? 0}
+                  manualFeeBps={account.manual_fee_bps}
+                  pickRating={selectedPick.rating}
                 />
               </> : orderReadError ? <SectionError detail={orderReadError} onRetry={() => void loadAll(false)} />
               : ticket?.status === "frozen" ? <OrderingPaused market={picksRun?.market_date ?? null} picksHref={picksHref} />

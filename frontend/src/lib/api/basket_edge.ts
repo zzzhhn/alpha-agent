@@ -6,6 +6,15 @@ import { apiGet, type ApiGetOptions } from "./client";
 // horizon's forward window to have observable exits yet) — the UI shows a
 // muted "—" / "数据不足" instead of fabricating a number.
 export interface HorizonEdge {
+  coverage?: {
+    selected_days: number;
+    missing_tail_days: number;
+    tied_boundary_days: number;
+    ranked_stock_days: number;
+    ic_observed_stock_days: number;
+    ic_days?: number;
+    ic_post_cutoff_days?: number;
+  } | null;
   // Trading-day horizon: 5 / 20 / 60.
   horizon: number;
   // Mean per-date Spearman rank-IC between composite and forward return.
@@ -26,7 +35,7 @@ export interface HorizonEdge {
   n_days: number;
   // True when n_days is below the statistical floor (~10): metrics are null.
   insufficient: boolean;
-  // 2026-07-12: IC significance (display-only, does not affect ranking)
+  // Legacy significance fields are intentionally null for overlapping labels.
   ic_t_stat: number | null;
   // Out-of-sample (post frozen-panel-fix, 2026-07-12) split; accrues forward.
   oos_mean_ic?: number | null;
@@ -46,16 +55,44 @@ export interface BasketEdgeResponse {
 export const fetchBasketEdge = (opts?: ApiGetOptions) =>
   apiGet<BasketEdgeResponse>("/api/picks/edge", opts);
 
-// Portfolio-level realized scoreboard: each trailing day's top/bottom-K basket
-// (from the signals as stored THAT day, no lookahead) compounded forward, vs
-// the equal-weight universe average. Long and short evidence are kept
-// separate; null = not enough realized history yet.
+// Mutable reconstruction and archived publications are separate experiments.
+export interface PublishedCheck {
+  basis?: "executable_v1" | "published_long_v1";
+  continuous?: {
+    rebalanced_net_cum: number;
+    spy_hold_net_cum: number;
+    rebalanced_max_drawdown: number;
+    spy_hold_max_drawdown: number;
+  } | null;
+  days_evaluated: number; excluded_days: number; top_n: number;
+  long_gross_cum: number | null; long_net_cum: number | null; spy_net_cum?: number | null; spy_cum: number | null;
+  cost_bps_used: number; first_entry_date: string; last_exit_date: string;
+  daily_coverage: Array<{
+    snapshot_run_id: number; scheduled_for_date?: string; evaluated: boolean; boundary_tie?: boolean;
+    exclusion_reason?: string | null; entry_date: string; exit_date: string;
+    five_session?: {
+      exit_date: string;
+      status: "observed" | "immature" | "invalid_rank" | "duplicate" | "missing_stock" | "missing_spy";
+      long_net: number | null; spy_net: number | null;
+      review_moves?: Record<string, number> | null;
+    } | null;
+  }>;
+}
+
 export interface PicksScoreboard {
+  unscored_coverage?: PublishedCheck["daily_coverage"];
+  basis?: "retrospective_v0";
+  executable?: PublishedCheck | null;
+  executable_status?: "available" | "insufficient_history" | "unavailable" | "not_requested";
+  coverage?: {
+    selected_dates: string[]; evaluated_dates: string[]; tied_boundary_dates: string[];
+    insufficient_breadth_days: number; missing_tail_days: number; matched_spy_days: number;
+  } | null;
   days: number;
   top_n: number;
   long_cum: number;
   short_cum: number;
-  market_cum: number;
+  market_cum: number | null;
   spread_cum: number;
   long_hit_rate: number | null;
   short_hit_rate?: number | null;
@@ -72,5 +109,15 @@ export interface PicksScoreboard {
   alpha_t: number | null;
 }
 
+export type BasketChecks = PicksScoreboard | {
+  top_n?: number; cost_bps_used?: number;
+  retrospective_status?: "not_requested"; market_dates?: string[];
+  basis: "executable_only"; executable: PublishedCheck | null; executable_status: "available" | "insufficient_history";
+  unscored_coverage?: PublishedCheck["daily_coverage"];
+};
+
 export const fetchPicksScoreboard = (opts?: ApiGetOptions) =>
-  apiGet<PicksScoreboard | null>("/api/picks/scoreboard", opts);
+  apiGet<BasketChecks | null>("/api/picks/scoreboard?view=published_long&days=63", opts);
+
+export const fetchScoreReconstruction = (opts?: ApiGetOptions) =>
+  apiGet<PicksScoreboard | null>("/api/picks/scoreboard?view=reconstruction", opts);

@@ -1,29 +1,27 @@
 "use client";
 
-// Compact "BASKET.EDGE" strip pinned above the picks table. The headline of
-// this whole product is "is 今日推荐 meaningful" — and the honest answer is
-// the RANKED long-short BASKET, not any single ticker's 1d direction. This
-// strip surfaces, per 5/20/60 trading-day horizon, the long sleeve, short
-// sleeve, long-short spread, rank-IC, and the exact usable-date sample from
-// GET /api/picks/edge.
-//
-// Honesty: horizons whose forward window has no observable exits yet (or whose
-// usable-date count is below the backend floor) come back `insufficient`; we render a muted
-// "—" / "数据不足" rather than fabricating an edge.
-import { useEffect, useState } from "react";
+// Published tactical lists answer the primary question. Reconstructed scores
+// and cross-sectional diagnostics are a separate, opt-in research tool.
+import { useEffect, useId, useState } from "react";
 
-import Link from "next/link";
-import { Wallet } from "lucide-react";
 import {
   fetchBasketEdge,
-  fetchPicksScoreboard,
+  fetchPicksScoreboard, fetchScoreReconstruction,
   type BasketEdgeResponse,
   type HorizonEdge,
   type PicksScoreboard,
+  type BasketChecks,
 } from "@/lib/api/basket_edge";
+import PublishedIntervals from "@/components/charts/PublishedIntervals";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { t } from "@/lib/i18n";
 import { HoverTip } from "@/components/ui/HoverTip";
+import { TmDisclosureButton } from "@/components/tm/TmButton";
+import { TmDisclosurePanel } from "@/components/tm/TmDisclosurePanel";
+import {
+  TmTable, TmTableBody, TmTableCell, TmTableFrame, TmTableHead,
+  TmTableHeaderCell, TmTableRow, TmTableRowHeader,
+} from "@/components/tm/TmTable";
 
 function fmtPct(v: number | null): string {
   if (v === null) return "—";
@@ -95,9 +93,7 @@ function HorizonCell({ h }: { h: HorizonEdge }) {
   );
 }
 
-// Secondary 1-day basket check: "had you followed the archived daily top and
-// bottom baskets, here is the compounded long/short result vs market". This is
-// distinct from the primary 5/20/60 basket evidence above.
+// Secondary, mutable score reconstruction. Kept apart from archived publications.
 function ScoreboardCells({ sb }: { sb: PicksScoreboard }) {
   const { locale } = useLocale();
   const items: Array<{ label: string; value: string; tone: string }> = [
@@ -153,198 +149,242 @@ function ScoreboardCells({ sb }: { sb: PicksScoreboard }) {
   );
 }
 
-// 2026-07-12: Compact honest metrics block — cost/turnover/SPY/significance.
-// Display-only: these numbers measure the ranking, they do not affect it.
-function HonestMetricsBlock({
-  sb,
-  h5,
-}: {
-  sb: PicksScoreboard;
-  h5: import("@/lib/api/basket_edge").HorizonEdge | undefined;
-}) {
-  const { locale } = useLocale();
-  const netPct =
-    sb.long_net_cum !== null ? fmtPct(sb.long_net_cum) : "—";
-  const spyPct = sb.spy_cum !== null ? fmtPct(sb.spy_cum) : "—";
-  const toStr =
-    sb.mean_daily_turnover !== null
-      ? `${(sb.mean_daily_turnover * 100).toFixed(1)}%`
-      : "—";
-  const beStr =
-    sb.breakeven_cost_bps !== null
-      ? `${sb.breakeven_cost_bps.toFixed(0)} bps`
-      : "—";
+const dropReasons: Record<string, [string, string]> = {
+  duplicate_interval: ["重复区间", "Duplicate window"],
+  invalid_snapshot: ["快照异常", "Invalid snapshot"],
+  immature_interval: ["未到收盘", "Not mature"],
+  empty_basket: ["名单不全", "Incomplete ranks"],
+  incomplete_basket: ["名单不全", "Incomplete ranks"],
+  missing_basket_prices: ["个股缺价", "Missing stock prices"],
+  missing_spy_prices: ["SPY 缺价", "Missing SPY"],
+};
 
-  // IC significance from the primary 5d basket horizon.
-  let icSigStr = "—";
-  if (h5 && !h5.insufficient && h5.ic_t_stat !== null && h5.ic_ir !== null) {
-    const hurdle =
-      h5.ic_t_gt3 === true
-        ? "★★"
-        : h5.ic_t_gt2 === true
-          ? "★"
-          : "";
-    icSigStr = `t=${h5.ic_t_stat.toFixed(2)}${hurdle} (ICIR=${h5.ic_ir.toFixed(2)}, n=${h5.n_days})`;
-  }
-
-  // Out-of-sample (post frozen-panel-fix) IC — the honest forward test. Empty
-  // until post-2026-07-12 sessions accrue, so it shows an 累积中 N/10 flag.
-  const oosN = h5?.oos_n_days ?? 0;
-  const _zh = locale === "zh";
-  let oosStr = _zh ? `累积中 ${oosN}/10` : `accruing ${oosN}/10`;
-  if (h5 && !h5.oos_insufficient && h5.oos_mean_ic !== null && h5.oos_mean_ic !== undefined) {
-    oosStr = `IC=${h5.oos_mean_ic.toFixed(3)} (n=${oosN})`;
-  }
-
-  const isZh = locale === "zh";
-  const label = t(locale, "edge.honest_title");
-
-  return (
-    <HoverTip
-      content={t(locale, "edge.honest_tip").replace("{bps}", String(sb.cost_bps_used))}
-      placement="bottom"
-      width={320}
-    >
-      <div className="flex cursor-help flex-wrap items-center gap-x-3 gap-y-0.5 border-l border-tm-rule pl-4">
-        <span className="font-tm-mono text-xs uppercase tracking-wide text-tm-muted">
-          {label}
-        </span>
-        <span className="font-tm-mono text-xs tabular-nums text-tm-fg-2">
-          {isZh
-            ? `次日净收益(计成本) ${netPct} vs SPY ${spyPct}`
-            : `1d net(cost) ${netPct} vs SPY ${spyPct}`}
-        </span>
-        <span className="font-tm-mono text-xs tabular-nums text-tm-muted">
-          {isZh ? `换手 ${toStr}/日` : `to ${toStr}/d`}
-        </span>
-        <span className="font-tm-mono text-xs tabular-nums text-tm-muted">
-          {isZh ? `盈亏平衡成本 ${beStr}` : `breakeven ${beStr}`}
-        </span>
-        <span className="font-tm-mono text-xs tabular-nums text-tm-muted">
-          {isZh ? `5日 IC ${icSigStr}` : `5d IC ${icSigStr}`}
-        </span>
-        <span className="font-tm-mono text-xs tabular-nums text-tm-muted">
-          {isZh ? `修复后样本外 ${oosStr}` : `OOS(post-fix) ${oosStr}`}
-        </span>
-      </div>
-    </HoverTip>
-  );
+export function HorizonSamples({ horizons, zh }: { horizons: HorizonEdge[]; zh: boolean }) {
+  if (!horizons.some(h => h.coverage)) return null;
+  const columns = zh ? ["持有期", "有效日 / 选定日", "头尾缺价日", "边界同分日", "IC 有效日", "已知价格 / 排名股日"] :
+    ["Horizon", "Usable / selected days", "Missing tail days", "Cutoff tie days", "Valid IC days", "Observed / ranked stock-days"];
+  return <TmTableFrame>
+    <TmTable density="compact" caption={zh ? "按交易日核对样本覆盖" : "Coverage by trading horizon"}>
+      <TmTableHead><TmTableRow>{columns.map((label, i) =>
+        <TmTableHeaderCell key={label} textAlign={i ? "right" : "left"}>{label}</TmTableHeaderCell>)}</TmTableRow></TmTableHead>
+      <TmTableBody>{horizons.map(({ horizon, n_days, coverage: c }) => c ? <TmTableRow key={horizon}>
+        <TmTableRowHeader>{horizon}{zh ? " 日" : "d"}</TmTableRowHeader>
+        <TmTableCell numeric textAlign="right">{n_days} / {c.selected_days}</TmTableCell>
+        <TmTableCell numeric textAlign="right">{c.missing_tail_days}</TmTableCell>
+        <TmTableCell numeric textAlign="right">{c.tied_boundary_days}</TmTableCell>
+        <TmTableCell numeric textAlign="right">{c.ic_days ?? "—"}</TmTableCell>
+        <TmTableCell numeric textAlign="right">{c.ic_observed_stock_days.toLocaleString("en-US")} / {c.ranked_stock_days.toLocaleString("en-US")}</TmTableCell>
+      </TmTableRow> : null)}</TmTableBody>
+    </TmTable>
+  </TmTableFrame>;
 }
 
-export default function BasketEdgeStrip({ paperHref = "/paper" }: { readonly paperHref?: string }) {
+function FiveSessionResult({ sb, zh }: { sb: BasketChecks; zh: boolean }) {
+  const coverage = sb.executable?.daily_coverage ?? sb.unscored_coverage ?? [];
+  const marks = coverage.flatMap(c => c.five_session ? [{ ...c.five_session, entry: c.entry_date }] : []);
+  if (!marks.length) return null;
+  const pairs = marks.flatMap(m => m.status === "observed" && m.long_net != null && m.spy_net != null
+    ? [{ entry: m.entry, exit: m.exit_date, top: m.long_net, spy: m.spy_net, gap: m.long_net - m.spy_net }] : [])
+    .sort((a, b) => a.entry.localeCompare(b.entry));
+  const n = pairs.length;
+  const pending = marks.filter(m => m.status === "immature").length;
+  const gaps = marks.filter(m => m.status === "missing_stock" || m.status === "missing_spy").length;
+  const other = marks.length - n - pending - gaps;
+  const k = sb.executable?.top_n ?? sb.top_n;
+  const fee = sb.executable?.cost_bps_used ?? sb.cost_bps_used;
+  const gapText = (v: number) => `${v > 0 ? "+" : ""}${(v * 100).toFixed(2)}${zh ? " 个百分点" : " pp"}`;
+  const stats = (field: "top" | "spy" | "gap") => {
+    const values = pairs.map(p => p[field]).sort((a, b) => a - b);
+    return [values.reduce((a, b) => a + b, 0) / n, (values[Math.floor((n - 1) / 2)] + values[Math.floor(n / 2)]) / 2];
+  };
+  const formats = [["top", zh ? `前 ${k} 名` : `Top ${k}`], ["spy", "SPY"], ["gap", zh ? "同期差值" : "Paired gap"]] as const;
+  return <section className="min-w-0 space-y-2 text-xs leading-5">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <strong>{zh ? `战术做多前 ${k} 名 · 每期持有 5 个交易日` : `Tactical long Top ${k} · 5-session holds`}</strong>
+      <span className="font-tm-mono text-tm-muted">{zh ? "有效" : "Matched"} {n}/{marks.length}</span>
+    </div>
+    {n >= 3 ? <TmTableFrame>
+      <TmTable density="compact" caption={zh ? "同窗扣费后五日收益" : "Matched five-session net returns"}>
+        <TmTableHead><TmTableRow>
+          <TmTableHeaderCell>{zh ? "每期净收益" : "Net per hold"}</TmTableHeaderCell>
+          <TmTableHeaderCell textAlign="right">{zh ? "均值" : "Mean"}</TmTableHeaderCell>
+          <TmTableHeaderCell textAlign="right">{zh ? "中位数" : "Median"}</TmTableHeaderCell>
+        </TmTableRow></TmTableHead>
+        <TmTableBody>{formats.map(([field, label]) => <TmTableRow key={field}>
+          <TmTableRowHeader>{label}</TmTableRowHeader>
+          {stats(field).map((value, i) => <TmTableCell key={i} numeric textAlign="right" className={field === "gap" ? spreadToneClass(value) : ""}>
+            {field === "gap" ? gapText(value) : fmtPct(value)}
+          </TmTableCell>)}
+        </TmTableRow>)}</TmTableBody>
+      </TmTable>
+    </TmTableFrame> : <p className="text-tm-warn">{zh ? "不足 3 期，暂不计表现。" : "Fewer than 3 complete observations."}</p>}
+    <p className="font-tm-mono text-tm-muted">{[
+      n > 0 && `${pairs[0].entry} → ${pairs[n - 1].exit}`,
+      pending && (zh ? `未到期 ${pending}` : `${pending} pending`),
+      gaps && (zh ? `缺价 ${gaps}` : `${gaps} missing prices`),
+      other && (zh ? `重复或名单不全 ${other}` : `${other} duplicate or incomplete`),
+    ].filter(Boolean).join(" · ")}</p>
+    <p className="text-tm-muted">{zh ?
+      `按库内收盘价回看，复权版本未核验。发布后下一交易日收盘等权买入。双方买卖各扣 ${fee} bp，不计滑点。差值逐期计算，各期重叠，不累乘。` :
+      `Stored closes; adjustment versions unverified. Equal weight at the next session close. Both pay ${fee} bp each way, no slippage. Gaps are paired before summarizing. Overlapping holds are not compounded.`}</p>
+  </section>;
+}
+
+export function PublishedResult({ sb, zh }: { sb: BasketChecks | null; zh: boolean }) {
+  const rows = sb?.executable?.daily_coverage ?? sb?.unscored_coverage ?? [];
+  const dates = sb?.basis === "executable_only" ? sb.market_dates : null;
+  if (sb && (sb.basis !== "executable_only" || sb.executable && sb.executable.basis !== "published_long_v1")) {
+    return <p role="status" className="text-xs text-tm-warn">{zh ? "未取得独立做多样本，请稍后重试。" : "Independent long-only history unavailable."}</p>;
+  }
+  const withChart = !!dates?.length && rows.some(c => c.five_session);
+  return <div className="space-y-3">
+    {sb && <div className={withChart ? "grid items-start gap-4 xl:grid-cols-2 xl:gap-6" : ""}>
+      <FiveSessionResult sb={sb} zh={zh} />
+      {withChart && <PublishedIntervals dates={dates} rows={rows} zh={zh} />}
+    </div>}
+    {!rows.length && dates?.length ? <p className="text-xs text-tm-warn">
+      {zh ? `近 ${dates.length} 个交易日没有可核对的完整日终榜。` : `No complete close lists over the last ${dates.length} sessions.`}
+    </p> : <DailyComparison sb={sb} zh={zh} />}
+  </div>;
+}
+
+function DailyComparison({ sb, zh }: { sb: BasketChecks | null; zh: boolean }) {
+  const check = sb?.executable;
+  const coverage = check?.daily_coverage ?? sb?.unscored_coverage ?? [];
+  const dropped = new Map<string, number>();
+  for (const row of coverage) {
+    if (row.evaluated) continue;
+    const label = dropReasons[row.exclusion_reason ?? ""]?.[zh ? 0 : 1] ?? (zh ? "其他" : "Other");
+    dropped.set(label, (dropped.get(label) ?? 0) + 1);
+  }
+  const reasons = Array.from(dropped, ([reason, total]) => reason + " " + total);
+  if (!check && coverage.length) return <p className="text-xs leading-5 text-tm-warn">
+    {zh ? "逐日调仓完整区间不足 3 段，暂不计收益" : "Fewer than 3 full intervals; returns withheld"} · {coverage.filter(row => row.evaluated).length}/{coverage.length}
+    {reasons.length ? " · " + reasons.join(" · ") : null}
+  </p>;
+  if (check?.continuous && check.spy_net_cum == null) return <p className="text-xs text-tm-muted">
+    {zh ? "当前快照缺少同口径成本对照，暂不比较。" : "No matched cost basis for this snapshot."}
+  </p>;
+  if (!check) {
+    const failed = sb?.executable_status === "unavailable";
+    return <p className="text-xs text-tm-muted">{failed ?
+      (zh ? "已发布快照暂不可用，请稍后重试。" : "Published snapshots unavailable. Try again later.") :
+      (zh ? "发布后对照待积累：需至少 3 段独立、完整的收盘区间。" : "Waiting for at least 3 complete, distinct close-to-close intervals.")}</p>;
+  }
+  const { daily_coverage: rows, days_evaluated: n, excluded_days: excluded, cost_bps_used: cost } = check;
+  const ties = rows.filter(r => r.evaluated && r.boundary_tie).length;
+  const live = check.continuous;
+  if (!live) return <p className="border-t border-tm-rule pt-2 text-xs leading-5 text-tm-muted">
+    <strong>{zh ? "每日调仓" : "Daily rebalance"}</strong> · {zh
+      ? `有 ${n} 段可核对，但收盘路径不连续，不计算累计净值与回撤。`
+      : `${n} observed intervals. Gaps prevent a continuous return or drawdown.`}
+    {reasons.length ? " · " + reasons.join(" · ") : null}
+  </p>;
+  const comparison = [
+    [zh ? `前 ${check.top_n} 名 · 等权调仓` : `Top ${check.top_n} · rebalance`, live.rebalanced_net_cum, live.rebalanced_max_drawdown],
+    [zh ? "SPY · 买入持有" : "SPY · buy and hold", live.spy_hold_net_cum, live.spy_hold_max_drawdown],
+  ] as const;
+  return <section className="min-w-0 space-y-2 text-xs leading-5">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+      <strong>{zh ? "战术做多 · 每日调仓" : "Tactical long · daily rebalance"}</strong>
+      <span className="font-tm-mono text-tm-muted">{zh ? `纳入 ${n}/${n + excluded} 段` : `${n}/${n + excluded} intervals`}</span>
+    </div>
+    <TmTableFrame>
+      <TmTable density="compact" caption={zh ? "连续调仓与买入持有" : "Rebalance vs buy and hold"}>
+        <TmTableHead><TmTableRow>
+          <TmTableHeaderCell>{zh ? "同窗策略" : "Matched strategy"}</TmTableHeaderCell>
+          <TmTableHeaderCell textAlign="right">{zh ? "净收益" : "Net return"}</TmTableHeaderCell>
+          <TmTableHeaderCell textAlign="right">{zh ? "收盘最大回撤" : "Close drawdown"}</TmTableHeaderCell>
+        </TmTableRow></TmTableHead>
+        <TmTableBody>{comparison.map(([name, net, drawdown]) => <TmTableRow key={name}>
+          <TmTableRowHeader>{name}</TmTableRowHeader>
+          <TmTableCell numeric textAlign="right" className={spreadToneClass(net)}>{fmtPct(net)}</TmTableCell>
+          <TmTableCell numeric textAlign="right">{fmtPct(drawdown)}</TmTableCell>
+        </TmTableRow>)}</TmTableBody>
+      </TmTable>
+    </TmTableFrame>
+    <p className="font-tm-mono text-tm-muted">
+      {[`${check.first_entry_date} → ${check.last_exit_date}`, ...reasons, ...(ties ?
+        [zh ? `${ties} 段入选边界同分` : `${ties} rank ties at cutoffs`] : [])].join(" · ")}
+    </p>
+    <p className="text-xs leading-5 text-tm-muted">{zh ?
+      `按收盘调到等权，原持仓只交易差额。基准只买卖一次。双方按成交额单边扣 ${cost} bp，可持碎股，不计滑点。每段全卖再买：前 ${check.top_n} 名 ${fmtPct(check.long_net_cum)}，SPY ${fmtPct(check.spy_net_cum ?? null)}。` :
+      `Equal weights at the close, trading differences only. SPY buys and sells once. Both allow fractional shares, ${cost} bp per side, no slippage. Daily full round trips: Top ${check.top_n} ${fmtPct(check.long_net_cum)} vs SPY ${fmtPct(check.spy_net_cum ?? null)}.`}</p>
+  </section>;
+}
+
+export default function BasketEdgeStrip() {
   const { locale } = useLocale();
   const [data, setData] = useState<BasketEdgeResponse | null>(null);
-  const [sb, setSb] = useState<PicksScoreboard | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [sb, setSb] = useState<BasketChecks | null | "loading" | "failed">("loading");
+  const [details, setDetails] = useState(false);
+  const detailsId = useId();
+  const zh = locale === "zh";
+  const [history, setHistory] = useState<PicksScoreboard | null | "failed">();
+  const legacy = history && history !== "failed" ? history : null;
+  const h5 = data?.horizons.find(h => h.horizon === 5);
+  const [requested, setRequested] = useState(0);
   const [failed, setFailed] = useState(false);
 
-  // Client-side fetch with a cancelled-effect guard so a fast unmount /
-  // re-render never sets state on a stale response.
+  // Keep the expensive research read off both the page and the primary comparison.
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setFailed(false);
-    fetchBasketEdge()
-      .then((res) => {
-        if (cancelled) return;
-        setData(res);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        // Degrade gracefully: a missing edge strip must never break the page.
-        setFailed(true);
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setLoading(false);
-      });
-    // The realized scoreboard loads independently; null (not enough history)
-    // or failure just means the segment doesn't render.
     fetchPicksScoreboard()
-      .then((res) => {
-        if (!cancelled) setSb(res);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
+      .then(res => { if (!cancelled) setSb(res); })
+      .catch(() => { if (!cancelled) setSb("failed"); });
+    return () => { cancelled = true; };
   }, []);
-
-  // Hard failure: hide the strip entirely (the picks table is the page; the
-  // strip is supplementary).
-  if (failed) return null;
-
-  const title = t(locale, "edge.title");
-  const spreadLabel = t(locale, "edge.spread_label");
+  useEffect(() => {
+    if (!requested) return;
+    let cancelled = false;
+    fetchScoreReconstruction()
+      .then(res => { if (!cancelled) setHistory(res); })
+      .catch(() => { if (!cancelled) setHistory("failed"); });
+    fetchBasketEdge()
+      .then(res => { if (!cancelled) setData(res); })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [requested]);
 
   return (
-    <div className="mx-3 mt-3 flex flex-wrap items-start gap-x-6 gap-y-3 rounded-[2px] border border-tm-rule bg-tm-bg-2 px-3 py-3 sm:mx-4 sm:items-center sm:py-2">
-      <div className="flex w-full items-center gap-1.5 sm:w-auto">
-        <span className="font-tm-mono text-[12px] font-semibold uppercase tracking-wider text-tm-accent">
-          {title}
-        </span>
-        <HoverTip content={t(locale, "edge.tip")} placement="bottom" width={272}>
-          <span
-            className="flex h-3.5 w-3.5 cursor-help items-center justify-center rounded-full border border-tm-rule font-tm-mono text-xs leading-none text-tm-muted"
-            aria-hidden="true"
-          >
-            i
-          </span>
-        </HoverTip>
-        <span className="font-tm-mono text-xs text-tm-muted">
-          {spreadLabel}
-        </span>
-      </div>
-
-      {loading || !data ? (
-        // Muted skeleton while the transpacific query resolves.
-        <div className="grid w-full grid-cols-3 gap-3 sm:flex sm:w-auto sm:gap-6" aria-hidden="true">
-          {[5, 20, 60].map((h) => (
-            <div key={h} className="flex min-w-0 flex-col gap-0.5 sm:min-w-[88px]">
-              <span className="font-tm-mono text-xs uppercase tracking-wide text-tm-muted">
-                {h}d
-              </span>
-              <span className="font-tm-mono text-xs text-tm-muted">
-                {t(locale, "edge.loading")}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="grid w-full grid-cols-3 gap-3 sm:flex sm:w-auto sm:flex-wrap sm:gap-x-6 sm:gap-y-2">
-          {data.horizons.map((h) => (
-            <HorizonCell key={h.horizon} h={h} />
-          ))}
-        </div>
-      )}
-
-      <div className="hidden sm:contents">
-        {sb ? <ScoreboardCells sb={sb} /> : null}
-        {sb && data ? <HonestMetricsBlock sb={sb} h5={data.horizons.find((h) => h.horizon === 5)} /> : null}
-      </div>
-      {sb ? (
-        <details className="w-full border-t border-tm-rule pt-2 sm:hidden">
-          <summary className="cursor-pointer font-tm-mono text-xs uppercase tracking-wide text-tm-accent">
-            {locale === "zh" ? "查看已实现收益、成本与显著性" : "VIEW REALIZED RETURN, COST AND SIGNIFICANCE"}
-          </summary>
-          <div className="mt-3 space-y-3">
-            <ScoreboardCells sb={sb} />
-            {data ? <HonestMetricsBlock sb={sb} h5={data.horizons.find((h) => h.horizon === 5)} /> : null}
+    <div className="space-y-3 border-b border-tm-rule px-4 py-3 sm:px-5">
+      {sb === "loading" || sb === "failed" ? <p role="status" className="text-xs text-tm-muted">
+        {sb === "loading" ? (zh ? "正在核对发布窗口…" : "Matching published intervals…")
+          : (zh ? "快照对照暂不可用，收起后可重试。" : "Snapshots unavailable. Close and reopen to retry.")}
+      </p> : <PublishedResult sb={sb} zh={zh} />}
+      <TmDisclosureButton label={zh ? "查看排名诊断" : "Ranking diagnostics"}
+        meta={zh ? "历史重建 · 5 / 20 / 60 日样本" : "Reconstruction · 5 / 20 / 60d samples"}
+        expanded={details} aria-controls={detailsId} onClick={() => {
+          setDetails(!details);
+          if (!details && (!requested || failed || history === "failed")) {
+            setFailed(false); setHistory(undefined); setRequested(v => v + 1);
+          }
+        }} />
+      <TmDisclosurePanel id={detailsId} open={details}>
+        <div className="space-y-3 py-2 text-xs leading-5 text-tm-muted">
+          {history === undefined ? <p role="status">{t(locale, "edge.loading")}</p> : !legacy &&
+            <p role="status">{history === "failed" ?
+              (zh ? "历史重建暂不可用，已发布快照独立核算。" : "Reconstruction unavailable. Published snapshots are checked separately.") :
+              (zh ? "历史重建样本不足。" : "Not enough reconstructed samples.")}</p>}
+          {legacy ? <>
+            <ScoreboardCells sb={legacy} />
+            {legacy.coverage ? <p className="font-tm-mono">
+              {zh ? `结算 ${legacy.days}/${legacy.coverage.selected_dates.length} 日 · 头尾缺价 ${legacy.coverage.missing_tail_days} · 样本不足 ${legacy.coverage.insufficient_breadth_days} · 边界同分 ${legacy.coverage.tied_boundary_dates.length}` :
+                `Settled ${legacy.days}/${legacy.coverage.selected_dates.length} · Missing tails ${legacy.coverage.missing_tail_days} · Too few assets ${legacy.coverage.insufficient_breadth_days} · Boundary ties ${legacy.coverage.tied_boundary_dates.length}`}
+            </p> : null}
+            <p>{zh ? `按留存分数重建，非当时可成交记录。平均换名比例 ${fmtPct(legacy.mean_daily_turnover)}，不等于成交额换手率。` :
+              `Stored scores, not fills. Mean name turnover ${fmtPct(legacy.mean_daily_turnover)} is not traded notional.`}</p>
+          </> : null}
+          <div className="grid items-start gap-3 border-t border-tm-rule pt-3 sm:grid-cols-4">
+            <span className="text-tm-fg">{t(locale, "edge.title")}</span>
+            {failed ? <span role="status" className="col-span-full text-tm-warn">{zh ? "分组统计暂不可用，收起后可重试。" : "Horizon data unavailable. Reopen to retry."}</span> :
+              !data ? <span role="status">{t(locale, "edge.loading")}</span> :
+                data.horizons.map(h => <HorizonCell key={h.horizon} h={h} />)}
           </div>
-        </details>
-      ) : null}
-
-      {/* Paper Trading entry — navigates to the standalone /paper route
-          (V2: no longer a modal). TmButton-primary styling on an <a> since
-          this is a navigation, not an action. */}
-      <Link
-        href={paperHref}
-        prefetch={false}
-        className="flex w-full shrink-0 items-center justify-center gap-2 border border-tm-accent bg-tm-accent px-4 py-2 font-tm-mono text-sm font-semibold uppercase tracking-wide text-tm-bg transition-opacity hover:opacity-90 sm:ml-auto sm:w-auto"
-      >
-        <Wallet className="h-4 w-4" strokeWidth={1.75} />
-        {t(locale, "sim.open_btn")}
-      </Link>
+          {data && <><p>{t(locale, "edge.tip")}</p><HorizonSamples horizons={data.horizons} zh={zh} /></>}
+          {h5 ? <p>{zh ? "5 日排名相关性" : "5d rank correlation"} · ICIR {fmtIc(h5.ic_ir)} · {zh ? "冻结日后" : "Post-cutoff"} IC {h5.oos_insufficient ? "—" : fmtIc(h5.oos_mean_ic ?? null)} (n={h5.coverage?.ic_post_cutoff_days ?? "—"})</p> : null}
+        </div>
+      </TmDisclosurePanel>
     </div>
   );
 }

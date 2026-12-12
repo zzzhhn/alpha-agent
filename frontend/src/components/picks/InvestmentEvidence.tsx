@@ -92,9 +92,9 @@ export default function InvestmentEvidence({ sleeve, policyId, showStudy = true,
   </TmPane>;
   return compact ? <>
     <TmButton variant="ghost" size="sm" onClick={() => setExpanded(true)} aria-haspopup="dialog" className="!h-auto min-h-7 flex-wrap justify-start !font-normal !tracking-normal">
-      <span>{zh ? "策略跟随验证" : "Policy evidence"}</span><span className="text-tm-muted">{summary}</span>
+      <span>{zh ? "做多策略验证" : "Long-only evidence"}</span><span className="text-tm-muted">{summary}</span>
     </TmButton>
-    <TmDialog open={expanded} onClose={() => setExpanded(false)} title={zh ? "策略跟随验证" : "Policy-following evidence"} closeLabel={zh ? "关闭验证" : "Close evidence"}>
+    <TmDialog open={expanded} onClose={() => setExpanded(false)} title={zh ? "做多策略验证" : "Long-only policy evidence"} closeLabel={zh ? "关闭验证" : "Close evidence"}>
       <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-tm-muted"><span>{zh ? "固定规则验证账本，独立于个人与机器人账户。" : "Fixed-rule validation book, separate from personal and bot accounts."}</span><TmButton variant="secondary" size="sm" onClick={() => setRetry(n => n + 1)}>{zh ? "重新读取证据" : "Reload evidence"}</TmButton></div>
       {content}
     </TmDialog>
