@@ -45,6 +45,17 @@
               }
             ]
           },
+          "manual_fee_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Fee Bps"
+          },
           "pending_orders": {
             "title": "Pending Orders",
             "type": "integer"
@@ -2119,6 +2130,11 @@
       },
       "ExecutableDayCoverage": {
         "properties": {
+          "boundary_tie": {
+            "default": false,
+            "title": "Boundary Tie",
+            "type": "boolean"
+          },
           "entry_date": {
             "format": "date",
             "title": "Entry Date",
@@ -2128,10 +2144,31 @@
             "title": "Evaluated",
             "type": "boolean"
           },
+          "exclusion_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclusion Reason"
+          },
           "exit_date": {
             "format": "date",
             "title": "Exit Date",
             "type": "string"
+          },
+          "five_session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FiveSessionMark"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "long_candidate_count": {
             "title": "Long Candidate Count",
@@ -2194,6 +2231,16 @@
             "title": "Candidate Count",
             "type": "integer"
           },
+          "continuous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchedExecution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cost_bps_used": {
             "title": "Cost Bps Used",
             "type": "number"
@@ -2224,20 +2271,48 @@
             "type": "string"
           },
           "long_gross_cum": {
-            "title": "Long Gross Cum",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Gross Cum"
           },
           "long_minus_spy": {
-            "title": "Long Minus Spy",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Minus Spy"
           },
           "long_net_cum": {
-            "title": "Long Net Cum",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Net Cum"
           },
           "short_gross_cum": {
-            "title": "Short Gross Cum",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Gross Cum"
           },
           "snapshot_run_ids": {
             "items": {
@@ -2247,8 +2322,26 @@
             "type": "array"
           },
           "spy_cum": {
-            "title": "Spy Cum",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Cum"
+          },
+          "spy_net_cum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Net Cum"
           },
           "top_n": {
             "title": "Top N",
@@ -2975,6 +3068,70 @@
         "title": "FieldCoverage",
         "type": "object"
       },
+      "FiveSessionMark": {
+        "description": "One frozen, equally funded long basket vs SPY. Never compound these overlapping labels.",
+        "properties": {
+          "exit_date": {
+            "format": "date",
+            "title": "Exit Date",
+            "type": "string"
+          },
+          "long_net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Net"
+          },
+          "review_moves": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Moves"
+          },
+          "spy_net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Net"
+          },
+          "status": {
+            "enum": [
+              "observed",
+              "immature",
+              "invalid_rank",
+              "duplicate",
+              "missing_stock",
+              "missing_spy"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_date",
+          "status"
+        ],
+        "title": "FiveSessionMark",
+        "type": "object"
+      },
       "FollowThrough": {
         "properties": {
           "anchor_at": {
@@ -3402,8 +3559,61 @@
         "title": "HoldingInput",
         "type": "object"
       },
+      "HorizonCoverage": {
+        "properties": {
+          "ic_days": {
+            "default": 0,
+            "title": "Ic Days",
+            "type": "integer"
+          },
+          "ic_observed_stock_days": {
+            "title": "Ic Observed Stock Days",
+            "type": "integer"
+          },
+          "ic_post_cutoff_days": {
+            "default": 0,
+            "title": "Ic Post Cutoff Days",
+            "type": "integer"
+          },
+          "missing_tail_days": {
+            "title": "Missing Tail Days",
+            "type": "integer"
+          },
+          "ranked_stock_days": {
+            "title": "Ranked Stock Days",
+            "type": "integer"
+          },
+          "selected_days": {
+            "title": "Selected Days",
+            "type": "integer"
+          },
+          "tied_boundary_days": {
+            "title": "Tied Boundary Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "selected_days",
+          "missing_tail_days",
+          "tied_boundary_days",
+          "ranked_stock_days",
+          "ic_observed_stock_days"
+        ],
+        "title": "HorizonCoverage",
+        "type": "object"
+      },
       "HorizonEdge": {
         "properties": {
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HorizonCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "horizon": {
             "title": "Horizon",
             "type": "integer"
@@ -4173,6 +4383,34 @@
           "items"
         ],
         "title": "MacroContextResponse",
+        "type": "object"
+      },
+      "MatchedExecution": {
+        "properties": {
+          "rebalanced_max_drawdown": {
+            "title": "Rebalanced Max Drawdown",
+            "type": "number"
+          },
+          "rebalanced_net_cum": {
+            "title": "Rebalanced Net Cum",
+            "type": "number"
+          },
+          "spy_hold_max_drawdown": {
+            "title": "Spy Hold Max Drawdown",
+            "type": "number"
+          },
+          "spy_hold_net_cum": {
+            "title": "Spy Hold Net Cum",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rebalanced_net_cum",
+          "spy_hold_net_cum",
+          "rebalanced_max_drawdown",
+          "spy_hold_max_drawdown"
+        ],
+        "title": "MatchedExecution",
         "type": "object"
       },
       "MeResponse": {
@@ -5829,6 +6067,71 @@
         "title": "ResetResponse",
         "type": "object"
       },
+      "RetrospectiveCoverage": {
+        "properties": {
+          "evaluated_dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Evaluated Dates",
+            "type": "array"
+          },
+          "insufficient_breadth_days": {
+            "title": "Insufficient Breadth Days",
+            "type": "integer"
+          },
+          "known_stock_days": {
+            "title": "Known Stock Days",
+            "type": "integer"
+          },
+          "matched_spy_days": {
+            "title": "Matched Spy Days",
+            "type": "integer"
+          },
+          "matched_universe_days": {
+            "title": "Matched Universe Days",
+            "type": "integer"
+          },
+          "missing_tail_days": {
+            "title": "Missing Tail Days",
+            "type": "integer"
+          },
+          "scored_stock_days": {
+            "title": "Scored Stock Days",
+            "type": "integer"
+          },
+          "selected_dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Selected Dates",
+            "type": "array"
+          },
+          "tied_boundary_dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Tied Boundary Dates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "selected_dates",
+          "evaluated_dates",
+          "tied_boundary_dates",
+          "insufficient_breadth_days",
+          "missing_tail_days",
+          "scored_stock_days",
+          "known_stock_days",
+          "matched_universe_days",
+          "matched_spy_days"
+        ],
+        "title": "RetrospectiveCoverage",
+        "type": "object"
+      },
       "RouterHealth": {
         "description": "One row of /healthz/routers response.\n\nSurfaces silent ImportError failures caught by api/index.py try/except\nper feedback_silent_trycatch_antipattern.md.",
         "properties": {
@@ -5860,7 +6163,7 @@
         "type": "object"
       },
       "ScoreboardResponse": {
-        "description": "Portfolio-level next-day basket diagnostic for the picks.\n\nThe daily top-K and bottom-K baskets are compounded from archived rankings,\nwith long, short, market, spread, cost, turnover, and SPY evidence kept\nseparate. ``base_rate`` remains a backwards-compatible field for existing\nclients, but is not rendered by the product UI. None fields mean there is\nnot enough realized history.\n\n2026-07-12 additions (display-only \u2014 does not affect ranking/selection):\n  - spy_cum: SPY compounded over the same dates.\n  - mean_daily_turnover: mean one-sided daily name-overlap turnover (long basket).\n  - long_net_cum: cost-adjusted net cumulative return (cost_bps default 10bps).\n  - cost_bps_used: the cost_bps parameter that produced long_net_cum.\n  - breakeven_cost_bps: cost at which net return equals SPY return.\n  - beta, alpha_ann, alpha_t: OLS regression of daily long returns on SPY.",
+        "description": "Portfolio-level next-day basket diagnostic for the picks.\n\nThe daily top-K and bottom-K baskets are reconstructed from mutable scores,\nwith long, short, market, spread, cost, turnover, and SPY evidence kept\nseparate. ``base_rate`` remains a backwards-compatible field for existing\nclients, but is not rendered by the product UI. None fields mean there is\nnot enough realized history.\n\n2026-07-12 additions (display-only \u2014 does not affect ranking/selection):\n  - spy_cum: SPY compounded over the same dates.\n  - mean_daily_turnover: mean one-sided daily name-overlap turnover (long basket).\n  - long_net_cum: cost-adjusted net cumulative return (cost_bps default 10bps).\n  - cost_bps_used: the cost_bps parameter that produced long_net_cum.\n  - breakeven_cost_bps: legacy first-order estimate, not an exact threshold.\n  - beta, alpha_ann, alpha_t: OLS regression of daily long returns on SPY.",
         "properties": {
           "alpha_ann": {
             "anyOf": [
@@ -5927,6 +6230,16 @@
             "title": "Cost Bps Used",
             "type": "number"
           },
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrospectiveCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "days": {
             "title": "Days",
             "type": "integer"
@@ -5946,7 +6259,8 @@
             "enum": [
               "available",
               "insufficient_history",
-              "unavailable"
+              "unavailable",
+              "not_requested"
             ],
             "title": "Executable Status",
             "type": "string"
@@ -5978,8 +6292,15 @@
             "title": "Long Net Cum"
           },
           "market_cum": {
-            "title": "Market Cum",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cum"
           },
           "mean_daily_turnover": {
             "anyOf": [
@@ -6025,6 +6346,13 @@
           "top_n": {
             "title": "Top N",
             "type": "integer"
+          },
+          "unscored_coverage": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutableDayCoverage"
+            },
+            "title": "Unscored Coverage",
+            "type": "array"
           }
         },
         "required": [
@@ -6384,6 +6712,73 @@
         "title": "SmokeReport",
         "type": "object"
       },
+      "StandaloneExecutable": {
+        "properties": {
+          "basis": {
+            "const": "executable_only",
+            "default": "executable_only",
+            "title": "Basis",
+            "type": "string"
+          },
+          "cost_bps_used": {
+            "default": 10.0,
+            "title": "Cost Bps Used",
+            "type": "number"
+          },
+          "executable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecutableScoreboardResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "executable_status": {
+            "enum": [
+              "available",
+              "insufficient_history"
+            ],
+            "title": "Executable Status",
+            "type": "string"
+          },
+          "market_dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Market Dates",
+            "type": "array"
+          },
+          "retrospective_status": {
+            "const": "not_requested",
+            "default": "not_requested",
+            "title": "Retrospective Status",
+            "type": "string"
+          },
+          "top_n": {
+            "title": "Top N",
+            "type": "integer"
+          },
+          "unscored_coverage": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutableDayCoverage"
+            },
+            "title": "Unscored Coverage",
+            "type": "array"
+          }
+        },
+        "required": [
+          "top_n",
+          "market_dates",
+          "executable_status",
+          "executable",
+          "unscored_coverage"
+        ],
+        "title": "StandaloneExecutable",
+        "type": "object"
+      },
       "Start": {
         "additionalProperties": false,
         "properties": {
@@ -6477,6 +6872,26 @@
         "title": "StreamBriefRequest",
         "type": "object"
       },
+      "StressSymbols": {
+        "additionalProperties": false,
+        "properties": {
+          "tickers": {
+            "items": {
+              "pattern": "^[A-Z][A-Z0-9.\\-]{0,11}$",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Tickers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tickers"
+        ],
+        "title": "StressSymbols",
+        "type": "object"
+      },
       "Thesis": {
         "properties": {
           "bear": {
@@ -6518,15 +6933,49 @@
             "type": "string"
           },
           "next_review": {
-            "format": "date",
-            "title": "Next Review",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "const": "after_first_window",
+                "type": "string"
+              }
+            ],
+            "title": "Next Review"
           },
           "rationale": {
             "maxLength": 1000,
             "minLength": 1,
             "title": "Rationale",
             "type": "string"
+          },
+          "review_order_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Order Id"
+          },
+          "review_run_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Run Id"
           },
           "revision": {
             "default": 0,
@@ -14654,6 +15103,24 @@
             }
           },
           {
+            "in": "query",
+            "name": "sessions",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sessions"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -16384,7 +16851,7 @@
     },
     "/api/picks/scoreboard": {
       "get": {
-        "description": "Portfolio-level picks evaluation over the trailing window. Reconstructs\neach day's top/bottom-K basket from the signals as stored THAT day (no\nlookahead) and reports realized next-day long, short, market, spread,\nturnover, and cost-adjusted evidence. Returns null (not an error) when\nthere is too little realized history. Changes ~once per trading day ->\ncached aggressively at the edge.",
+        "description": "Retrospective mutable signals and separately timed published snapshots.\n\nSplit views load only the evidence requested. Default behaviour remains\nthe legacy two-tail comparison, including null on short reconstruction.",
         "operationId": "picks_scoreboard_api_picks_scoreboard_get",
         "parameters": [
           {
@@ -16410,6 +16877,21 @@
               "title": "Days",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "combined",
+              "enum": [
+                "combined",
+                "published_long",
+                "reconstruction"
+              ],
+              "title": "View",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16420,6 +16902,9 @@
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/ScoreboardResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StandaloneExecutable"
                     },
                     {
                       "type": "null"
@@ -17856,10 +18341,82 @@
         ]
       }
     },
+    "/api/user/investment/stress": {
+      "post": {
+        "operationId": "get_stress_history_api_user_investment_stress_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StressSymbols"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Stress History",
+        "tags": [
+          "user",
+          "user"
+        ]
+      }
+    },
     "/api/user/investment/theses": {
       "get": {
         "operationId": "get_theses_api_user_investment_theses_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "queue"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -17954,6 +18511,72 @@
           }
         },
         "summary": "Save Thesis",
+        "tags": [
+          "user",
+          "user"
+        ]
+      }
+    },
+    "/api/user/investment/theses/{ticker}/observation": {
+      "get": {
+        "operationId": "get_observation_api_user_investment_theses__ticker__observation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticker",
+            "required": true,
+            "schema": {
+              "title": "Ticker",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Observation",
         "tags": [
           "user",
           "user"

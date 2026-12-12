@@ -2885,12 +2885,10 @@ export interface paths {
         };
         /**
          * Picks Scoreboard
-         * @description Portfolio-level picks evaluation over the trailing window. Reconstructs
-         *     each day's top/bottom-K basket from the signals as stored THAT day (no
-         *     lookahead) and reports realized next-day long, short, market, spread,
-         *     turnover, and cost-adjusted evidence. Returns null (not an error) when
-         *     there is too little realized history. Changes ~once per trading day ->
-         *     cached aggressively at the edge.
+         * @description Retrospective mutable signals and separately timed published snapshots.
+         *
+         *     Split views load only the evidence requested. Default behaviour remains
+         *     the legacy two-tail comparison, including null on short reconstruction.
          */
         get: operations["picks_scoreboard_api_picks_scoreboard_get"];
         put?: never;
@@ -3343,6 +3341,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/user/investment/stress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get Stress History */
+        post: operations["get_stress_history_api_user_investment_stress_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/user/investment/theses": {
         parameters: {
             query?: never;
@@ -3355,6 +3370,23 @@ export interface paths {
         put?: never;
         /** Save Thesis */
         post: operations["save_thesis_api_user_investment_theses_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/user/investment/theses/{ticker}/observation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Observation */
+        get: operations["get_observation_api_user_investment_theses__ticker__observation_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4198,6 +4230,8 @@ export interface components {
             /** Initial Cash */
             initial_cash: number;
             last_valid_valuation?: components["schemas"]["ValuationSnapshot"] | null;
+            /** Manual Fee Bps */
+            manual_fee_bps?: number | null;
             /** Pending Orders */
             pending_orders: number;
             /** Portfolio Value */
@@ -4874,17 +4908,25 @@ export interface components {
         /** ExecutableDayCoverage */
         ExecutableDayCoverage: {
             /**
+             * Boundary Tie
+             * @default false
+             */
+            boundary_tie: boolean;
+            /**
              * Entry Date
              * Format: date
              */
             entry_date: string;
             /** Evaluated */
             evaluated: boolean;
+            /** Exclusion Reason */
+            exclusion_reason?: string | null;
             /**
              * Exit Date
              * Format: date
              */
             exit_date: string;
+            five_session?: components["schemas"]["FiveSessionMark"] | null;
             /** Long Candidate Count */
             long_candidate_count: number;
             /** Long Coverage */
@@ -4914,6 +4956,7 @@ export interface components {
             basis: string;
             /** Candidate Count */
             candidate_count: number;
+            continuous?: components["schemas"]["MatchedExecution"] | null;
             /** Cost Bps Used */
             cost_bps_used: number;
             /** Daily Coverage */
@@ -4933,17 +4976,19 @@ export interface components {
              */
             last_exit_date: string;
             /** Long Gross Cum */
-            long_gross_cum: number;
+            long_gross_cum: number | null;
             /** Long Minus Spy */
-            long_minus_spy: number;
+            long_minus_spy: number | null;
             /** Long Net Cum */
-            long_net_cum: number;
+            long_net_cum: number | null;
             /** Short Gross Cum */
-            short_gross_cum: number;
+            short_gross_cum: number | null;
             /** Snapshot Run Ids */
             snapshot_run_ids: number[];
             /** Spy Cum */
-            spy_cum: number;
+            spy_cum: number | null;
+            /** Spy Net Cum */
+            spy_net_cum?: number | null;
             /** Top N */
             top_n: number;
             /** Unknown Count */
@@ -5286,6 +5331,30 @@ export interface components {
             /** Tier */
             tier: string;
         };
+        /**
+         * FiveSessionMark
+         * @description One frozen, equally funded long basket vs SPY. Never compound these overlapping labels.
+         */
+        FiveSessionMark: {
+            /**
+             * Exit Date
+             * Format: date
+             */
+            exit_date: string;
+            /** Long Net */
+            long_net?: number | null;
+            /** Review Moves */
+            review_moves?: {
+                [key: string]: number;
+            } | null;
+            /** Spy Net */
+            spy_net?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "observed" | "immature" | "invalid_rank" | "duplicate" | "missing_stock" | "missing_spy";
+        };
         /** FollowThrough */
         FollowThrough: {
             /**
@@ -5498,8 +5567,32 @@ export interface components {
             /** Weight Pct */
             weight_pct: number;
         };
+        /** HorizonCoverage */
+        HorizonCoverage: {
+            /**
+             * Ic Days
+             * @default 0
+             */
+            ic_days: number;
+            /** Ic Observed Stock Days */
+            ic_observed_stock_days: number;
+            /**
+             * Ic Post Cutoff Days
+             * @default 0
+             */
+            ic_post_cutoff_days: number;
+            /** Missing Tail Days */
+            missing_tail_days: number;
+            /** Ranked Stock Days */
+            ranked_stock_days: number;
+            /** Selected Days */
+            selected_days: number;
+            /** Tied Boundary Days */
+            tied_boundary_days: number;
+        };
         /** HorizonEdge */
         HorizonEdge: {
+            coverage?: components["schemas"]["HorizonCoverage"] | null;
             /** Horizon */
             horizon: number;
             /** Ic Ir */
@@ -5782,6 +5875,17 @@ export interface components {
         MacroContextResponse: {
             /** Items */
             items: components["schemas"]["MacroContextItem"][];
+        };
+        /** MatchedExecution */
+        MatchedExecution: {
+            /** Rebalanced Max Drawdown */
+            rebalanced_max_drawdown: number;
+            /** Rebalanced Net Cum */
+            rebalanced_net_cum: number;
+            /** Spy Hold Max Drawdown */
+            spy_hold_max_drawdown: number;
+            /** Spy Hold Net Cum */
+            spy_hold_net_cum: number;
         };
         /** MeResponse */
         MeResponse: {
@@ -6320,6 +6424,27 @@ export interface components {
             /** Reset Count */
             reset_count: number;
         };
+        /** RetrospectiveCoverage */
+        RetrospectiveCoverage: {
+            /** Evaluated Dates */
+            evaluated_dates: string[];
+            /** Insufficient Breadth Days */
+            insufficient_breadth_days: number;
+            /** Known Stock Days */
+            known_stock_days: number;
+            /** Matched Spy Days */
+            matched_spy_days: number;
+            /** Matched Universe Days */
+            matched_universe_days: number;
+            /** Missing Tail Days */
+            missing_tail_days: number;
+            /** Scored Stock Days */
+            scored_stock_days: number;
+            /** Selected Dates */
+            selected_dates: string[];
+            /** Tied Boundary Dates */
+            tied_boundary_dates: string[];
+        };
         /**
          * RouterHealth
          * @description One row of /healthz/routers response.
@@ -6339,7 +6464,7 @@ export interface components {
          * ScoreboardResponse
          * @description Portfolio-level next-day basket diagnostic for the picks.
          *
-         *     The daily top-K and bottom-K baskets are compounded from archived rankings,
+         *     The daily top-K and bottom-K baskets are reconstructed from mutable scores,
          *     with long, short, market, spread, cost, turnover, and SPY evidence kept
          *     separate. ``base_rate`` remains a backwards-compatible field for existing
          *     clients, but is not rendered by the product UI. None fields mean there is
@@ -6350,7 +6475,7 @@ export interface components {
          *       - mean_daily_turnover: mean one-sided daily name-overlap turnover (long basket).
          *       - long_net_cum: cost-adjusted net cumulative return (cost_bps default 10bps).
          *       - cost_bps_used: the cost_bps parameter that produced long_net_cum.
-         *       - breakeven_cost_bps: cost at which net return equals SPY return.
+         *       - breakeven_cost_bps: legacy first-order estimate, not an exact threshold.
          *       - beta, alpha_ann, alpha_t: OLS regression of daily long returns on SPY.
          */
         ScoreboardResponse: {
@@ -6374,6 +6499,7 @@ export interface components {
              * @default 10
              */
             cost_bps_used: number;
+            coverage?: components["schemas"]["RetrospectiveCoverage"] | null;
             /** Days */
             days: number;
             executable?: components["schemas"]["ExecutableScoreboardResponse"] | null;
@@ -6382,7 +6508,7 @@ export interface components {
              * @default insufficient_history
              * @enum {string}
              */
-            executable_status: "available" | "insufficient_history" | "unavailable";
+            executable_status: "available" | "insufficient_history" | "unavailable" | "not_requested";
             /** Long Cum */
             long_cum: number;
             /** Long Hit Rate */
@@ -6390,7 +6516,7 @@ export interface components {
             /** Long Net Cum */
             long_net_cum?: number | null;
             /** Market Cum */
-            market_cum: number;
+            market_cum: number | null;
             /** Mean Daily Turnover */
             mean_daily_turnover?: number | null;
             /** Short Cum */
@@ -6403,6 +6529,8 @@ export interface components {
             spy_cum?: number | null;
             /** Top N */
             top_n: number;
+            /** Unscored Coverage */
+            unscored_coverage?: components["schemas"]["ExecutableDayCoverage"][];
         };
         /**
          * ScreenerFactor
@@ -6564,6 +6692,38 @@ export interface components {
              */
             turnover: number;
         };
+        /** StandaloneExecutable */
+        StandaloneExecutable: {
+            /**
+             * Basis
+             * @default executable_only
+             * @constant
+             */
+            basis: "executable_only";
+            /**
+             * Cost Bps Used
+             * @default 10
+             */
+            cost_bps_used: number;
+            executable: components["schemas"]["ExecutableScoreboardResponse"] | null;
+            /**
+             * Executable Status
+             * @enum {string}
+             */
+            executable_status: "available" | "insufficient_history";
+            /** Market Dates */
+            market_dates: string[];
+            /**
+             * Retrospective Status
+             * @default not_requested
+             * @constant
+             */
+            retrospective_status: "not_requested";
+            /** Top N */
+            top_n: number;
+            /** Unscored Coverage */
+            unscored_coverage: components["schemas"]["ExecutableDayCoverage"][];
+        };
         /** Start */
         Start: {
             /** Budget */
@@ -6594,6 +6754,11 @@ export interface components {
             /** Model Override */
             model_override?: string | null;
         };
+        /** StressSymbols */
+        StressSymbols: {
+            /** Tickers */
+            tickers: string[];
+        };
         /** Thesis */
         Thesis: {
             /** Bear */
@@ -6610,13 +6775,14 @@ export interface components {
             counterevidence: string;
             /** Invalidation */
             invalidation: string;
-            /**
-             * Next Review
-             * Format: date
-             */
-            next_review: string;
+            /** Next Review */
+            next_review: string | "after_first_window";
             /** Rationale */
             rationale: string;
+            /** Review Order Id */
+            review_order_id?: number | null;
+            /** Review Run Id */
+            review_run_id?: number | null;
             /**
              * Revision
              * @default 0
@@ -11117,6 +11283,7 @@ export interface operations {
             query?: {
                 start_date?: string | null;
                 end_date?: string | null;
+                sessions?: number | null;
             };
             header?: {
                 authorization?: string | null;
@@ -12033,6 +12200,7 @@ export interface operations {
             query?: {
                 top_n?: number;
                 days?: number;
+                view?: "combined" | "published_long" | "reconstruction";
             };
             header?: never;
             path?: never;
@@ -12046,7 +12214,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ScoreboardResponse"] | null;
+                    "application/json": components["schemas"]["ScoreboardResponse"] | components["schemas"]["StandaloneExecutable"] | null;
                 };
             };
             /** @description Validation Error */
@@ -12820,9 +12988,46 @@ export interface operations {
             };
         };
     };
-    get_theses_api_user_investment_theses_get: {
+    get_stress_history_api_user_investment_stress_post: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StressSymbols"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_theses_api_user_investment_theses_get: {
+        parameters: {
+            query?: {
+                view?: "all" | "queue";
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -12865,6 +13070,41 @@ export interface operations {
                 "application/json": components["schemas"]["ThesisInput"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_observation_api_user_investment_theses__ticker__observation_get: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ticker: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
