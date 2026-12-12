@@ -18,7 +18,8 @@ export interface TmToggleOption<K extends string> {
 }
 
 export interface TmToggleGroupProps<K extends string> {
-  readonly value: K;
+  /** A choice may be required without preselecting it, e.g. a neutral order ticket. */
+  readonly value: K | null;
   readonly options: ReadonlyArray<TmToggleOption<K>>;
   readonly onChange: (value: K) => void;
   readonly ariaLabel: string;
@@ -51,6 +52,8 @@ export function TmToggleGroup<K extends string>({
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const { rootRef, indicatorRef } = useSelectionIndicator(':scope > [aria-checked="true"]');
+  const selectedIndex = options.findIndex(option => option.value === value && !option.disabled);
+  const tabStop = selectedIndex < 0 ? options.findIndex(option => !option.disabled) : selectedIndex;
 
   function choose(index: number) {
     const option = options[index];
@@ -72,8 +75,7 @@ export function TmToggleGroup<K extends string>({
       .map(({ index }) => index);
     if (enabled.length === 0) return;
 
-    const currentIndex = Math.max(0, options.findIndex((option) => option.value === value));
-    const enabledPosition = Math.max(0, enabled.indexOf(currentIndex));
+    const enabledPosition = Math.max(0, enabled.indexOf(tabStop));
     if (event.key === "Home") return choose(enabled[0]);
     if (event.key === "End") return choose(enabled[enabled.length - 1]);
     const delta = event.key === nextKey ? 1 : -1;
@@ -110,7 +112,7 @@ export function TmToggleGroup<K extends string>({
             role="radio"
             aria-checked={selected}
             aria-label={option.ariaLabel}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={index === tabStop ? 0 : -1}
             disabled={option.disabled}
             onClick={() => choose(index)}
             className={clsx(

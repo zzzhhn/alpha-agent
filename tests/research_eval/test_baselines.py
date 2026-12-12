@@ -6,12 +6,18 @@ The frozen PROTOCOL itself is never changed.
 """
 from dataclasses import replace
 from datetime import date, timedelta
-from math import isfinite, nan
+from math import isfinite, nan, sqrt
+from statistics import fmean, stdev
 from types import SimpleNamespace
 
 import pytest
 
-from alpha_agent.research_eval.baselines import replay_baseline, run_historical_diagnostic
+from alpha_agent.research_eval.baselines import (
+    _matched_spy,
+    _observed_nav_risk,
+    replay_baseline,
+    run_historical_diagnostic,
+)
 from alpha_agent.research_eval.metrics import nav_from_returns
 from alpha_agent.research_eval.protocol import PROTOCOL, DateRange
 
@@ -270,7 +276,7 @@ def test_diagnostic_missing_bundle_never_falls_back_or_fetches(tmp_path):
     assert "missing" in result["reason"]
 
 
-def test_diagnostic_summary_with_mock_local_panel(monkeypatch, tmp_path):
+def _mock_diagnostic_panel(monkeypatch, tmp_path):
     import exchange_calendars as xcals
 
     from alpha_agent.data import membership
@@ -278,8 +284,8 @@ def test_diagnostic_summary_with_mock_local_panel(monkeypatch, tmp_path):
 
     window = PROTOCOL.historical_test
     calendar = xcals.get_calendar("XNYS", start="2025-01-01", end="2026-10-30")
-    days = calendar.sessions_in_range("2025-01-02", window.end)
-    panel = SimpleNamespace(dates=[day.date().isoformat() for day in days], tickers=("A", "B", "C"),
+    days = [day.date() for day in calendar.sessions_in_range("2025-01-02", window.end)]
+    panel = SimpleNamespace(dates=[day.isoformat() for day in days], tickers=("A", "B", "C"),
                             close=[[10] * 3 for _ in days], is_member=[[True] * 3 for _ in days])
     path = tmp_path / "panel.parquet"
     path.write_bytes(b"synthetic placeholder; loader mocked")
@@ -287,9 +293,22 @@ def test_diagnostic_summary_with_mock_local_panel(monkeypatch, tmp_path):
     csv.write_text("synthetic membership")
     monkeypatch.setattr(membership, "_DEFAULT_CSV", csv)
     monkeypatch.setattr(factor_backtest, "_load_panel", SimpleNamespace(__wrapped__=lambda: panel))
+    return path, days, panel
+
+
+def test_diagnostic_summary_with_mock_local_panel(monkeypatch, tmp_path):
+    path, days, panel = _mock_diagnostic_panel(monkeypatch, tmp_path)
+    entry = date(2026, 5, 1)
+    # Ignore SPY prices before the matched buy; cash earns zero. The adjusted
+    # close affects NAV from the first filled arm entry, not window start.
+    spy = [nan if day < entry else 250 for day in days]
+    spy[-1] = 275
+    panel.benchmark_alts = {"SPY": spy, "RSP": [1] * len(days)}
     summary = run_historical_diagnostic(path)
     assert summary["label"] == "historical_diagnostic_not_forward_evidence"
-    assert summary["status"] == "complete"
+    assert summary["status"] == "replayed"
+    assert summary["calendar"]["status"] == "complete"
+    assert summary["calendar"]["missing_sessions"] == 0
     assert summary["sessions"] == 148
     assert len(summary["price_sha256"]) == len(summary["membership_sha256"]) == 64
     for arm in summary["arms"].values():
@@ -301,6 +320,95 @@ def test_diagnostic_summary_with_mock_local_panel(monkeypatch, tmp_path):
         assert arm["rebalance_count"] == 6
         assert arm["stale_stock_days"] == arm["missing_price_cells"] == 0
         assert isfinite(arm["final_nav"])
+        daily_returns = [-.00006] + [0] * 146
+        risk = arm["observed_risk"]
+        assert risk["daily_return_count"] == 147
+        assert risk["max_drawdown"] == pytest.approx(-.00006)
+        assert risk["daily_vol"] == pytest.approx(stdev(daily_returns))
+        assert risk["annualized_vol"] == pytest.approx(stdev(daily_returns) * sqrt(252))
+        assert risk["annualized_sharpe_zero_rf"] == pytest.approx(
+            fmean(daily_returns) / stdev(daily_returns) * sqrt(252)
+        )
+        benchmark = arm["matched_spy"]
+        assert benchmark["status"] == "observed"
+        assert benchmark["entry_date"] == entry.isoformat()
+        assert benchmark["initial_capital"] == 1_000_000
+        assert benchmark["entry_close"] == 250 and benchmark["end_close"] == 275
+        assert benchmark["fee_bps"] == 10 and benchmark["slippage_bps"] == 0
+        assert benchmark["shares"] == 3996
+        assert benchmark["ending_cash"] == 1
+        assert benchmark["total_cost"] == 999
+        assert benchmark["final_nav"] == 1_098_901
+        assert benchmark["total_return"] == pytest.approx(.098901)
+        assert benchmark["observed_risk"]["max_drawdown"] == pytest.approx(-.000999)
+        assert benchmark["observed_risk"]["daily_return_count"] == 147
+        assert arm["matched_spy_comparison"]["return_difference"] == pytest.approx(-.098961)
+
+
+def test_diagnostic_keeps_stale_endpoint_separate_from_complete_calendar(monkeypatch, tmp_path):
+    path, days, panel = _mock_diagnostic_panel(monkeypatch, tmp_path)
+    panel.close[-1][0] = nan
+    panel.benchmark_alts = {"SPY": [250] * len(days)}
+    summary = run_historical_diagnostic(path)
+    assert summary["calendar"]["status"] == "complete"
+    for arm in summary["arms"].values():
+        assert arm["price_evidence_status"] == "stale_held_marks"
+        assert arm["stale_stock_days"] == arm["stale_days"] == 1
+        assert arm["first_stale_date"] == arm["last_stale_date"] == days[-1].isoformat()
+        assert arm["ending_stale_names"] == arm["ending_missing_price_cells"] == 1
+        exposure = arm["stale_exposure"]
+        assert exposure["peak_date"] == days[-1].isoformat()
+        assert 0 < exposure["peak_fraction_of_nav"] == pytest.approx(exposure["end_carried_value"] / arm["final_nav"])
+        assert exposure["stale_sessions_by_ticker"] == {panel.tickers[0]: 1}
+        assert exposure["end_marks"][panel.tickers[0]]["last_session"] == days[-2].isoformat()
+        # Preserve recorded portfolio NAV/risk without claiming fresh evidence.
+        assert arm["final_nav"] == 999940
+        assert arm["observed_risk"]["max_drawdown"] == pytest.approx(-.00006)
+        assert arm["matched_spy"]["status"] == "observed"
+        assert arm["matched_spy_comparison"] is None
+
+
+def test_diagnostic_never_substitutes_an_unnamed_benchmark(monkeypatch, tmp_path):
+    path, days, panel = _mock_diagnostic_panel(monkeypatch, tmp_path)
+    panel.benchmark_alts = {"RSP": [100] * len(days)}
+    panel.benchmark_close = [100] * len(days)
+    arm = run_historical_diagnostic(path)["arms"]["ew_monthly"]
+    assert arm["matched_spy"]["status"] == "unavailable"
+    assert arm["matched_spy"]["reason"] == "unavailable_aligned_spy_closes"
+    assert arm["matched_spy"]["total_return"] is None
+    assert arm["matched_spy_comparison"] is None
+
+
+@pytest.mark.parametrize("gap", [DAYS[4], DAYS[5], DAYS[-1]])
+def test_matched_spy_never_fills_missing_prices(gap):
+    prices = dict.fromkeys(DAYS, 100)
+    prices[gap] = nan
+    summary = _matched_spy(replay(fee_bps=10, slippage_bps=5), prices)
+    assert summary["observed_risk"] is None
+    assert summary["unusable_close_sessions_since_entry"] == 1
+    assert summary["first_unusable_close_date"] == summary["last_unusable_close_date"] == gap.isoformat()
+    if gap == DAYS[4]:
+        assert summary["status"] == "unavailable"
+        assert summary["reason"] == "missing_or_invalid_spy_entry_close"
+        assert summary["entry_close"] is summary["final_nav"] is None
+    else:
+        assert summary["status"] == "incomplete_price_path"
+        # 9 x $100 with fee on slipped notional. No endpoint substitution.
+        assert summary["total_cost"] == pytest.approx(1.35045)
+        assert summary["shares"] == 9 and summary["ending_cash"] == pytest.approx(98.64955)
+        if gap == DAYS[-1]:
+            assert summary["end_close"] is summary["final_nav"] is summary["total_return"] is None
+        else:
+            assert summary["final_nav"] == pytest.approx(998.64955)
+
+
+def test_observed_risk_includes_day_zero_for_drawdown_and_respects_zero_variance():
+    risk = _observed_nav_risk(1000, (999, 999, 999))
+    assert risk["max_drawdown"] == pytest.approx(-.001)
+    assert risk["daily_return_count"] == 2
+    assert risk["daily_vol"] == 0
+    assert risk["annualized_sharpe_zero_rf"] is None
+    assert _observed_nav_risk(1000, (999, 998))["daily_vol"] is None
 
 
 def test_diagnostic_rejects_missing_historical_sessions(monkeypatch, tmp_path):
@@ -314,3 +422,13 @@ def test_diagnostic_rejects_missing_historical_sessions(monkeypatch, tmp_path):
     summary = run_historical_diagnostic(path)
     assert summary["status"] == "unavailable"
     assert summary["reason"] == "incomplete historical session calendar"
+    assert summary["calendar"] == {
+        "status": "incomplete",
+        "expected_sessions": 148,
+        "observed_sessions": 2,
+        "missing_sessions": 146,
+        "first_missing_session": "2026-04-02",
+        "last_missing_session": "2026-10-29",
+        "first_expected_session_observed": True,
+        "last_expected_session_observed": True,
+    }

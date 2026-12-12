@@ -3,17 +3,19 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
-import { TmCheckbox, TmInput, TmSelect } from "@/components/tm/TmField";
+import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
+import { type Attribution, TurnoverReview } from "./TurnoverReview";
+import { TmInput, TmSelect } from "@/components/tm/TmField";
 import { TmTable, TmTableHead, TmTableBody, TmTableRow, TmTableHeaderCell, TmTableRowHeader, TmTableCell } from "@/components/tm/TmTable";
 import { TmButton, TmDisclosureButton } from "@/components/tm/TmButton";
 import { apiGet, ApiException } from "@/lib/api/client";
 import { expectedUserHeaders } from "@/lib/api/expected-user";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
 
-export function Fold({title,children}:{title:string;children:ReactNode}) {
+export function Fold({title,children,paginated=false}:{title:string;children:ReactNode;paginated?:boolean}) {
   const [open,setOpen]=useState(false), id=useId();
   return <section><TmDisclosureButton label={title} expanded={open} aria-controls={id} onClick={()=>setOpen(!open)}/>
-    <div id={id} hidden={!open} className="max-h-[42vh] space-y-3 overflow-y-auto overscroll-contain px-4 py-3 text-sm">{open&&children}</div></section>;
+    <div id={id} hidden={!open} className={`min-w-0 space-y-3 px-4 py-3 text-sm ${paginated ? "" : "max-h-[42vh] overflow-y-auto overscroll-contain"}`}>{open&&children}</div></section>;
 }
 
 export function Read<T>({path,userId,children}:{path:string;userId?:string;children:(value:T)=>ReactNode}) {
@@ -63,25 +65,28 @@ export function EventInbox({userId}:{userId:string}){
     </>}</Read></Fold>;
 }
 
-type Attr={window:{start_date:string;end_date:string;status:string};coverage:{filled:number;trade_attribution:number;terminal_marks:number;terminal_marks_required:number};totals:{fees:number|null;slippage_usd:number|null;net_vs_hold_usd:number|null};scenarios:Record<string,{nav:number|null}>;trades:{order_id:number;ticker:string;side:string;qty:number;fee:number|null;net_vs_hold_usd:number|null}[]};
 type Options={status:string;samples:{status:string;received_at:string;sample:{contracts?:{contract:string;bid:number|null;ask:number|null;oi:number|null;iv:number|null;quality:string}[]}}[]};
 const pct=(n:number|null|undefined)=>n==null?"—":(n*100).toFixed(2)+"%";
 export function BotResearch({id,userId}:{id:number;userId:string}){
   const {locale}=useLocale(),zh=locale==="zh",admin=useAdminAccess();
-  const [symbol,setSymbol]=useState("NVDA"),[historic,setHistoric]=useState(false);
+  const [symbol,setSymbol]=useState("NVDA");
+  const [period, setPeriod] = useState<"5" | "10" | "recent" | "archive">("5");
+  const historic = period === "archive";
+  const query = historic ? "?start_date=2026-11-10&end_date=2026-11-23" :
+    period === "recent" ? "" : "?sessions=" + period;
   return <>
-    <Fold title={zh?"换手归因：换股比原仓不动好吗？":"Turnover attribution: trade or hold?"}>
-      <TmCheckbox checked={historic} onChange={setHistoric} label={zh?"复盘 2026 年 11 月 10 至 23 日":"Replay November 10–23, 2026"}/>
-      <Read<Attr> userId={userId} path={`/api/paper/accounts/${id}/bot/turnover-attribution${historic?"?start_date=2026-11-10&end_date=2026-11-23":""}`}>{a=><>
-        <p>{a.window.start_date} → {a.window.end_date} · {a.coverage.filled} {zh?"笔成交":"fills"} · {a.window.status==="pending_close"?(zh?"待收盘":"Waiting for close"):a.window.status==="complete"?(zh?"完整":"Complete"):(zh?"证据不全":"Partial evidence")}</p>
-        <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[[zh?"实际净值":"Actual NAV",a.scenarios.actual?.nav],[zh?"原仓不动":"Hold opening book",a.scenarios.hold?.nav],[zh?"仅减风险":"Reduce only",a.scenarios.reduce_only?.nav],[zh?"相对不动的增益":"Value vs hold",a.totals.net_vs_hold_usd]].map(([k,v])=><div key={String(k)}><dt className="text-tm-muted">{k}</dt><dd>{usd(v as number|null)}</dd></div>)}</dl>
-        <p>{zh?"手续费":"Fees"} {usd(a.totals.fees)} · {zh?"可观测滑点":"Observable slippage"} {usd(a.totals.slippage_usd)}</p>
-        <details><summary className="cursor-pointer">{zh?"逐笔相对持有的贡献":"Per-fill contribution vs hold"}</summary>
-          <div className="max-h-60 overflow-auto"><TmTable className="w-full text-left"><TmTableHead><TmTableRow>{(zh?["代码","方向","股数","手续费","相对持有"]:["Ticker","Side","Shares","Fee","Vs hold"]).map(h=><TmTableHeaderCell key={h}>{h}</TmTableHeaderCell>)}</TmTableRow></TmTableHead>
-          <TmTableBody>{a.trades.map(t=><TmTableRow key={t.order_id}><TmTableCell>{t.ticker}</TmTableCell><TmTableCell>{zh?(t.side==="buy"?"买":"卖"):t.side}</TmTableCell><TmTableCell>{t.qty}</TmTableCell><TmTableCell>{usd(t.fee)}</TmTableCell><TmTableCell>{usd(t.net_vs_hold_usd)}</TmTableCell></TmTableRow>)}</TmTableBody></TmTable></div></details>
-        <p className="text-tm-muted">{zh?"期末行情覆盖":"Terminal price coverage"} {a.coverage.terminal_marks}/{a.coverage.terminal_marks_required} · {zh?"可归因成交":"Attributed fills"} {a.coverage.trade_attribution}/{a.coverage.filled} · {zh?"缺失估值不补零；滑点已含在成交价内。":"Missing marks are not zero; fill prices include slippage."}</p>
-      </>}</Read>
-    {historic && <Fold title={zh?"查看最近完整收盘日的核验 · 11 月 20 日":"Verified replay through the last full close · November 20"}>
+    <Fold paginated title={zh?"换手归因：换股比原仓不动好吗？":"Turnover attribution: trade or hold?"}>
+      <TmToggleGroup ariaLabel={zh ? "换手对照区间" : "Turnover window"} value={period} onChange={setPeriod}
+        options={[
+          { value:"5", label:zh ? "5 交易日" : "5 sessions" },
+          { value:"10", label:zh ? "10 交易日" : "10 sessions" },
+          { value:"recent", label:zh ? "近两周" : "2 weeks" },
+          { value:"archive", label:zh ? "11 月存档" : "Nov 2026" },
+        ]} />
+      <Read<Attribution> userId={userId} path={`/api/paper/accounts/${id}/bot/turnover-attribution${query}`}>
+        {a => <TurnoverReview data={a} zh={zh} />}
+      </Read>
+    {historic && <Fold title={zh?"查看已存档的复盘 · 2026 年 11 月 10 至 20 日":"Archived replay · November 10–20, 2026"}>
       <Read<{status:string;metrics?:{filled:number;fees:number;actual_nav:number;hold_nav:number;reduce_only_nav:number;actual_vs_hold:number};recorded_at?:string}> userId={userId} path={`/api/paper/accounts/${id}/bot/turnover-replay?start_date=2026-11-10&end_date=2026-11-20`}>{r=>r.metrics?<><p>{zh?"事后用同一批期末价格重估，不是当时的交易输入。":"Revalued after the fact with matched terminal marks, not contemporaneous trading evidence."}</p>
         <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[[zh?"实际交易":"Actual",r.metrics.actual_nav],[zh?"原仓不动":"Hold",r.metrics.hold_nav],[zh?"仅减仓":"Reduce only",r.metrics.reduce_only_nav],[zh?"相对不动":"Actual vs hold",r.metrics.actual_vs_hold]].map(([k,v])=><div key={String(k)}><dt>{k}</dt><dd>{usd(v as number)}</dd></div>)}</dl>
         <p>{r.metrics.filled} {zh?"笔成交，费用":"fills · fees"} {usd(r.metrics.fees)} · {zh?"口径：与原账本一致，不含现金分红。":"Original ledger basis, excluding cash dividends."}</p></>:<p>{zh?"本账户没有这段时间已核验的复盘。":"No verified replay for this account and period."}</p>}</Read></Fold>}</Fold>
@@ -108,13 +113,36 @@ function ShadowResearch({zh,userId}:{zh:boolean;userId:string}){
     </>}</Read></Fold>;
 }
 
+type FrozenEvent = {id: string; tickers: string[]; cited_in_recorded_decision: boolean | null};
+
+export function EventReceipt({ events, expanded, zh }: { events?: FrozenEvent[] | null; expanded?: boolean | null; zh: boolean }) {
+  if (!events) return <p className="text-tm-muted">{zh ? "旧记录无法核实事件输入和引用。" : "Input and citation details unavailable for this record."}</p>;
+  const known = events.length && events.every(e => e.cited_in_recorded_decision != null);
+  const cited = events.filter(e => e.cited_in_recorded_decision);
+  return <div className="space-y-1 border-b border-tm-rule pb-2">
+    <p className="font-tm-mono tabular-nums">{zh ? "最后留存的输入 · 官方事件 " : "Official events in saved input "}{events.length}
+      {" · "}{zh ? "决策引用 " : "Cited in decision "}{known ? cited.length : (zh ? "未核实" : "Unknown")}
+    </p>
+    {events.length ? <ul className="max-h-40 overflow-y-auto">
+      {events.map(e => <li key={e.id} className="flex flex-wrap items-baseline gap-x-3 text-xs">
+        <strong>{e.tickers.join(", ")}</strong>
+        <span className="text-tm-muted">#{e.id.split(":").at(-1)}</span>
+        {e.cited_in_recorded_decision == null ? (zh ? "引用未知" : "Citation unknown") :
+          e.cited_in_recorded_decision ? (zh ? "有引用" : "Cited") : (zh ? "未见引用" : "Not cited")}
+      </li>)}
+    </ul> : null}
+    <p className="text-xs leading-5 text-tm-muted">{expanded ? (zh ? "已补查，仅保留最后版本。" : "Final expanded context only. ") : null}
+      {zh ? "留存输入不证明模型已读，引用不代表交易原因。" : "Saved input does not prove model delivery. A citation is not a trade cause."}</p>
+  </div>;
+}
+
 export function RunEventEvidence({accountId,runId,userId}:{accountId:number;runId:string;userId:string}){
   const {locale}=useLocale(),zh=locale==="zh";
   const captions:Record<string,string>={review_risk_reduction:"减仓另行复核",review_rating_change:"有评级变化，仍须复核",unchanged:"持仓不变",insufficient_evidence:"证据不足",withhold_unproven_replacement:"影子规则不增加仓位：缺少新增证据"};
-  return <Read<{context_available:boolean;seen_event_ids:string[];shadow_events_known_by_then:{ticker:string;title:string}[];actions:{ticker:string;disposition:string}[]}> userId={userId} path={`/api/paper/accounts/${accountId}/runs/${runId}/event-evidence`}>{r=><div className="space-y-2 border-y border-tm-rule py-3">
+  return <Read<{context_available:boolean;frozen_official_events?:FrozenEvent[]|null;frozen_context_includes_expansion?:boolean|null;shadow_events_known_by_then:{ticker:string;title:string}[];actions:{ticker:string;disposition:string}[]}> userId={userId} path={`/api/paper/accounts/${accountId}/runs/${runId}/event-evidence`}>{r=><div className="space-y-2 border-y border-tm-rule py-3">
     {!r.context_available?<p>{zh?"本轮未留下决策上下文。":"No decision context was recorded."}</p>:<>
-    <p>{zh?"模型实际收到的官方事件：":"Official events actually in model input: "}{r.seen_event_ids.length}</p>
-    <p className="text-tm-muted">{zh?"以下是当时影子库已收到的事件，不代表模型读过。":"Known to the shadow feed by decision time; not necessarily seen by the model."}</p>
+    <EventReceipt events={r.frozen_official_events} expanded={r.frozen_context_includes_expansion} zh={zh} />
+    <p className="text-tm-muted">{zh?"另查同期事件库 · 前 48 小时内最近 8 条，未必进入决策。":"Separate event feed: up to 8 records in the preceding 48 hours, not necessarily used."}</p>
     {r.shadow_events_known_by_then.length?r.shadow_events_known_by_then.map((e,i)=><p key={i}>{e.ticker} · {e.title}</p>):<p>{zh?"没有可核实的同期记录。":"No contemporaneous evidence."}</p>}
     {r.actions.map((a,i)=><p key={i}>{a.ticker} · {zh?captions[a.disposition]??a.disposition:a.disposition.replaceAll("_"," ")}</p>)}</>}
   </div>}</Read>;

@@ -40,9 +40,10 @@ interface Props {
   readonly latestPrice?: number | null;
   readonly priceDate?: string | null;
   readonly availableCash?: number | null;
+  readonly manualFeeBps?: number | null;
   readonly portfolioValue?: number | null;
   readonly targetWeight?: number;
-  readonly initialSide?: "buy" | "sell";
+  readonly pickRating?: string;
   readonly layout?: "compact" | "ticket";
   readonly disabled?: boolean;
   readonly manualSellQuantity?: number;
@@ -50,6 +51,15 @@ interface Props {
 
 // sim_order.qty is a PostgreSQL int.
 const MAX_ORDER_QTY = 2_147_483_647;
+
+/** This is a fee-only scenario at the displayed reference, never a fill. */
+export function ticketEconomics(side: "buy" | "sell" | null, notional: number | null, bps?: number | null) {
+  if (!side || notional == null || !Number.isFinite(notional) || notional <= 0 ||
+      bps == null || !Number.isFinite(bps) || bps < 0 || bps >= 10_000) return null;
+  const rate = bps / 10_000, fee = notional * rate;
+  return { fee, cashChange: side === "buy" ? -(notional + fee) : notional - fee,
+    breakEvenPct: side === "buy" ? 200 * rate / (1 - rate) : null };
+}
 
 export function parseOrderQuantity(value: string): number | null {
   const quantity = Number(value);
@@ -72,7 +82,7 @@ function Segmented<T extends string>({
   onChange,
   ariaLabel,
 }: {
-  value: T;
+  value: T | null;
   options: ReadonlyArray<{ key: T; label: string }>;
   onChange: (v: T) => void;
   ariaLabel: string;
@@ -88,6 +98,12 @@ function Segmented<T extends string>({
   );
 }
 
+export function suggestedOrderSide(rating: string): "buy" | "sell" | null {
+  if (rating === "BUY" || rating === "OW") return "buy";
+  if (rating === "SELL" || rating === "UW") return "sell";
+  return null;
+}
+
 export default function SimOrderForm({
   fixedTicker,
   locale,
@@ -97,9 +113,10 @@ export default function SimOrderForm({
   latestPrice,
   priceDate,
   availableCash,
+  manualFeeBps,
   portfolioValue,
   targetWeight = 0.02,
-  initialSide = "buy",
+  pickRating,
   layout = "compact",
   disabled = false,
   manualSellQuantity,
@@ -107,7 +124,9 @@ export default function SimOrderForm({
   const { userId, accountId } = useContext(PaperUserScope);
   const formRef = useRef<HTMLFormElement>(null);
   const [ticker, setTicker] = useState(fixedTicker ?? "");
-  const [side, setSide] = useState<"buy" | "sell">(initialSide);
+  const [side, setSide] = useState<"buy" | "sell" | null>(
+    pickSource || pickRating != null ? suggestedOrderSide(pickRating ?? "") : "buy",
+  );
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [qty, setQty] = useState<string>("1");
   const quantityEdited = useRef(false);
@@ -131,34 +150,42 @@ export default function SimOrderForm({
   }, [accountId, availableCash, userId]);
 
   const allocation = portfolioValue ?? availableCash;
+  const sellLimit = side === "sell" ? manualSellQuantity : undefined;
   useEffect(() => {
-    if (quantityEdited.current || !fixedTicker || typeof latestPrice !== "number" || latestPrice <= 0) return;
+    if (quantityEdited.current || !fixedTicker) return;
+    if (sellLimit !== undefined) { setQty(sellLimit > 0 ? "1" : ""); return; }
+    if (!side || typeof latestPrice !== "number" || latestPrice <= 0) return;
     if (typeof allocation !== "number" || allocation <= 0) return;
     const suggested = Math.max(1, Math.floor((allocation * targetWeight) / latestPrice));
     setQty(String(suggested));
-  }, [allocation, fixedTicker, latestPrice, targetWeight]);
+  }, [allocation, fixedTicker, latestPrice, targetWeight, side, sellLimit]);
 
   const canEstimateQuantity = allocation != null && allocation > 0 && latestPrice != null && latestPrice > 0;
   const sizingBasis = portfolioValue != null
     ? (locale === "zh" ? "组合净值" : "NAV")
     : (locale === "zh" ? "可用现金" : "available cash");
-  const sizingHint = canEstimateQuantity
+  const sizingHint = sellLimit !== undefined
+    ? (locale === "zh" ? `手动持仓 ${sellLimit} 股，不含跟单。挂单占用以提交时为准。`
+      : `${sellLimit} manual shares, excluding copies. Open orders checked at submission.`)
+    : canEstimateQuantity
     ? (locale === "zh"
       ? `按${sizingBasis}的 ${(targetWeight * 100).toFixed(0)}% 估算初始数量，可调整。`
       : `Initial quantity uses ${(targetWeight * 100).toFixed(0)}% of ${sizingBasis}. Adjust as needed.`)
     : (locale === "zh" ? "请手动核对下单数量。" : "Review the share quantity manually.");
 
   const qtyNum = parseOrderQuantity(qty);
-  const limitNum = parseFloat(limitPrice);
+  const limitNum = Number(limitPrice);
   const referencePrice = orderType === "limit" ? limitNum : latestPrice;
   const estimatedCost =
-    qtyNum !== null && typeof referencePrice === "number" && isFinite(referencePrice)
+    side && qtyNum !== null && typeof referencePrice === "number" && isFinite(referencePrice)
       ? qtyNum * referencePrice
       : null;
+  const estimate = ticketEconomics(side, estimatedCost, manualFeeBps);
+  const shortfall = estimate && side === "buy" && cash != null && -estimate.cashChange > cash;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!userId || disabled || submitting || !formRef.current) return;
+    if (!userId || !side || disabled || submitting || !formRef.current) return;
     setError(null);
     setPlaced(false);
     const effectiveTicker = (fixedTicker ?? ticker).trim().toUpperCase();
@@ -220,6 +247,7 @@ export default function SimOrderForm({
             <div>
             <span className={FIELD_LABEL}>{t(locale, "sim.workspace.selected")}</span>
             <span className={`font-tm-mono font-semibold text-tm-fg ${layout === "ticket" ? "text-2xl" : "text-base"}`}>{fixedTicker}</span>
+            {pickRating && <span className="ml-2 font-tm-mono text-xs text-tm-fg-2">{pickRating}</span>}
             </div>
             {typeof latestPrice === "number" ? (
               <span className="text-right font-tm-mono text-xs tabular-nums text-tm-fg-2">
@@ -232,9 +260,9 @@ export default function SimOrderForm({
         )}
         <div>
           <span className={FIELD_LABEL}>{t(locale, "sim.form.side_label")}</span>
-          <Segmented
+          <Segmented<"buy" | "sell">
             value={side}
-            onChange={setSide}
+            onChange={value => { setSide(value); setError(null); }}
             ariaLabel={t(locale, "sim.form.side_label")}
             options={[
               { key: "buy", label: t(locale, "sim.order_side.buy") },
@@ -259,7 +287,8 @@ export default function SimOrderForm({
             label={t(locale, "sim.form.qty_label")}
             type="number"
             min={1}
-            max={MAX_ORDER_QTY}
+            max={sellLimit === undefined ? MAX_ORDER_QTY : Math.max(sellLimit, 1)}
+            disabled={sellLimit === 0}
             step={1}
             required
             value={qty}
@@ -267,7 +296,7 @@ export default function SimOrderForm({
             fieldSize="sm"
             className={layout === "ticket" ? "w-full" : "w-24"}
           />
-          {fixedTicker && layout === "compact" ? <p className="mt-1 max-w-44 font-tm-mono text-xs leading-4 text-tm-muted">{sizingHint}</p> : null}
+          {fixedTicker && side && layout === "compact" ? <p className="mt-1 max-w-44 font-tm-mono text-xs leading-4 text-tm-muted">{sizingHint}</p> : null}
         </div>
         {orderType === "limit" && (
           <div>
@@ -285,7 +314,10 @@ export default function SimOrderForm({
           </div>
         )}
       </div>
-      {fixedTicker && layout === "ticket" && <p className="text-xs leading-5 text-tm-muted">{sizingHint}</p>}
+      {!side && <p role="status" className="text-xs leading-5 text-tm-warn">
+        {locale === "zh" ? "没有方向建议。如需模拟，请自行选择买入或卖出。" : "No directional view. Choose a side to simulate a trade."}
+      </p>}
+      {fixedTicker && side && layout === "ticket" && <p className="text-xs leading-5 text-tm-muted">{sizingHint}</p>}
 
       <div className={layout === "ticket" ? "space-y-4 border-t border-dashed border-tm-rule-2 pt-4" : "flex flex-wrap items-center justify-between gap-3 border-t border-tm-rule pt-3"}>
         <dl className={layout === "ticket" ? "space-y-2" : "flex flex-wrap gap-x-4 gap-y-2"}>
@@ -295,16 +327,35 @@ export default function SimOrderForm({
           </div>
           {(layout === "ticket" || estimatedCost !== null) && (
             <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-tm-fg-2">
-              <dt>{locale === "zh" ? "预计成交额" : "Estimated value"}</dt>
+              <dt>{estimate ? side === "buy" ? (locale === "zh" ? "预估扣款 · 含费" : "Est. debit incl. fee")
+                : (locale === "zh" ? "预估到账 · 扣费后" : "Est. credit after fee")
+                : (locale === "zh" ? "参考金额 · 未计费" : "Gross reference")}</dt>
               <dd className={`font-tm-mono text-tm-fg ${layout === "ticket" ? "text-2xl" : ""}`}>
-                {estimatedCost != null && estimatedCost > 0 ? `≈ $${AMOUNT.format(estimatedCost)}` : "—"}
+                {estimate ? `≈ $${AMOUNT.format(Math.abs(estimate.cashChange))}`
+                  : estimatedCost != null && estimatedCost > 0 ? `≈ $${AMOUNT.format(estimatedCost)}` : "—"}
               </dd>
             </div>
           )}
+          {estimate && layout === "ticket" && <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-tm-muted">
+            <dt>{locale === "zh" ? "其中单边手续费" : "One-way fee"} · {manualFeeBps} bp</dt>
+            <dd className="font-tm-mono tabular-nums">≈ ${AMOUNT.format(estimate.fee)}</dd>
+          </div>}
         </dl>
-        {layout === "ticket" && <Disclaimer limitSide={orderType === "limit" ? side : undefined} />}
-        <TmButton type="submit" disabled={!userId || submitting || disabled} size={layout === "ticket" ? "md" : "sm"} className={layout === "ticket" ? "w-full" : undefined}>
-          {submitting ? t(locale, "sim.form.submitting") : t(locale, "sim.place_order")}
+        {estimate && layout === "ticket" && <p className="text-xs leading-5 text-tm-muted">
+          {orderType === "limit" ? (locale === "zh" ? "按限价估算，并非成交价。" : "Limit-price scenario, not a fill.") :
+            (locale === "zh" ? "按参考价估算，并非成交价。" : "Reference-price scenario, not a fill.")}
+          {estimate.breakEvenPct != null && estimate.breakEvenPct > 0 && (locale === "zh"
+            ? ` 同费率卖出，约涨 ${estimate.breakEvenPct.toFixed(3)}% 才抵双边手续费。`
+            : ` At the same exit fee, about +${estimate.breakEvenPct.toFixed(3)}% covers fees alone.`)}
+        </p>}
+        {shortfall && <p role="status" className="text-xs text-tm-warn">{locale === "zh" ?
+          "按此价格，含费扣款超过可用现金。请核对数量。" : "At this price the debit exceeds available cash. Check quantity."}</p>}
+        {layout === "ticket" && <Disclaimer limitSide={orderType === "limit" && side ? side : undefined} />}
+        <TmButton type="submit" disabled={!side || !userId || submitting || disabled || sellLimit === 0} size={layout === "ticket" ? "md" : "sm"} className={layout === "ticket" ? "w-full" : undefined}>
+          {submitting ? t(locale, "sim.form.submitting") : !side
+            ? (locale === "zh" ? "请先选择买入或卖出" : "Select buy or sell first")
+            : side === "buy" ? (locale === "zh" ? "提交模拟买单" : "Submit paper buy")
+              : (locale === "zh" ? "提交模拟卖单" : "Submit paper sell")}
         </TmButton>
       </div>
 

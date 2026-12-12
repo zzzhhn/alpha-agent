@@ -70,6 +70,17 @@ def test_executable_failure_preserves_retrospective_and_recovers(
     assert recovered.json()["executable"]["snapshot_run_ids"] == [42]
 
 
+def test_reconstruction_skips_published_query(scoreboard_client, monkeypatch, retrospective):
+    from alpha_agent.backtest import scoreboard
+    calls = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(scoreboard, "compute_executable_scoreboard", calls)
+    monkeypatch.setattr(scoreboard, "compute_picks_scoreboard", AsyncMock(return_value=retrospective))
+    result = scoreboard_client.get("/api/picks/scoreboard?view=reconstruction")
+    assert result.status_code == 200
+    assert result.json()["executable_status"] == "not_requested"
+    calls.assert_not_called()
+
+
 def test_small_history_can_use_normal_cache(scoreboard_client, monkeypatch, retrospective):
     pool = AsyncMock()
     pool.fetch.return_value = []

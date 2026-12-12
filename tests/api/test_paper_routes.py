@@ -60,6 +60,7 @@ def test_account_auto_creates_and_returns(client, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["cash"] == 1000000.0
+    assert body["manual_fee_bps"] == 10
     assert body["positions"] == []
 
 

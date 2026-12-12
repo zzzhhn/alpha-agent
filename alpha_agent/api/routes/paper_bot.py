@@ -126,15 +126,23 @@ async def bot_event_evidence(account_id: int, run_id: uuid.UUID, response: Respo
 
 @router.get(BASE + '/bot/turnover-attribution')
 async def turnover_attribution(account_id: int, response: Response, start_date: date | None = None,
-                               end_date: date | None = None, user_id: int = Depends(require_user)):
-    from alpha_agent.market_session import latest_completed_xnys_session
+                               end_date: date | None = None, user_id: int = Depends(require_user),
+                               sessions: int | None = Query(None, ge=1, le=10)):
+    from alpha_agent.market_session import latest_completed_xnys_session, xnys_sessions
     from alpha_agent.paper.turnover_attribution import read_turnover_attribution
 
-    end = end_date or latest_completed_xnys_session()
-    start = start_date or end - timedelta(days=13)
     try:
+        if sessions is not None and start_date is not None:
+            raise ValueError("Use sessions or start_date, not both")
+        end = end_date or latest_completed_xnys_session()
+        start = start_date or end - timedelta(days=13)
+        if sessions is not None:
+            available = xnys_sessions(end - timedelta(days=30), end)
+            if len(available) < sessions:
+                raise ValueError("Not enough exchange sessions in this window")
+            start, end = available[-sessions], available[-1]
         result = await read_turnover_attribution(await get_db_pool(), user_id, account_id, start, end)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise HTTPException(422, str(exc), headers={'Cache-Control': 'private, no-store'}) from None
     response.headers['Cache-Control'] = 'private, no-store'
     return result

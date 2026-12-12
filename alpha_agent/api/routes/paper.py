@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from datetime import UTC, date, datetime
 from functools import lru_cache
@@ -92,6 +93,7 @@ class ValuationIssue(BaseModel):
 
 class AccountResponse(BaseModel):
     account_id: int
+    manual_fee_bps: float | None = None
     cash: float
     reserved_cash: float
     available_cash: float
@@ -545,6 +547,7 @@ async def _read_account(
 
     return AccountResponse(
         account_id=account_id,
+        manual_fee_bps=None if is_bot else PAPER_FEE_BPS,
         cash=cash,
         reserved_cash=float(reserved_cash) + copy_cash,
         available_cash=max(0.0, float(cash) - copy_cash - float(reserved_cash)),
@@ -898,14 +901,30 @@ async def _read_equity_curve(
         return EquityCurveResponse(series=[], base_date=None)
 
     is_bot = account.get('kind') == 'bot'
-    benchmarks = [r['benchmark_close'] if is_bot or r.get('benchmark_close_at') else None for r in rows]
-    base_bench = benchmarks[0] if is_bot else next((close for close in benchmarks if close), None)
+    now = datetime.now(UTC)
+    base_bench = None
     series = []
-    for row, benchmark in zip(rows, benchmarks):
+    for row in rows:
         quality = row.get('valuation_quality')
         portfolio = row['portfolio_value']
         if not is_bot and quality is None:
             quality, portfolio = 'legacy_unverified', None
+        benchmark = None
+        price = row.get('benchmark_close')
+        stamp = row.get('benchmark_close_at')
+        if (stamp and price is not None and math.isfinite(price) and price > 0
+                and quality in {'session_close', 'cash_only'}):
+            try:
+                close = xnys_close(row['as_of_date'])
+            except ValueError:  # Legacy rows can include non-trading dates.
+                close = None
+            valued = row.get("valued_at")
+            if (close is not None and stamp == close and close <= now
+                    and (not is_bot or (isinstance(valued, datetime) and valued.utcoffset() is not None
+                                        and close <= valued <= now))):
+                benchmark = float(price)
+                if base_bench is None and portfolio is not None and 0 < portfolio < math.inf:
+                    base_bench = benchmark
         series.append(EquityPoint(
             date=row['as_of_date'].isoformat(),
             portfolio_value=portfolio,

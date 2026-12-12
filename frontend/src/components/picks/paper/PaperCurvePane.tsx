@@ -34,6 +34,7 @@ export default function PaperCurvePane({
     () => normalizePaperCurve(curve?.series ?? []),
     [curve],
   );
+  const firstPaired = normalizedSeries.findIndex(point => point.benchmark_index !== null);
   return (
     <div className="flex flex-col gap-3 px-3 py-3">
       {curve && curve.series.length > 0 && normalizedSeries.length === 0 ? (
@@ -73,6 +74,9 @@ export default function PaperCurvePane({
           </ResponsiveContainer>
         </div>
       )}
+      {firstPaired > 0 && <p className="text-xs leading-5 text-tm-muted">
+        {locale === "zh" ? `SPY 从 ${normalizedSeries[firstPaired].date} 与账户同点起算，之前仅显示账户净值。` : `SPY starts at the portfolio level on ${normalizedSeries[firstPaired].date}. Earlier marks are portfolio only.`}
+      </p>}
       {normalizedSeries.some(point=>point.portfolio_index === null || point.benchmark_index === null) ? <p className="text-xs leading-5 text-tm-muted">{t(locale,"sim.bot.curve_gaps")}</p> : null}
       {showDisclaimer ? <Disclaimer /> : null}
     </div>

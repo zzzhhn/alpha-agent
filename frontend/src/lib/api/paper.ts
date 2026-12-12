@@ -20,6 +20,7 @@ export interface PositionOut {
 
 export interface AccountResponse {
   readonly account_id: number;
+  readonly manual_fee_bps?: number | null;
   readonly cash: number;
   readonly reserved_cash: number;
   readonly available_cash: number;

@@ -4,21 +4,28 @@ export interface NormalizedEquityPoint extends EquityPoint {
   readonly portfolio_index: number | null;
 }
 
-/** Put portfolio and benchmark on the same 100-based return scale. */
+function positive(value: number | null): value is number {
+  return value !== null && Number.isFinite(value) && value > 0;
+}
+
+/** Keep the account's full history. Start SPY at the account's index on
+ * their first common close, not at 100 on a potentially later date. */
 export function normalizePaperCurve(
   series: readonly EquityPoint[],
 ): readonly NormalizedEquityPoint[] {
-  const base = series.find(
-    (point) => point.portfolio_value !== null && Number.isFinite(point.portfolio_value) && point.portfolio_value > 0,
-  )?.portfolio_value;
+  const base = series.find(point => positive(point.portfolio_value))?.portfolio_value;
   if (!base) return [];
-  return series.map((point) => ({
+  const first = series.findIndex(p => positive(p.portfolio_value) && positive(p.benchmark_index));
+  const joint = series[first];
+  const scale = joint && positive(joint.portfolio_value) && positive(joint.benchmark_index)
+    ? (joint.portfolio_value / base) * 100 / joint.benchmark_index : null;
+  return series.map((point, i) => ({
     ...point,
     portfolio_index: point.portfolio_value !== null && Number.isFinite(point.portfolio_value)
       ? (point.portfolio_value / base) * 100
       : null,
-    benchmark_index: point.benchmark_index !== null && Number.isFinite(point.benchmark_index)
-      ? point.benchmark_index
+    benchmark_index: scale !== null && i >= first && positive(point.benchmark_index)
+      ? point.benchmark_index * scale
       : null,
   }));
 }

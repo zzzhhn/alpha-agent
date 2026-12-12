@@ -7,16 +7,19 @@ No provider calls, portfolio writes, or adjusted/stale quote substitutions.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from math import fsum, isclose, isfinite
 from typing import Any
 
 from alpha_agent.market_session import _xnys_calendar, xnys_close, xnys_sessions
 from alpha_agent.paper.bot_store import bot_account
+from alpha_agent.paper.intraday import SOURCE
 from alpha_agent.paper.market_clock import NEW_YORK, as_utc
 
 MAX_WINDOW_DAYS = 31
 MAX_LEDGER_FILLS = 5_000
+REVIEW_SOURCE = 'sim_bot_valuation_job.raw_session_close'
 
 
 def _num(value: Any, *, positive: bool = False) -> float | None:
@@ -183,6 +186,108 @@ def _mark(row: dict, cutoff: datetime) -> dict | None:
     return {'price': price, 'as_of': cutoff.isoformat(), 'source': 'sim_position.raw_session_close'}
 
 
+def _receipted_closes(samples: dict, fills: list[dict], ending: datetime, now: datetime) -> dict:
+    """Reconstruct only verified endpoint prices, never forward-fill a gap.
+
+    A sold position is not monitored by normal NAV refreshes. Require an
+    action-free receipt for *each* session from its sale through the endpoint.
+    This also covers round trips and partial sells, not just the current book.
+    """
+    end = ending.astimezone(NEW_YORK).date()
+    if end not in samples or not samples[end].get('review_closes'):
+        return {}
+    by_date = {}
+    for day, sample in samples.items():
+        record = _evidence(sample.get('review_closes'))
+        observed = _instant(record.get('observed_at'))
+        if (not observed or record.get('source') != SOURCE
+                or record.get('basis') != 'raw_unadjusted' or not isinstance(record.get('prices'), dict)):
+            continue
+        stamp = xnys_close(day)
+        if _instant(record.get('as_of')) == stamp and stamp <= observed <= now:
+            by_date[day] = {ticker: price for ticker, raw in record['prices'].items()
+                            if (price := _num(raw, positive=True)) is not None}
+    sales = {}
+    for fill in fills:
+        if fill['side'] == 'sell':
+            sales.setdefault(fill['ticker'], fill['fill_date'])
+    sessions = xnys_sessions(min(sales.values()), end) if sales else []
+    return {
+        ticker: {'price': value, 'as_of': ending.isoformat(), 'source': REVIEW_SOURCE}
+        for ticker, value in by_date.get(end, {}).items()
+        if ticker not in sales or all(ticker in by_date.get(day, {}) for day in sessions if day >= sales[ticker])
+    }
+
+
+@dataclass(frozen=True)
+class _OpeningBook:
+    cash: float
+    nav: float
+    close_at: datetime
+    recorded_at: datetime
+    positions: dict[str, int]
+    marks: dict[str, dict]
+
+
+def _verify_opening_book(account: dict, receipt: dict | None,
+                         observed_at: datetime) -> tuple[_OpeningBook | None, str | None]:
+    cohort = account['reset_count']
+    reset_at = account['reset_at']
+    if receipt is None:
+        # A normal reset advances the cohort AND stamps reset_at. The seed SQL
+        # advances only the cohort, so never treat its new initial_cash as cash.
+        return None, 'opening_book_missing' if cohort > 0 and reset_at is None else None
+
+    receipt_cohort = receipt['cohort_id']
+    recorded = _instant(receipt['created_at'])
+    invalid = None, 'opening_book_invalid'
+    if (0 < receipt_cohort < cohort and reset_at is not None and recorded is not None
+            and recorded <= reset_at):
+        return None, None  # An explicit later reset really did start with cash only.
+    if (receipt_cohort != cohort or receipt_cohort <= 0 or recorded is None
+            or recorded < (reset_at or account['created_at'])):
+        return invalid
+    if recorded > observed_at:
+        return None, 'opening_book_not_observed'
+
+    try:
+        closing = xnys_close(receipt['session_date'])
+    except (TypeError, ValueError):
+        return invalid
+    cash, equity = _nonnegative(receipt['cash']), _num(receipt['equity'], positive=True)
+    initial = _num(account['initial_cash'], positive=True)
+    if (closing > recorded or cash is None or equity is None or initial is None
+            or not isclose(equity, initial, rel_tol=0, abs_tol=1e-8)):
+        return invalid
+    lots = receipt['lots']
+    if isinstance(lots, str):  # asyncpg's default JSONB codec returns text.
+        try:
+            lots = json.loads(lots)
+        except ValueError:
+            return invalid
+    if not isinstance(lots, list) or not lots:
+        return invalid
+    positions, marks = {}, {}
+    for lot in lots:
+        if not isinstance(lot, dict):
+            return invalid
+        ticker, qty = lot.get('ticker'), _qty(lot)
+        price = _num(lot.get('mark_price'), positive=True)
+        if (not isinstance(ticker, str) or not ticker or ticker != ticker.strip()
+                or ticker in positions or qty is None or price is None):
+            return invalid
+        positions[ticker] = qty
+        marks[ticker] = {'price': price, 'as_of': closing.isoformat(),
+                         'source': 'sim_bot_opening_book.session_close'}
+    try:
+        book_nav = cash + fsum(qty * marks[ticker]['price'] for ticker, qty in positions.items())
+    except OverflowError:
+        return invalid
+    if not abs(book_nav - equity) < 0.01:  # Match the seed SQL reconciliation, in USD.
+        return invalid
+    return _OpeningBook(cash, book_nav, closing, recorded, positions, marks), None
+
+
 def replay_turnover(
     *, start_date: date, end_date: date, starting_at: datetime, ending_at: datetime,
     observed_at: datetime, cohort_started_at: datetime, initial_cash: float,
@@ -190,6 +295,7 @@ def replay_turnover(
     opening_sample: dict | None = None, ending_sample: dict | None = None,
     opening_prices: dict | None = None, ex_dividends: list[dict] | None = None,
     ledger_complete: bool = True, unassigned_fills: int = 0,
+    opening_book: _OpeningBook | None = None, opening_book_error: str | None = None,
 ) -> dict:
     """Compute three paper books from recorded fills, chronologically and fee-aware.
 
@@ -205,11 +311,42 @@ def replay_turnover(
         reasons.append('unassigned_fill_date')
     if not ledger_complete:
         reasons.append('ledger_limit_exceeded')
-    if cohort_started_at > starting_at:
+    basis_at = opening_book.close_at if opening_book is not None else cohort_started_at
+    start_stamp = max(starting_at, basis_at)
+    if basis_at > starting_at:
         reasons.append('window_starts_before_cohort')
-    has_ledger = ledger_complete and not unassigned_fills and cohort_started_at <= ending_at
-    opening_cash = _nonnegative(initial_cash) if has_ledger else None
-    opening_positions = {} if has_ledger else None
+    if opening_book_error:
+        reasons.append(opening_book_error)
+    if opening_book is not None:
+        seed_date = basis_at.astimezone(NEW_YORK).date()
+        cohort_pre_fills, cohort_fills = [], []
+        for row in [*pre_fills, *fills]:
+            stamp = _instant(row.get('filled_at'))
+            if (row['fill_date'] < seed_date or (stamp is not None
+                    and (stamp <= basis_at or stamp < opening_book.recorded_at))):
+                opening_book_error = 'opening_book_fill_before_baseline'
+                continue
+            if _timing_ok(row):
+                if stamp > ending_at:
+                    continue
+                is_pre = stamp <= start_stamp
+            else:
+                is_pre = row['fill_date'] < start_date
+            (cohort_pre_fills if is_pre else cohort_fills).append(row)
+        if opening_book_error == 'opening_book_fill_before_baseline':
+            reasons.append(opening_book_error)
+        fills, pre_fills = cohort_fills, cohort_pre_fills
+        if endpoint_ready and ending_at == basis_at:
+            # Only this endpoint has marks attested by the opening receipt.
+            terminal_prices = {**terminal_prices, **opening_book.marks}
+    has_ledger = (ledger_complete and not unassigned_fills and not opening_book_error
+                  and basis_at <= ending_at)
+    opening_cash, opening_positions = None, None
+    if has_ledger:
+        if opening_book is None:
+            opening_cash, opening_positions = _nonnegative(initial_cash), {}
+        else:
+            opening_cash, opening_positions = opening_book.cash, opening_book.positions.copy()
     for row in pre_fills:
         if not _timing_ok(row):
             opening_cash, opening_positions = None, None
@@ -217,11 +354,12 @@ def replay_turnover(
         opening_cash, opening_positions = _apply(
             opening_cash, opening_positions, row, _qty(row), _nonnegative(row.get('transaction_cost')),
         )
-    start_stamp = max(starting_at, cohort_started_at)
-    ledger_open_nav = _matching_ledger_nav(opening_sample, opening_cash, starting_at)
+    ledger_open_nav = _matching_ledger_nav(opening_sample, opening_cash, start_stamp)
     opening_nav = None
     opening_source = None
-    if opening_positions is not None and not opening_positions:
+    if opening_positions is not None and opening_book is not None and start_stamp == basis_at:
+        opening_nav, opening_source = opening_book.nav, 'seeded_opening_book'
+    elif opening_positions is not None and not opening_positions:
         opening_nav, opening_source = opening_cash, 'cash_only'
     elif (opening_positions is not None and opening_cash is not None and opening_prices is not None
           and opening_positions.keys() <= opening_prices.keys()):
@@ -238,7 +376,9 @@ def replay_turnover(
     reduce_pos = opening_positions.copy() if opening_positions is not None else None
     required_prices = set(opening_positions or {})
     trades = []
-    events = iter(sorted(ex_dividends or [], key=lambda item: (item['date'], item['ticker'])))
+    events = iter(sorted((item for item in ex_dividends or [] if opening_book is None
+                          or item['date'] > start_stamp.astimezone(NEW_YORK).date()),
+                         key=lambda item: (item['date'], item['ticker'])))
     next_event = next(events, None)
     dividends: dict[str, float | None] = dict.fromkeys(('actual', 'hold', 'reduce_only'), 0.0)
     dividend_rows = []
@@ -300,8 +440,15 @@ def replay_turnover(
 
     ledger_close_nav = _matching_ledger_nav(ending_sample, actual_cash, ending_at)
     actual = _scenario(actual_cash, actual_pos, terminal_prices, opening_nav, endpoint_ready, ledger_close_nav)
-    hold = _scenario(opening_cash, opening_positions, terminal_prices, opening_nav, endpoint_ready, None)
-    reduce = _scenario(reduce_cash, reduce_pos, terminal_prices, opening_nav, endpoint_ready, None)
+    # No fills means all three books are *identical*. An independently
+    # verified account NAV is valid for the same book, never a substitute
+    # for missing security prices on a different path.
+    identical = (has_ledger and not fills and actual_pos is not None
+                 and actual_pos == opening_positions == reduce_pos
+                 and actual_cash == opening_cash == reduce_cash)
+    shared_nav = ledger_close_nav if identical else None
+    hold = _scenario(opening_cash, opening_positions, terminal_prices, opening_nav, endpoint_ready, shared_nav)
+    reduce = _scenario(reduce_cash, reduce_pos, terminal_prices, opening_nav, endpoint_ready, shared_nav)
     for item in (actual, hold, reduce):
         item['delta_vs_hold_usd'] = _difference(item['nav'], hold['nav'])
     net_total = _sum(trade['net_vs_hold_usd'] for trade in trades)
@@ -334,11 +481,21 @@ def replay_turnover(
                    'start_as_of': start_stamp.isoformat(), 'end_as_of': ending_at.isoformat(),
                    'observed_at': observed_at.isoformat(), 'status': status},
         'opening': {'cash': opening_cash, 'nav': opening_nav, 'nav_source': opening_source,
-                    'position_count': len(opening_positions) if opening_positions is not None else None},
+                    'recorded_at': opening_book.recorded_at.isoformat() if opening_book else None,
+                    'position_count': len(opening_positions) if opening_positions is not None else None,
+                    'basis': ('seeded_opening_book' if opening_book is not None else
+                              'cash_only_cohort' if not opening_book_error else None),
+                    'basis_as_of': basis_at.isoformat() if opening_book is not None
+                    or not opening_book_error else None},
         'scenarios': {'actual': actual, 'hold': hold, 'reduce_only': reduce},
         'coverage': {'filled': len(trades), 'fees': sum(t['fee'] is not None for t in trades),
                      'slippage': sum(t['slippage_usd'] is not None for t in trades),
                      'terminal_marks': len(required_prices & terminal_prices.keys()),
+                     'archived_terminal_marks': sum(terminal_prices[k].get('source') == REVIEW_SOURCE
+                                                    for k in required_prices & terminal_prices.keys()),
+                     'missing_terminal_tickers': sorted(required_prices - terminal_prices.keys()),
+                     'missing_exited_tickers': sorted(required_prices - terminal_prices.keys() - actual_pos.keys())
+                     if actual_pos is not None and has_ledger else [],
                      'terminal_marks_required': len(required_prices),
                      'trade_attribution': sum(t['net_vs_hold_usd'] is not None for t in trades),
                      'unassigned_fills': unassigned_fills,
@@ -386,6 +543,15 @@ async def load_turnover_attribution(
     account = await bot_account(conn, user_id, account_id)
     now = observed_at or datetime.now(UTC)
     opening, ending = _session_bounds(start_date, end_date)
+    receipt = await conn.fetchrow(
+        'SELECT cohort_id,cash,equity,session_date,created_at,lots '
+        'FROM sim_bot_opening_book WHERE account_id=$1', account_id,
+    )
+    opening_book, opening_book_error = _verify_opening_book(
+        account, dict(receipt) if receipt is not None else None, now,
+    )
+    effective_opening = (max(opening, opening_book.close_at)
+                         if opening_book is not None and opening_book.close_at <= ending else opening)
     history = await conn.fetch(
         "SELECT id,ticker,side,qty,fill_date,filled_at,fill_price,transaction_cost,"
         "reference_price,fee_bps,execution_evidence FROM sim_order "
@@ -396,7 +562,8 @@ async def load_turnover_attribution(
     pre, fills, unassigned = [], [], 0
     for row in history[:MAX_LEDGER_FILLS]:
         fill = dict(row)
-        if (_instant(fill['filled_at']) or now) > now:
+        confirmed = _instant(_evidence(fill.get('execution_evidence')).get('confirmed_at'))
+        if (_instant(fill['filled_at']) or now) > now or (confirmed is not None and confirmed > now):
             continue
         if fill['fill_date'] is None:
             unassigned += 1
@@ -404,34 +571,52 @@ async def load_turnover_attribution(
             (pre if fill['fill_date'] < start_date else fills).append(fill)
 
     anchors = await conn.fetch(
-        'SELECT as_of_date,portfolio_value,cash,valuation_quality,valued_at FROM sim_equity_daily '
-        'WHERE account_id=$1 AND cohort_id=$2 AND as_of_date=ANY($3::date[]) AND valued_at<=$4',
+        'SELECT s.as_of_date,s.portfolio_value,s.cash,s.valuation_quality,s.valued_at,'
+        "to_jsonb(j)->'review_closes' AS review_closes FROM sim_equity_daily s "
+        'LEFT JOIN sim_bot_valuation_job j ON j.account_id=s.account_id AND j.cohort_id=s.cohort_id '
+        "AND j.session_date=s.as_of_date AND j.status='completed' "
+        'WHERE s.account_id=$1 AND s.cohort_id=$2 AND s.as_of_date BETWEEN $3 AND $4 AND s.valued_at<=$5',
         account_id, account['reset_count'],
-        [stamp.astimezone(NEW_YORK).date() for stamp in (opening, ending)], now,
+        effective_opening.astimezone(NEW_YORK).date(), ending.astimezone(NEW_YORK).date(), now,
     )
     samples = {row['as_of_date']: dict(row) for row in anchors}
     marks = {}
     if ending <= now and archival_quotes is None:
+        # A mutable bar end is not proof that its price was *known* at a
+        # historical observation time. Only dated receipts can attest that.
         rows = await conn.fetch(
             'SELECT ticker,mark_price,mark_at,price_quality FROM sim_position '
             'WHERE account_id=$1 AND cohort_id=$2 AND mark_at=$3',
             account_id, account['reset_count'], ending,
-        )
+        ) if observed_at is None else []
         marks = {row['ticker']: quote for row in rows if (quote := _mark(dict(row), ending)) is not None}
+        archived = _receipted_closes(samples, fills, ending, now)
+        # Re-entry can restore a good present-day mark after an unobserved
+        # split while flat. It cannot repair the path of the unsold position.
+        for fill in fills:
+            if fill['side'] == 'sell' and fill['ticker'] not in archived:
+                marks.pop(fill['ticker'], None)
+        for ticker, quote in archived.items():
+            if ticker not in marks:
+                marks[ticker] = quote
+            elif not isclose(marks[ticker]['price'], quote['price'], rel_tol=1e-9):
+                del marks[ticker]  # Discordant sources are not interchangeable.
     archived_opening, ex_dividends = None, None
     if archival_quotes is not None:
-        archived_opening = archival_quotes['opening'].get(opening, {})
+        archived_opening = archival_quotes['opening'].get(effective_opening, {})
         marks = archival_quotes['terminal'].get(ending, {})
         ex_dividends = [item for item in archival_quotes['ex_dividends']
-                        if opening.astimezone(NEW_YORK).date() < item['date'] <= ending.astimezone(NEW_YORK).date()]
+                        if effective_opening.astimezone(NEW_YORK).date() < item['date']
+                        <= ending.astimezone(NEW_YORK).date()]
     return replay_turnover(
         start_date=start_date, end_date=end_date, starting_at=opening, ending_at=ending,
         observed_at=now, cohort_started_at=account['reset_at'] or account['created_at'],
         initial_cash=account['initial_cash'], pre_fills=pre, fills=fills, terminal_prices=marks,
-        opening_sample=samples.get(opening.astimezone(NEW_YORK).date()),
+        opening_sample=samples.get(effective_opening.astimezone(NEW_YORK).date()),
         ending_sample=samples.get(ending.astimezone(NEW_YORK).date()),
         opening_prices=archived_opening, ex_dividends=ex_dividends,
         ledger_complete=len(history) <= MAX_LEDGER_FILLS, unassigned_fills=unassigned,
+        opening_book=opening_book, opening_book_error=opening_book_error,
     )
 
 

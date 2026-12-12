@@ -76,9 +76,10 @@ export async function apiGet<T>(path: string, opts?: ApiGetOptions): Promise<T> 
   return (await r.json()) as T;
 }
 
-export async function apiPost<T, B>(path: string, body: B, headers?: Record<string, string>): Promise<T> {
+export async function apiPost<T, B>(path: string, body: B, headers?: Record<string, string>, signal?: AbortSignal): Promise<T> {
   const r = await fetch(`${API_BASE}${path}`, {
     method: "POST",
+    signal,
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });

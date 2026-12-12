@@ -1,7 +1,7 @@
 """Account identity/ownership and legacy compatibility without a live DB."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -154,6 +154,7 @@ def test_scoped_bot_summary_uses_existing_cash_and_cohort(client, pool):
     response = client.get("/api/paper/accounts/22")
     assert response.status_code == 200
     assert response.json()["cash"] == 1234.0
+    assert response.json()["manual_fee_bps"] is None
     assert response.json()["account_id"] == 22
     assert response.json()["last_valid_valuation"] is None
     ledger_query = pool.fetch.call_args_list[0]
@@ -169,7 +170,34 @@ def test_scoped_equity_retains_existing_history(client, pool):
     response = client.get("/api/paper/accounts/22/equity-curve")
     assert response.status_code == 200
     assert response.json()["series"][0]["portfolio_value"] == 125000.0
+    assert response.json()["series"][0]["benchmark_index"] is None
     assert pool.fetch.call_args.args[1:] == (22, 0)
+
+
+def test_bot_curve_rejects_unstamped_shifted_and_non_session_benchmarks(client, pool):
+    pool.fetchrow.return_value = _account(22, kind="bot", reset_count=0)
+    pool.fetch.return_value = [
+        {"as_of_date": date(2026, 11, day), "portfolio_value": 100.0,
+         "benchmark_close": price, "valuation_quality": "session_close",
+         "valued_at": datetime(2026, 11, day, 22, tzinfo=UTC),
+         "benchmark_close_at": datetime(2026, 11, day, hour, tzinfo=UTC) if hour else None}
+        for day, hour, price in ((23, None, 90), (24, 20, 93), (25, 21, 100),
+                                 (26, 21, 102), (27, 18, 103), (30, 21, -1))
+    ]
+    rows = client.get("/api/paper/accounts/22/equity-curve").json()["series"]
+    assert [row["benchmark_index"] for row in rows] == [None, None, 100, None, 103, None]
+
+
+def test_bot_curve_requires_a_verifiable_close_valuation(client, pool):
+    pool.fetchrow.return_value = _account(22, kind="bot", reset_count=0)
+    pool.fetch.return_value = [
+        {"as_of_date": date(2026, 11, 25), "portfolio_value": 100, "benchmark_close": 10,
+         "valuation_quality": "session_close", "benchmark_close_at": datetime(2026, 11, 25, 21, tzinfo=UTC),
+         "valued_at": datetime(2026, 11, 25, 18, tzinfo=UTC)}
+    ]
+    row = client.get("/api/paper/accounts/22/equity-curve").json()["series"][0]
+    assert row["benchmark_index"] is None
+    assert row["portfolio_value"] == 100
 
 
 def test_scoped_orders_select_only_the_requested_book(client, pool):

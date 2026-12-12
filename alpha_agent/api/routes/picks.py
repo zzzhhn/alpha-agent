@@ -25,7 +25,8 @@ from pydantic import BaseModel, Field
 
 from alpha_agent.api.cache_headers import set_public_cache
 from alpha_agent.api.dependencies import get_db_pool
-from alpha_agent.backtest.scoreboard import ExecutableDayCoverage
+from alpha_agent.backtest.basket_execution import MatchedExecution
+from alpha_agent.backtest.scoreboard import ExecutableDayCoverage, RetrospectiveCoverage
 from alpha_agent.fusion.attribution import top_drivers, top_drags
 from alpha_agent.fusion.grades import (
     grade_dimensions, score_dimensions, grade_method_metadata, dimension_missing_reasons,
@@ -34,7 +35,7 @@ from alpha_agent.fusion.grade_thresholds import get_dimension_thresholds
 from alpha_agent.fusion.rating import compute_confidence, map_to_tier
 from alpha_agent.fusion.combine import combine
 from alpha_agent.fusion.policy import get_policy
-from alpha_agent.market_session import latest_completed_xnys_session
+from alpha_agent.market_session import latest_completed_xnys_session, xnys_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -573,14 +574,16 @@ async def _build_canonical_view(
 
 class ExecutableScoreboardResponse(BaseModel):
     basis: str = "executable_v1"
+    continuous: MatchedExecution | None = None
+    spy_net_cum: float | None = None
     days_evaluated: int
     excluded_days: int
     top_n: int
-    long_gross_cum: float
-    long_net_cum: float
-    short_gross_cum: float
-    spy_cum: float
-    long_minus_spy: float
+    long_gross_cum: float | None
+    long_net_cum: float | None
+    short_gross_cum: float | None
+    spy_cum: float | None
+    long_minus_spy: float | None
     unknown_count: int
     candidate_count: int
     cost_bps_used: float
@@ -590,10 +593,21 @@ class ExecutableScoreboardResponse(BaseModel):
     daily_coverage: list[ExecutableDayCoverage]
 
 
+class StandaloneExecutable(BaseModel):
+    basis: Literal["executable_only"] = "executable_only"
+    top_n: int
+    market_dates: list[date]
+    cost_bps_used: float = 10.0
+    retrospective_status: Literal["not_requested"] = "not_requested"
+    executable_status: Literal["available", "insufficient_history"]
+    executable: ExecutableScoreboardResponse | None
+    unscored_coverage: list[ExecutableDayCoverage]
+
+
 class ScoreboardResponse(BaseModel):
     """Portfolio-level next-day basket diagnostic for the picks.
 
-    The daily top-K and bottom-K baskets are compounded from archived rankings,
+    The daily top-K and bottom-K baskets are reconstructed from mutable scores,
     with long, short, market, spread, cost, turnover, and SPY evidence kept
     separate. ``base_rate`` remains a backwards-compatible field for existing
     clients, but is not rendered by the product UI. None fields mean there is
@@ -604,7 +618,7 @@ class ScoreboardResponse(BaseModel):
       - mean_daily_turnover: mean one-sided daily name-overlap turnover (long basket).
       - long_net_cum: cost-adjusted net cumulative return (cost_bps default 10bps).
       - cost_bps_used: the cost_bps parameter that produced long_net_cum.
-      - breakeven_cost_bps: cost at which net return equals SPY return.
+      - breakeven_cost_bps: legacy first-order estimate, not an exact threshold.
       - beta, alpha_ann, alpha_t: OLS regression of daily long returns on SPY.
     """
 
@@ -612,7 +626,7 @@ class ScoreboardResponse(BaseModel):
     top_n: int
     long_cum: float
     short_cum: float
-    market_cum: float
+    market_cum: float | None
     spread_cum: float
     long_hit_rate: float | None
     short_hit_rate: float | None = None
@@ -628,8 +642,10 @@ class ScoreboardResponse(BaseModel):
     alpha_ann: float | None = None
     alpha_t: float | None = None
     basis: str = "retrospective_v0"
+    coverage: RetrospectiveCoverage | None = None
+    unscored_coverage: list[ExecutableDayCoverage] = Field(default_factory=list)
     executable: ExecutableScoreboardResponse | None = None
-    executable_status: Literal["available", "insufficient_history", "unavailable"] = "insufficient_history"
+    executable_status: Literal["available", "insufficient_history", "unavailable", "not_requested"] = "insufficient_history"
 
 
 def _safe_float(v: float | None, default: float = 0.0) -> float:
@@ -1078,31 +1094,41 @@ async def picks_lean(
         ) from e
 
 
-@router.get("/scoreboard", response_model=ScoreboardResponse | None)
+@router.get("/scoreboard", response_model=ScoreboardResponse | StandaloneExecutable | None)
 async def picks_scoreboard(
     response: Response,
     top_n: int = Query(10, ge=3, le=50),
     days: int = Query(21, ge=5, le=63),
-) -> ScoreboardResponse | None:
-    """Portfolio-level picks evaluation over the trailing window. Reconstructs
-    each day's top/bottom-K basket from the signals as stored THAT day (no
-    lookahead) and reports realized next-day long, short, market, spread,
-    turnover, and cost-adjusted evidence. Returns null (not an error) when
-    there is too little realized history. Changes ~once per trading day ->
-    cached aggressively at the edge."""
+    view: Literal["combined", "published_long", "reconstruction"] = "combined",
+) -> ScoreboardResponse | StandaloneExecutable | None:
+    """Retrospective mutable signals and separately timed published snapshots.
+
+    Split views load only the evidence requested. Default behaviour remains
+    the legacy two-tail comparison, including null on short reconstruction.
+    """
     from alpha_agent.backtest.scoreboard import (
         compute_executable_scoreboard, compute_picks_scoreboard,
     )
 
     pool = await get_db_pool()
-    sb = await compute_picks_scoreboard(pool, top_n=top_n, days=days)
+    sb = None if view == "published_long" else await compute_picks_scoreboard(pool, top_n=top_n, days=days)
     executable = None
-    executable_status = "insufficient_history"
+    executable_status = "not_requested" if view == "reconstruction" else "insufficient_history"
+    unscored: list[ExecutableDayCoverage] = []
+    at = datetime.now(UTC)
+    market_dates = None
+    if view == "published_long":
+        closed = latest_completed_xnys_session(at)
+        market_dates = xnys_sessions(closed - timedelta(days=120), closed)[-days:]
     try:
-        result = await compute_executable_scoreboard(pool, top_n=top_n, days=days)
-        if result is not None:
-            executable = ExecutableScoreboardResponse(**asdict(result))
-            executable_status = "available"
+        if view != "reconstruction":
+            result = await compute_executable_scoreboard(
+                pool, top_n=top_n, days=days, unscored_coverage=unscored,
+                long_only=view == "published_long", market_dates=market_dates, as_of=at,
+            )
+            if result is not None:
+                executable = ExecutableScoreboardResponse(**asdict(result))
+                executable_status = "available"
     except Exception as exc:
         logger.exception("Executable picks scoreboard failed")
         if sb is None:
@@ -1115,9 +1141,15 @@ async def picks_scoreboard(
         response.headers["Cache-Control"] = "no-store"
     else:
         set_public_cache(response, s_maxage=3600, swr=86400)
+    if view == "published_long":
+        return StandaloneExecutable(top_n=top_n, market_dates=market_dates,
+                                    executable=executable, executable_status=executable_status,
+                                    unscored_coverage=unscored)
     if sb is None:
         return None
     return ScoreboardResponse(
+        coverage=sb.coverage,
+        unscored_coverage=unscored,
         days=sb.days, top_n=sb.top_n, long_cum=sb.long_cum,
         short_cum=sb.short_cum, market_cum=sb.market_cum,
         spread_cum=sb.spread_cum, long_hit_rate=sb.long_hit_rate,

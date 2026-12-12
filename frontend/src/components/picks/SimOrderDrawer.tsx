@@ -21,7 +21,7 @@ interface Props {
 
 export default function SimOrderDrawer({ open, source, card, cash, onClose, onOrderPlaced }: Props) {
   const { locale } = useLocale();
-  const { notifyOrder, accountId } = useContext(PaperUserScope);
+  const { notifyOrder, accountId, manualPositions, manualFeeBps } = useContext(PaperUserScope);
 
   return (
     <TmDrawer
@@ -39,6 +39,10 @@ export default function SimOrderDrawer({ open, source, card, cash, onClose, onOr
       bodyClassName="sm:p-6"
     >
       <SimOrderForm
+        key={`${accountId}:${source.runId}:${source.ticker}`}
+        disabled={!accountId}
+        manualFeeBps={manualFeeBps}
+        manualSellQuantity={manualPositions?.get(source.ticker) ?? 0}
         layout="ticket"
         fixedTicker={source.ticker}
         locale={locale}
@@ -48,7 +52,7 @@ export default function SimOrderDrawer({ open, source, card, cash, onClose, onOr
         }}
         onPlaced={onClose}
         pickSource={source}
-        initialSide={card.rating === "SELL" || card.rating === "UW" ? "sell" : "buy"}
+        pickRating={card.rating}
         latestPrice={card.latest_price}
         priceDate={card.price_date}
         availableCash={cash}

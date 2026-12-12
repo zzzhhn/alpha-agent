@@ -1,38 +1,23 @@
 """GET /api/picks/edge — long-short basket edge across horizons.
 
-Why this exists (the metric choice rationale): the per-name 5-day directional
-hit-rate is ~coin-flip — markets are near-efficient short-term, so single-ticker
-direction is honestly indistinguishable from noise. The engine's REAL,
-statistically-meaningful edge is the LONG-SHORT BASKET: rank the universe by the
-composite score, then compare the top names against the bottom names. The
-long-short spread is BETA-NEUTRAL (market drift cancels between the longs and
-the shorts), so unlike single-name direction it stays honest to measure at
-longer horizons (5 / 20 / 60 trading days).
+For each horizon, select up to 90 stored signal dates whose exact forward XNYS
+close has passed, before checking which prices exist. The gross close-to-close
+spread compares the frozen top and bottom composite quintiles on dates with
+complete sleeves. On those same dates, rank IC is Spearman correlation among
+names with both closes available, and coverage distinguishes that sample from
+the full ranked universe. Fewer than 10 usable dates yields null metrics.
 
-For each horizon h, over a trailing window of the most recent ~90 trading
-dates that have an observable forward return:
-  - rank_IC   = Spearman rank correlation(composite, fwd_ret_h) per date.
-  - long_mean_return = mean(fwd_ret_h | top quintile by composite).
-  - short_mean_return = mean(fwd_ret_h | bottom quintile by composite).
-  - long_short_spread = long_mean_return - short_mean_return.
-  - aggregate: mean_ic, ic_ir (= mean_ic / std(per-date ICs)), mean_spread.
+This is a retrospective score diagnostic, not executable or beta-neutral P&L.
 
-Honesty contract: if a horizon has fewer than ~10 usable dates (the
-daily_signals_fast history is currently only ~3 weeks long, so the 20d/60d
-forward windows have no observable exits yet), the horizon is returned with
-null metrics + an `insufficient` flag and the real n_days. We NEVER fabricate
-an edge to fill the slot.
-
-Cost: this is a heavy transpacific scan (the function runs in hkg1, the DB is in
-us-east-1). The whole computation is memoized process-locally with a ~600s TTL,
-mirroring alpha_agent/fusion/grade_thresholds.py.
+The cold path reads both signal histories, then joins prices for the bounded
+sample. Results are memoized process-locally with a ~600s TTL.
 """
 from __future__ import annotations
 
+import asyncio
 import math
-from datetime import date as _date
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import numpy as np
@@ -42,7 +27,8 @@ from pydantic import BaseModel
 from alpha_agent.api.dependencies import get_db_pool
 from alpha_agent.api.diagnostics import record_failure
 from alpha_agent.backtest.ic_engine import _spearman_rho
-from alpha_agent.backtest.scoreboard import _newey_west_se, _nw_lag
+from alpha_agent.data.security_identity import valid_research_symbol
+from alpha_agent.market_session import _xnys_calendar, latest_completed_xnys_session
 
 router = APIRouter(prefix="/api/picks", tags=["picks"])
 
@@ -58,12 +44,9 @@ _MIN_TICKERS_PER_DATE: int = 20
 # Honesty floor: below this many usable dates the aggregate is statistically
 # empty -> report insufficient rather than a noisy point estimate.
 _MIN_DATES: int = 10
-# Out-of-sample cutoff: the frozen-factor-panel fix shipped 2026-07-12
-# (commit 8fc3b3c). IC/spread over dates >= this measure whether the fix (+ the
-# #479 inversion guard) actually flips the edge positive on FORWARD data — the
-# only honest test, since the trailing window is dominated by pre-fix signals.
-# Empty until post-fix sessions accrue; the UI shows an 累积中 N/M flag.
-_OOS_CUTOFF: _date = _date(2026, 7, 12)
+# Compatibility cutoff for the post-frozen-panel split (8fc3b3c). This uses the
+# same retrospective sample; it is not independent validation of the fix.
+_OOS_CUTOFF: date = date(2026, 7, 12)
 # Quintile = top/bottom 20%.
 _QUINTILE_FRAC: float = 0.2
 
@@ -74,50 +57,68 @@ _TTL_SECONDS: float = 600.0
 _cache: dict[str, Any] = {"ts": None, "val": None}
 
 
-# Per-horizon composite + forward-return rows. The composite is the EOD value
-# per (ticker, date), taken from the UNION of BOTH signal tables — fast (true
-# composite, top-~240 intraday names) preferred over slow (composite_partial,
-# full universe daily) on the same day. Reading only fast capped the usable
-# history at ~3 weeks and starved the 20d/60d horizons into permanent
-# "insufficient"; the slow sweep's deeper full-universe daily history is exactly
-# what those horizons need. The forward return is LEAD(close, h) over
-# daily_prices, joined back on (ticker, date). Rows without an observable
-# forward close (LEAD null) drop out honestly.
+# Retain the historic universe count across both tables; candidate dates come
+# from stored signals even if the date turns out to have no usable scores.
+_SIGNAL_HISTORY_SQL = """
+SELECT ARRAY(
+    SELECT date FROM daily_signals_fast
+    UNION
+    SELECT date FROM daily_signals_slow
+) AS signal_dates,
+(
+    SELECT count(*) FROM (
+        SELECT ticker FROM daily_signals_fast
+        WHERE composite > '-Infinity'::double precision AND composite < 'Infinity'::double precision
+        UNION
+        SELECT ticker FROM daily_signals_slow
+        WHERE composite_partial > '-Infinity'::double precision
+          AND composite_partial < 'Infinity'::double precision
+    ) u
+) AS universe_n
+"""
+
+# Only read scores and prices for preselected sessions. Each signal source has
+# one row per (ticker, date), with finite fast scores preferred over finite slow.
+# The price joins use the (ticker, date) keys; missing closes retain the score.
 _EDGE_SQL = """
-WITH comp AS (
+WITH pairs AS (
+    SELECT * FROM unnest($1::integer[], $2::date[], $3::date[]) AS p(horizon, date, exit_date)
+), selected_days AS (
+    SELECT DISTINCT date FROM pairs
+), comp AS (
     SELECT DISTINCT ON (ticker, date)
         ticker, date, composite
     FROM (
-        SELECT ticker, date, composite, 1 AS pri, fetched_at
-        FROM daily_signals_fast
-        WHERE composite IS NOT NULL AND composite = composite
+        SELECT ticker, date, composite, 1 AS pri
+        FROM daily_signals_fast JOIN selected_days USING (date)
+        WHERE composite > '-Infinity'::double precision AND composite < 'Infinity'::double precision
         UNION ALL
-        SELECT ticker, date, composite_partial AS composite, 0 AS pri, fetched_at
-        FROM daily_signals_slow
-        WHERE composite_partial IS NOT NULL
-          AND composite_partial = composite_partial
+        SELECT ticker, date, composite_partial AS composite, 0 AS pri
+        FROM daily_signals_slow JOIN selected_days USING (date)
+        WHERE composite_partial > '-Infinity'::double precision
+          AND composite_partial < 'Infinity'::double precision
     ) u
-    ORDER BY ticker, date, pri DESC, fetched_at DESC
-),
-fwd AS (
-    SELECT
-        ticker,
-        date,
-        close,
-        LEAD(close, $1) OVER (PARTITION BY ticker ORDER BY date) AS close_fwd
-    FROM daily_prices
+    ORDER BY ticker, date, pri DESC
 )
-SELECT
-    c.date,
-    c.composite::double precision AS composite,
-    (f.close_fwd / f.close - 1.0)::double precision AS fwd_ret
-FROM comp c
-JOIN fwd f
-  ON f.ticker = c.ticker
- AND f.date = c.date
-WHERE f.close > 0
-  AND f.close_fwd IS NOT NULL
+SELECT p.horizon, p.date, p.exit_date, c.ticker, c.composite,
+       entry_price.close AS entry_close, exit_price.close AS exit_close
+FROM pairs p
+LEFT JOIN comp c ON c.date = p.date
+LEFT JOIN daily_prices entry_price ON entry_price.ticker = c.ticker AND entry_price.date = p.date
+LEFT JOIN daily_prices exit_price ON exit_price.ticker = c.ticker AND exit_price.date = p.exit_date
 """
+
+
+class HorizonCoverage(BaseModel):
+    selected_days: int
+    # Over selected dates with enough ranked names to form the baskets.
+    missing_tail_days: int
+    tied_boundary_days: int
+    # Over evaluated dates only. IC can be conditional on observed returns.
+    ranked_stock_days: int
+    ic_observed_stock_days: int
+    ic_days: int = 0
+    ic_post_cutoff_days: int = 0
 
 
 class HorizonEdge(BaseModel):
@@ -133,7 +134,7 @@ class HorizonEdge(BaseModel):
     long_short_spread: float | None
     n_days: int
     insufficient: bool
-    # 2026-07-12: IC significance fields (display-only, do not affect ranking)
+    # Reserved for backwards compatibility; no inference on overlapping labels.
     ic_t_stat: float | None = None      # Newey-West t-stat of mean IC
     ic_t_gt2: bool | None = None        # |t| > 2.0 (conventional significance)
     ic_t_gt3: bool | None = None        # |t| > 3.0 (Harvey-Liu-Zhu multiple-testing)
@@ -142,6 +143,7 @@ class HorizonEdge(BaseModel):
     oos_long_short_spread: float | None = None
     oos_n_days: int = 0
     oos_insufficient: bool = True
+    coverage: HorizonCoverage | None = None
 
 
 class BasketEdgeResponse(BaseModel):
@@ -165,19 +167,22 @@ def _clean(v: float | None) -> float | None:
 
 
 def _horizon_from_rows(horizon: int, rows: list[Any]) -> HorizonEdge:
-    """Aggregate per-date rank-IC and sleeve returns for one horizon.
-
-    ``rows`` are ``(date, composite, fwd_ret)`` for that horizon only. The
-    long and short means remain visible separately so a positive spread cannot
-    conceal a result driven only by market drift.
-    """
-    by_date: dict[Any, list[tuple[float, float]]] = {}
+    """Aggregate preselected dates without dropping any scores before ranking."""
+    by_date: dict[date, dict[str, tuple[float, float | None]]] = {}
     for r in rows:
+        members = by_date.setdefault(r["date"], {})
+        ticker = r["ticker"]
         comp = _clean(r["composite"])
-        ret = _clean(r["fwd_ret"])
-        if comp is None or ret is None:
+        if ticker is None or comp is None:
             continue
-        by_date.setdefault(r["date"], []).append((comp, ret))
+        entry, exit_ = _clean(r["entry_close"]), _clean(r["exit_close"])
+        ret = (
+            _clean(exit_ / entry - 1)
+            if entry is not None and entry > 0 and exit_ is not None and exit_ >= 0
+            and valid_research_symbol(ticker, r.get("exit_date") or r["date"])
+            else None
+        )
+        members[ticker] = comp, ret
 
     per_ic: list[float] = []
     per_long: list[float] = []
@@ -185,34 +190,50 @@ def _horizon_from_rows(horizon: int, rows: list[Any]) -> HorizonEdge:
     per_spread: list[float] = []
     per_ic_oos: list[float] = []
     per_spread_oos: list[float] = []
-    # Most-recent window of dates that clear the breadth floor.
-    for d in sorted(by_date.keys())[-_WINDOW_DATES:]:
-        pairs = by_date[d]
-        if len(pairs) < _MIN_TICKERS_PER_DATE:
+    coverage = HorizonCoverage(
+        selected_days=len(by_date), missing_tail_days=0, tied_boundary_days=0,
+        ranked_stock_days=0, ic_observed_stock_days=0,
+    )
+    for d, members in sorted(by_date.items()):
+        if len(members) < _MIN_TICKERS_PER_DATE:
             continue
-        comps = [p[0] for p in pairs]
-        rets = [p[1] for p in pairs]
-        ic = _spearman_rho(comps, rets)
-        if ic is None or math.isnan(ic):
+        # Use one total order for equal-size, disjoint tails. At a score tie,
+        # ticker ascending breaks the tie in that order, independent of prices.
+        ranked = sorted(members, key=lambda ticker: (-members[ticker][0], ticker))
+        k = int(len(ranked) * _QUINTILE_FRAC)
+        top, bottom = ranked[:k], ranked[-k:]
+        if (members[ranked[k - 1]][0] == members[ranked[k]][0]
+                or members[ranked[-k - 1]][0] == members[ranked[-k]][0]):
+            coverage.tied_boundary_days += 1
+        observed = {ticker: ret for ticker in ranked if (ret := members[ticker][1]) is not None}
+        if any(ticker not in observed for ticker in (*top, *bottom)):
+            coverage.missing_tail_days += 1
             continue
-        ordered = sorted(pairs, key=lambda p: p[0])
-        k = max(1, int(len(ordered) * _QUINTILE_FRAC))
-        bottom = ordered[:k]
-        top = ordered[-k:]
-        long_return = float(np.mean([p[1] for p in top]))
-        short_return = float(np.mean([p[1] for p in bottom]))
+        long_return = float(np.mean([observed[ticker] for ticker in top]))
+        short_return = float(np.mean([observed[ticker] for ticker in bottom]))
         spread = long_return - short_return
-        if math.isnan(spread) or math.isinf(spread):
+        if not math.isfinite(spread):
             continue
-        per_ic.append(float(ic))
+        coverage.ranked_stock_days += len(ranked)
+        coverage.ic_observed_stock_days += len(observed)
         per_long.append(long_return)
         per_short.append(short_return)
         per_spread.append(spread)
         if d >= _OOS_CUTOFF:
-            per_ic_oos.append(float(ic))
             per_spread_oos.append(spread)
+        # A flat day still pays zero. It cannot identify a rank correlation.
+        if len(observed) >= _MIN_TICKERS_PER_DATE:
+            ic = _clean(_spearman_rho(
+                [members[ticker][0] for ticker in observed], list(observed.values()),
+            ))
+            if ic is not None:
+                per_ic.append(ic)
+                if d >= _OOS_CUTOFF:
+                    per_ic_oos.append(ic)
 
-    n_days = len(per_ic)
+    coverage.ic_days = len(per_ic)
+    coverage.ic_post_cutoff_days = len(per_ic_oos)
+    n_days, oos_n = len(per_spread), len(per_spread_oos)
     if n_days < _MIN_DATES:
         # Honest insufficient: report the real count, null the metrics.
         return HorizonEdge(
@@ -224,32 +245,23 @@ def _horizon_from_rows(horizon: int, rows: list[Any]) -> HorizonEdge:
             long_short_spread=None,
             n_days=n_days,
             insufficient=True,
-            oos_n_days=0,
+            oos_n_days=oos_n,
             oos_insufficient=True,
+            coverage=coverage,
         )
 
-    mean_ic = float(np.mean(per_ic))
+    mean_ic = float(np.mean(per_ic)) if len(per_ic) >= _MIN_DATES else None
     # ic_ir = mean_ic / std(per-date ICs); null when < 2 dates or zero spread.
-    ic_ir: float | None = None
-    ic_t: float | None = None
-    if n_days >= 2:
-        ic_std = float(np.std(per_ic, ddof=1))
-        if ic_std > 0:
-            ic_ir = mean_ic / ic_std
-        # Newey-West t-stat for mean IC (same HAC lag rule as scoreboard)
-        ic_arr = np.array(per_ic, dtype=float)
-        residuals = ic_arr - mean_ic
-        lag = _nw_lag(n_days)
-        nw_se = _newey_west_se(residuals, np.ones(n_days), lag)
-        if nw_se > 0:
-            ic_t = mean_ic / nw_se
+    ic_std = float(np.std(per_ic, ddof=1)) if mean_ic is not None else 0.
+    ic_ir = mean_ic / ic_std if mean_ic is not None and ic_std > 1e-12 else None
+    # A rolling 60-session return can share 59 sessions with its neighbour.
+    # Neither compacting missing dates nor flooring a zero SE justifies a t-test.
     mean_spread = float(np.mean(per_spread))
     mean_long = float(np.mean(per_long))
     mean_short = float(np.mean(per_short))
 
-    oos_n = len(per_ic_oos)
-    oos_ic = float(np.mean(per_ic_oos)) if oos_n else None
-    oos_spread = float(np.mean(per_spread_oos)) if oos_n else None
+    oos_ic = float(np.mean(per_ic_oos)) if len(per_ic_oos) >= _MIN_DATES else None
+    oos_spread = float(np.mean(per_spread_oos)) if oos_n >= _MIN_DATES else None
 
     return HorizonEdge(
         horizon=horizon,
@@ -260,38 +272,55 @@ def _horizon_from_rows(horizon: int, rows: list[Any]) -> HorizonEdge:
         long_short_spread=_clean(mean_spread),
         n_days=n_days,
         insufficient=False,
-        ic_t_stat=_clean(ic_t),
-        ic_t_gt2=(abs(ic_t) > 2.0) if ic_t is not None and not math.isnan(ic_t) else None,
-        ic_t_gt3=(abs(ic_t) > 3.0) if ic_t is not None and not math.isnan(ic_t) else None,
         oos_mean_ic=_clean(oos_ic),
         oos_long_short_spread=_clean(oos_spread),
         oos_n_days=oos_n,
         oos_insufficient=oos_n < _MIN_DATES,
+        coverage=coverage,
     )
 
 
-async def _compute_edge() -> BasketEdgeResponse:
-    pool = await get_db_pool()
-    # Universe breadth across BOTH tables (matches what _EDGE_SQL now scans).
-    universe_n = await pool.fetchval(
-        "SELECT count(DISTINCT ticker) FROM ("
-        "  SELECT ticker FROM daily_signals_fast"
-        "  WHERE composite IS NOT NULL AND composite = composite"
-        "  UNION"
-        "  SELECT ticker FROM daily_signals_slow"
-        "  WHERE composite_partial IS NOT NULL"
-        "    AND composite_partial = composite_partial"
-        ") u"
-    )
-    horizons: list[HorizonEdge] = []
+def _mature_pairs(signal_dates: list[date], as_of: datetime) -> list[tuple[int, date, date]]:
+    """Select latest stored signal days for each horizon regardless of labels."""
+    if not signal_dates:
+        return []
+    calendar = _xnys_calendar()
+    closed = latest_completed_xnys_session(as_of)
+    sessions = list(calendar.sessions_in_range(calendar.first_session, closed).date)
+    indices = {day: i for i, day in enumerate(sessions)}
+    signal_indices = sorted({indices[day] for day in signal_dates if day in indices})
+    pairs: list[tuple[int, date, date]] = []
     for h in _HORIZONS:
-        rows = await pool.fetch(_EDGE_SQL, h)
-        horizons.append(_horizon_from_rows(h, list(rows)))
+        mature = [i for i in signal_indices if i + h < len(sessions)]
+        pairs.extend((h, sessions[i], sessions[i + h]) for i in mature[-_WINDOW_DATES:])
+    return pairs
+
+
+async def _compute_edge(*, as_of: datetime | None = None) -> BasketEdgeResponse:
+    now = as_of or datetime.now(UTC)
+    pool = await get_db_pool()
+    history = await pool.fetchrow(_SIGNAL_HISTORY_SQL)
+    pairs = _mature_pairs(history["signal_dates"], now)
+    by_horizon: dict[int, list[Any]] = {h: [] for h in _HORIZONS}
+    if pairs:
+        # Parallel arrays of exact keys, bounded to horizons × window dates.
+        rows = await pool.fetch(_EDGE_SQL, *zip(*pairs, strict=True))
+        for row in rows:
+            by_horizon[row["horizon"]].append(row)
     return BasketEdgeResponse(
-        as_of=datetime.now(UTC).isoformat(),
-        universe_n=int(universe_n or 0),
-        horizons=horizons,
+        as_of=now.isoformat(),
+        universe_n=history["universe_n"],
+        horizons=[_horizon_from_rows(h, rows) for h, rows in by_horizon.items()],
     )
+
+
+async def _refresh_edge():
+    try:
+        result = await _compute_edge()
+        _cache.update(val=result, ts=time.monotonic())
+        return result
+    finally:
+        _cache.pop("pending", None)
 
 
 @router.get("/edge", response_model=BasketEdgeResponse)
@@ -308,7 +337,11 @@ async def picks_edge() -> BasketEdgeResponse:
             return cached  # type: ignore[return-value]
 
     try:
-        result = await _compute_edge()
+        # Deliberately one public, parameter-free result per worker. Never
+        # share private account reads or cancel other waiters on disconnect.
+        if not _cache.get("pending"):
+            _cache["pending"] = asyncio.create_task(_refresh_edge())
+        return await asyncio.shield(_cache["pending"])
     except Exception as exc:
         code = "PICKS_EDGE_UNAVAILABLE"
         raise HTTPException(
@@ -316,7 +349,3 @@ async def picks_edge() -> BasketEdgeResponse:
             detail={"code": code, "reference": record_failure(code, exc)},
             headers={"Cache-Control": "no-store"},
         ) from exc
-
-    _cache["val"] = result
-    _cache["ts"] = now
-    return result
