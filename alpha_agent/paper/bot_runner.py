@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 
 from alpha_agent.api.byok import _build_byok_client
 from alpha_agent.auth.crypto_box import decrypt
+from alpha_agent.core.exceptions import LLMEmptyAttempt, LLMEmptyResponseError
 from alpha_agent.llm.base import llm_retries_disabled
 from alpha_agent.paper import bot_store as store
 from alpha_agent.paper.bot_context import build_context, execution_context
 from alpha_agent.paper.bot_execution import settle_orders, submit_targets
 from alpha_agent.paper.bot_models import (
     BotConfig, BotDecision, DecisionParseError, TacticalBotDecision, model_output_metadata, parse_model_decision,
+    truncation_source,
 )
 from alpha_agent.paper.bot_policy import MODEL_TIMEOUT_SECONDS, model_budget
 from alpha_agent.paper.bot_prompt import (
@@ -69,6 +71,47 @@ async def model_decision(pool, run, context, config):
     return response
 
 
+def _empty_usage(attempts, field):
+    known = [value for attempt in attempts if (value := getattr(attempt, field)) is not None]
+    subtotal = sum(known) if known else None
+    # Run counters cannot express a partial provider retry. Keep the subtotal
+    # in diagnostics without making the run totals look complete to analytics.
+    total = subtotal if known and len(known) == len(attempts) and subtotal <= 2_147_483_647 else None
+    return subtotal, total
+
+
+async def _fail_empty_output(pool, run, context, reserved, token_limit, attempts, *, provider_attempts):
+    last = attempts[-1] if attempts else LLMEmptyAttempt()
+    limit = last.token_limit or token_limit
+    truncation = truncation_source(last.finish_reason, last.completion_tokens, token_limit=limit,
+                                   tactical=bool(context.get('tactical')))
+    recorded_prompt, prompt = _empty_usage(attempts, 'prompt_tokens')
+    recorded_completion, completion = _empty_usage(attempts, 'completion_tokens')
+    output = {
+        'attempt': reserved, 'provider_attempts': provider_attempts,
+        'finish_reason': last.finish_reason or 'unknown',
+        'prompt_tokens': last.prompt_tokens, 'completion_tokens': last.completion_tokens,
+        'reasoning_tokens': last.reasoning_tokens, 'token_limit': limit,
+        'at_token_limit': None if last.completion_tokens is None else last.completion_tokens >= limit,
+        'recorded_prompt_tokens': recorded_prompt, 'recorded_completion_tokens': recorded_completion,
+        'parse_status': 'truncated' if truncation else 'empty', 'truncation_source': truncation, 'fields': [],
+    }
+    if truncation:
+        error = 'output_truncated'
+        summary = ('模型输出达到长度上限，决策不完整；未提交订单。' if truncation == 'provider' else
+                   '模型用量达到本轮输出额度，未返回可见的决策文本；未提交订单。')
+    else:
+        error, summary = 'model_empty_response', '模型未返回可见的决策文本；未提交订单。'
+    saved = await store.finish_empty_output(
+        pool, run, attempt=reserved, summary=summary, error=error,
+        result=with_fault_reviews(context, error, {'actions': []}), model_output=output,
+        prompt_tokens=prompt, completion_tokens=completion,
+    )
+    if saved is None:
+        return {'processed': True, 'active': True, 'stage': 'lease_lost'}
+    return await current_state(pool, run)
+
+
 async def step(pool, run_id=None):
     run = await store.claim(pool, run_id)
     if not run:
@@ -115,23 +158,42 @@ async def step(pool, run_id=None):
                                    with_fault_reviews(context, 'evidence_insufficient', {'actions': []}))
             else:
                 # Reserve budget BEFORE the network call. Recovery never gets
-                # unlimited calls when the result was lost after billing.
-                reserved = await pool.fetchval("UPDATE sim_bot_run SET llm_calls=llm_calls+1 WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now() AND llm_calls<3 RETURNING llm_calls", run['id'], run['lease_token'])
+                # unlimited calls when the result was lost after billing. The
+                # previous attempt's output is not evidence about this one.
+                reserved = await pool.fetchval(
+                    "UPDATE sim_bot_run SET llm_calls=llm_calls+1,diagnostics=diagnostics - 'model_output' "
+                    "WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now() AND llm_calls<3 "
+                    "RETURNING llm_calls", run['id'], run['lease_token'],
+                )
                 if reserved is None:
                     return {'processed': True, 'active': True, 'stage': 'lease_lost'}
+                token_limit = decision_output_token_limit(tactical=tactical)
                 try:
                     response = await model_decision(pool, run, context, config)
+                except LLMEmptyResponseError as exc:
+                    return await _fail_empty_output(pool, run, context, reserved, token_limit, exc.attempts,
+                                                    provider_attempts=len(exc.attempts) or None)
                 except TimeoutError:
                     await store.finish(pool, run, 'failed', summary='模型未在本轮预算内完成；没有因超时而自动下单。', error='model_timeout',
                                        result=with_fault_reviews(context, 'model_timeout'))
                     return await current_state(pool, run)
+                if response.content is None or not response.content.strip():
+                    # Generic adapters coerce unreported totals to zero. The
+                    # typed provider receipt above distinguishes explicit zero.
+                    receipt = LLMEmptyAttempt(
+                        finish_reason=response.finish_reason, prompt_tokens=response.prompt_tokens or None,
+                        completion_tokens=response.completion_tokens or None, token_limit=token_limit,
+                        reasoning_tokens=response.reasoning_tokens,
+                    )
+                    return await _fail_empty_output(pool, run, context, reserved, token_limit, (receipt,),
+                                                    provider_attempts=None)
                 saved = await pool.fetchval("UPDATE sim_bot_run SET prompt_tokens=prompt_tokens+$3,completion_tokens=completion_tokens+$4,model=$5 WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now() RETURNING id", run['id'], run['lease_token'], response.prompt_tokens, response.completion_tokens, response.model)
                 if saved is None:
                     return {'processed': True, 'active': True, 'stage': 'lease_lost'}
                 # Provider completion is not proof that the JSON is complete.
                 # Keep metadata, not raw output or validation input values.
-                token_limit = decision_output_token_limit(tactical=tactical)
-                output = model_output_metadata(response, token_limit=token_limit)
+                output = {**model_output_metadata(response, token_limit=token_limit, tactical=tactical),
+                          'attempt': reserved}
                 try:
                     decision = parse_model_decision(response, str(run['id']), token_limit=token_limit, tactical=tactical)
                 except DecisionParseError as exc:

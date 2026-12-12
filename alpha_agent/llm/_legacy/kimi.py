@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from alpha_agent.core.exceptions import LLMEmptyResponseError
+from alpha_agent.core.exceptions import LLMEmptyAttempt, LLMEmptyResponseError
 from alpha_agent.llm.base import LLMClient, LLMResponse, Message, llm_retries_disabled
 
 logger = logging.getLogger(__name__)
@@ -77,8 +77,7 @@ class KimiClient(LLMClient):
         if not llm_retries_disabled.get() and first_budget < _RETRY_OUTPUT_BUDGET:
             budgets.append(_RETRY_OUTPUT_BUDGET)
 
-        last_usage: dict = {}
-        last_stop_reason: str | None = None
+        empty_attempts: list[LLMEmptyAttempt] = []
         for attempt, budget in enumerate(budgets, start=1):
             payload: dict[str, object] = {
                 "model": self._model,
@@ -97,29 +96,33 @@ class KimiClient(LLMClient):
                 if block.get("type") == "text"
             ]
             content = "".join(text_parts).strip()
-            last_usage = data.get("usage", {})
-            last_stop_reason = data.get("stop_reason")
+            usage = data.get("usage")
+            if not isinstance(usage, dict):
+                usage = {}
+            stop_reason = data.get("stop_reason")
             if content:
                 return LLMResponse(
                     content=content,
                     model=data.get("model", self._model),
-                    prompt_tokens=last_usage.get("input_tokens", 0),
-                    completion_tokens=last_usage.get("output_tokens", 0),
-                    finish_reason=last_stop_reason,
+                    prompt_tokens=usage.get("input_tokens", 0),
+                    completion_tokens=usage.get("output_tokens", 0),
+                    finish_reason=stop_reason,
                 )
+            receipt = LLMEmptyAttempt(finish_reason=stop_reason, prompt_tokens=usage.get("input_tokens"),
+                                      completion_tokens=usage.get("output_tokens"), token_limit=budget)
+            empty_attempts.append(receipt)
             logger.warning(
                 "Kimi returned no visible text (attempt=%s budget=%s stop=%s output_tokens=%s)",
                 attempt,
                 budget,
-                last_stop_reason,
-                last_usage.get("output_tokens", 0),
+                receipt.finish_reason,
+                receipt.completion_tokens,
             )
 
         retry_note = " after adaptive retry" if len(budgets) > 1 else ""
         raise LLMEmptyResponseError(
-            f"Kimi completed without user-visible text{retry_note} "
-            f"(stop_reason={last_stop_reason}, "
-            f"output_tokens={last_usage.get('output_tokens', 0)})"
+            f"Kimi completed without user-visible text{retry_note}",
+            attempts=tuple(empty_attempts),
         )
 
     async def stream_chat(

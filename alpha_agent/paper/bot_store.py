@@ -290,24 +290,48 @@ async def finish(pool, run, status, *, summary='', error=None, result=None):
         dump(result) if result is not None else None)
 
 
+async def finish_empty_output(pool, run, *, attempt, summary, error, result, model_output,
+                              prompt_tokens, completion_tokens):
+    """Persist the paid blank response and terminal state in one guarded write."""
+    return await pool.fetchval(
+        "UPDATE sim_bot_run SET status='failed',stage='failed',summary=$3,error=$4,result=$5::jsonb,"
+        "finished_at=now(),lease_until=NULL,lease_token=NULL,"
+        "prompt_tokens=CASE WHEN prompt_tokens::bigint+$6::bigint<=2147483647 "
+        "THEN (prompt_tokens::bigint+$6::bigint)::integer ELSE prompt_tokens END,"
+        "completion_tokens=CASE WHEN completion_tokens::bigint+$7::bigint<=2147483647 "
+        "THEN (completion_tokens::bigint+$7::bigint)::integer ELSE completion_tokens END,"
+        "diagnostics=jsonb_set(diagnostics || $8::jsonb,'{stages}',"
+        "COALESCE(diagnostics->'stages','[]'::jsonb) || $9::jsonb) "
+        "WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now() AND llm_calls=$10 RETURNING id",
+        run['id'], run['lease_token'], summary[:1600], error[:500], dump(result), prompt_tokens, completion_tokens,
+        dump({'model_output': model_output}), dump(_stage_events(run)), attempt,
+    )
+
+
 async def release(pool, run, stage):
     await record_stage(pool, run)
     await pool.execute("UPDATE sim_bot_run SET stage=$3,lease_until=NULL,lease_token=NULL WHERE id=$1 AND lease_token=$2 AND status='running'",
                        run['id'], run['lease_token'], stage)
 
 
-async def record_stage(pool, run):
+def _stage_events(run):
     started = run.get('_step_started_at')
     if started is None:
-        return
+        return []
     ended = datetime.now(UTC)
-    event = {'stage': run['stage'], 'started_at': started.isoformat(), 'finished_at': ended.isoformat(),
-             'duration_ms': round((ended-started).total_seconds()*1000)}
+    return [{'stage': run['stage'], 'started_at': started.isoformat(), 'finished_at': ended.isoformat(),
+             'duration_ms': round((ended-started).total_seconds()*1000)}]
+
+
+async def record_stage(pool, run):
+    events = _stage_events(run)
+    if not events:
+        return
     await pool.execute(
         "UPDATE sim_bot_run SET diagnostics=jsonb_set(diagnostics,'{stages}',"
         "COALESCE(diagnostics->'stages','[]'::jsonb) || $3::jsonb) "
         "WHERE id=$1 AND lease_token=$2 AND status='running'",
-        run['id'], run['lease_token'], dump([event]))
+        run['id'], run['lease_token'], dump(events))
 
 
 async def diagnose(pool, run, values):
