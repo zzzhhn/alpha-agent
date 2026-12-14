@@ -22,17 +22,22 @@ PACKET = {'context_id': 'frozen-run', 'decision': 'no_trade', 'summary': '候选
           'no_trade_reason': 'keep_cash'}
 
 
-@pytest.mark.parametrize(('provider', 'model', 'base', 'tactical', 'direct'), [
-    ('kimi', '', None, False, True),
-    ('kimi', 'kimi-for-coding', 'https://api.kimi.com/coding/v1/', True, True),
-    ('openai', 'kimi-for-coding', 'https://api.kimi.com/coding/v1', True, True),
-    ('kimi', 'kimi-for-coding', 'https://api.kimi.ai/coding/v1', False, True),
-    ('kimi', 'k3.1-pro', None, True, False),
-    ('kimi', 'kimi-for-coding', 'https://api.kimi.com.example/coding/v1', True, False),
-    ('kimi', 'kimi-for-coding', 'https://proxy.example/v1', True, False),
+@pytest.mark.parametrize(('provider', 'model', 'base', 'tactical', 'policy'), [
+    ('kimi', '', None, False, 'direct'),
+    ('kimi', 'kimi-for-coding', 'https://api.kimi.com/coding/v1/', True, 'direct'),
+    ('openai', 'kimi-for-coding', 'https://api.kimi.com/coding/v1', True, 'direct'),
+    ('kimi', 'kimi-for-coding', 'https://api.kimi.ai/coding/v1', False, 'direct'),
+    ('kimi', 'k3.1-pro', None, False, 'low'),
+    ('openai', 'k3.1-pro', 'https://api.kimi.com/coding/v1', False, 'low'),
+    ('openai', 'k3.1-pro', 'https://api.kimi.com/coding/v1', True, None),
+    ('kimi', 'k3.1-pro', 'https://api.kimi.com.example/coding/v1', False, None),
+    ('kimi', 'k3.1-pro', 'https://proxy.example/v1', False, None),
+    ('kimi', 'other-model', None, False, None),
+    ('kimi', 'kimi-for-coding', 'https://api.kimi.com.example/coding/v1', True, None),
+    ('kimi', 'kimi-for-coding', 'https://proxy.example/v1', True, None),
 ])
 async def test_kimi_paper_decision_reserves_output_only_for_supported_routes(
-        monkeypatch, provider, model, base, tactical, direct):
+        monkeypatch, provider, model, base, tactical, policy):
     sent = []
 
     async def post(client, request, **kwargs):
@@ -53,17 +58,22 @@ async def test_kimi_paper_decision_reserves_output_only_for_supported_routes(
         assert len(sent) == 1
         assert sent[0]['model'] == (model or 'kimi-for-coding')
         assert sent[0]['max_tokens'] == (8192 if tactical else 4096)
-        assert sent[0].get('thinking') == ({'type': 'disabled'} if direct else None)
+        assert sent[0].get('thinking') == ({'type': 'disabled'} if policy == 'direct' else None)
+        assert sent[0].get('output_config') == ({'effort': 'low'} if policy == 'low' else None)
+        assert 'reasoning_effort' not in sent[0]
         await client.chat([], max_tokens=4096)
-        assert 'thinking' not in sent[1]  # The shared BYOK path must not inherit bot policy.
+        assert not {'thinking', 'output_config'} & sent[1].keys()  # No policy leak to shared BYOK.
     finally:
         await client.close()
 
 
-@pytest.mark.parametrize(('strategy', 'source', 'limit'), [
-    ('standard', 'user', 4096), ('tactical5', 'account', 8192),
+@pytest.mark.parametrize(('strategy', 'source', 'limit', 'provider', 'model'), [
+    ('standard', 'user', 4096, 'kimi', 'kimi-for-coding'),
+    ('tactical5', 'account', 8192, 'kimi', 'kimi-for-coding'),
+    ('standard', 'user', 4096, 'openai', 'k3.1-pro'),
 ])
-async def test_kimi_worker_blank_then_next_slot_recovers(applied_db, monkeypatch, strategy, source, limit):
+async def test_kimi_worker_blank_then_next_slot_recovers(
+        applied_db, monkeypatch, strategy, source, limit, provider, model):
     """Real worker, encrypted test BYOK and Postgres. Only the external calls are stubbed."""
     master = base64.b64encode(os.urandom(32))
     monkeypatch.setenv('BYOK_MASTER_KEY', master.decode())
@@ -74,7 +84,11 @@ async def test_kimi_worker_blank_then_next_slot_recovers(applied_db, monkeypatch
 
     async def send(_client, request, **kwargs):
         payload = json.loads(request.content)
-        assert payload['thinking'] == {'type': 'disabled'}
+        assert payload['model'] == model
+        if model == 'k3.1-pro':
+            assert 'thinking' not in payload and payload['output_config'] == {'effort': 'low'}
+        else:
+            assert payload['thinking'] == {'type': 'disabled'}
         assert request.headers['x-api-key'] == 'test-only'
         calls.append(payload['max_tokens'])
         content = ([{'type': 'thinking', 'thinking': 'never-persist'}] if blank else
@@ -94,9 +108,11 @@ async def test_kimi_worker_blank_then_next_slot_recovers(applied_db, monkeypatch
             await db.execute("INSERT INTO sim_bot_credential(account_id,provider,ciphertext,nonce,last4) "
                              "VALUES($1,'kimi',$2,$3,'only')", account, ciphertext, nonce)
         else:
-            await db.execute("INSERT INTO user_byok(user_id,provider,ciphertext,nonce,last4,model) "
-                             "VALUES($1,'kimi',$2,$3,'only','kimi-for-coding')", user, ciphertext, nonce)
-        config = BotConfig(model='kimi-for-coding', credential_source=source).model_dump_json()
+            # The bot can pin a different model on the same shared credential.
+            await db.execute("INSERT INTO user_byok(user_id,provider,ciphertext,nonce,last4,model,base_url) "
+                             "VALUES($1,$2,$3,$4,'only','kimi-for-coding',$5)", user, provider, ciphertext, nonce,
+                             'https://api.kimi.com/coding/v1' if provider == 'openai' else None)
+        config = BotConfig(provider=provider, model=model, credential_source=source).model_dump_json()
         for trigger, blank in [('open_after', True), ('close_before', False)]:
             run_id = uuid4()
             context = {'context_id': str(run_id), 'created_at': datetime.now(UTC).isoformat(),

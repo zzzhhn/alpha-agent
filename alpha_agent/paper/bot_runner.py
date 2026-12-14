@@ -34,7 +34,12 @@ async def request_model_decision(client, config, context, *, llm_calls):
     # Empty or truncated JSON must not start a second, larger call under the same lease.
     kimi = isinstance(client, KimiClient)
     retry_flag = llm_retries_disabled.set(True) if tactical or kimi else None
-    options = {'direct_answer': True} if kimi else {}
+    options = {}
+    if kimi and client.supports_direct_answer:
+        options['direct_answer'] = True
+    elif kimi and not tactical:
+        # Leave room for the decision JSON in the smaller standard budget.
+        options['low_effort'] = True
     try:
         return await asyncio.wait_for(client.chat(
             build_decision_messages(config, context, llm_calls=llm_calls),
