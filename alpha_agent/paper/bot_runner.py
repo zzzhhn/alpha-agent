@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from alpha_agent.api.byok import _build_byok_client
 from alpha_agent.auth.crypto_box import decrypt
 from alpha_agent.core.exceptions import LLMEmptyAttempt, LLMEmptyResponseError
+from alpha_agent.llm._legacy.kimi import KimiClient
 from alpha_agent.llm.base import llm_retries_disabled
 from alpha_agent.paper import bot_store as store
 from alpha_agent.paper.bot_context import build_context, execution_context
@@ -29,11 +30,15 @@ from alpha_agent.paper.holding_research import review_receipts
 async def request_model_decision(client, config, context, *, llm_calls):
     """One model request; no credential lookup, database access or order handling."""
     tactical = bool(context.get('tactical'))
-    retry_flag = llm_retries_disabled.set(True) if tactical else None
+    # One reservation must cover one Kimi request, including standard accounts.
+    # Empty or truncated JSON must not start a second, larger call under the same lease.
+    kimi = isinstance(client, KimiClient)
+    retry_flag = llm_retries_disabled.set(True) if tactical or kimi else None
+    options = {'direct_answer': True} if kimi else {}
     try:
         return await asyncio.wait_for(client.chat(
             build_decision_messages(config, context, llm_calls=llm_calls),
-            temperature=0.3, max_tokens=decision_output_token_limit(tactical=tactical)),
+            temperature=0.3, max_tokens=decision_output_token_limit(tactical=tactical), **options),
             timeout=MODEL_TIMEOUT_SECONDS)
     finally:
         if retry_flag is not None:

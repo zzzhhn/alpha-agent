@@ -29,6 +29,7 @@ _UA = "claude-cli/1.0.0 (external, cli)"
 _ANTHROPIC_VERSION = "2023-06-01"
 _MIN_OUTPUT_BUDGET = 4096
 _RETRY_OUTPUT_BUDGET = 8192
+_DIRECT_ANSWER_BASES = {'https://api.kimi.com/coding/v1', 'https://api.kimi.ai/coding/v1'}
 
 
 class KimiClient(LLMClient):
@@ -41,6 +42,11 @@ class KimiClient(LLMClient):
         model: str = "kimi-for-coding",
     ) -> None:
         self._model = model
+        # Only this alias supports non-thinking on the same underlying model.
+        # Other models may reject the request or silently change model families.
+        self.supports_direct_answer = (
+            model == 'kimi-for-coding' and base_url.rstrip('/') in _DIRECT_ANSWER_BASES
+        )
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers={
@@ -64,6 +70,8 @@ class KimiClient(LLMClient):
         messages: list[Message],
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        *,
+        direct_answer: bool = False,
     ) -> LLMResponse:
         system_prompts = [m.content for m in messages if m.role == "system"]
         convo = [
@@ -86,6 +94,9 @@ class KimiClient(LLMClient):
             }
             if system_prompts:
                 payload["system"] = "\n\n".join(system_prompts)
+            if direct_answer and self.supports_direct_answer:
+                # Keep the fixed output allowance available for the response body.
+                payload["thinking"] = {"type": "disabled"}
 
             response = await self._client.post("/messages", json=payload)
             response.raise_for_status()
@@ -104,8 +115,10 @@ class KimiClient(LLMClient):
                 return LLMResponse(
                     content=content,
                     model=data.get("model", self._model),
-                    prompt_tokens=usage.get("input_tokens", 0),
-                    completion_tokens=usage.get("output_tokens", 0),
+                    # Null usage is equivalent to an absent counter, not a
+                    # reason to discard a complete answer on the SQL update.
+                    prompt_tokens=usage.get("input_tokens") or 0,
+                    completion_tokens=usage.get("output_tokens") or 0,
                     finish_reason=stop_reason,
                 )
             receipt = LLMEmptyAttempt(finish_reason=stop_reason, prompt_tokens=usage.get("input_tokens"),

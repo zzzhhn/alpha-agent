@@ -184,6 +184,7 @@ def parse_model_decision(response: LLMResponse, context_id: str, *, token_limit:
     reason = getattr(response, 'finish_reason', None)
     if truncation_source(reason, response.completion_tokens, token_limit=token_limit, tactical=tactical):
         raise DecisionParseError('truncated')
-    if tactical and reason in _INCOMPLETE_FINISH_REASONS:
+    # A parseable text block before a tool call or refusal isn't a final decision.
+    if reason in _INCOMPLETE_FINISH_REASONS:
         raise DecisionParseError('provider_output_incomplete')
     return parse_decision(response.content, context_id, tactical=tactical)

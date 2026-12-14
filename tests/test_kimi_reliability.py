@@ -82,6 +82,22 @@ async def test_kimi_empty_receipt_keeps_explicit_zero_but_excludes_untrusted_fie
     client._client.post.assert_awaited_once()
 
 
+async def test_kimi_nullable_usage_does_not_discard_a_complete_response(monkeypatch):
+    async def send(_client, request, **kwargs):
+        return httpx.Response(200, request=request, json={
+            'content': [{'type': 'text', 'text': 'OK'}], 'stop_reason': 'end_turn',
+            'usage': {'input_tokens': None, 'output_tokens': None},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', send)
+    client = KimiClient('test-only')
+    try:
+        result = await client.chat([Message(role='user', content='test')])
+        assert (result.content, result.prompt_tokens, result.completion_tokens) == ('OK', 0, 0)
+    finally:
+        await client.close()
+
+
 async def test_kimi_preserves_truncation_without_retrying_visible_output():
     client = KimiClient(api_key="test-only")
     await client._client.aclose()
