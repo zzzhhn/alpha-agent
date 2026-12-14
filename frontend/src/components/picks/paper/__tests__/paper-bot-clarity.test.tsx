@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PaperBotPerformance, PaperBotRun } from "@/lib/api/paper-bot";
 import {
-  PaperBotActions, PaperBotDecisionSummary, PaperBotExecutionSummary,
+  PaperBotActions, PaperBotDecisionSummary, PaperBotExecutionSummary, PaperBotOutputEvidence, botRecordedUsage,
+  PaperBotOutcome, botRunSummary,
   botOutcomeLabel, botRunLabel, botTime, botZoneLabel, botZonedTime, humanizeBotText,
 } from "../PaperBotUi";
 import { PaperBotPerformanceSummary, botSampleLength } from "../PaperBotEvidence";
@@ -150,6 +151,65 @@ describe("paper bot clarity", () => {
     const sample = botSampleLength({ ...performance, matched_window: { sample_count: 252 } }, "en");
     expect(sample.tone).toBe("text-tm-muted");
     expect(sample.label).toBe("Sample: 252 trading days · Protocol requires 252 comparable trading days");
+  });
+
+  it("doesn't recycle a previous valid receipt or report missing token usage as zero", () => {
+    const empty = { ...run, error: "LLMEmptyResponseError", prompt_tokens: 0, completion_tokens: 0 };
+    expect(botRecordedUsage(empty, "zh")).toBe("用量未记录");
+    const previous = renderToStaticMarkup(<PaperBotOutputEvidence value={{ parse_status: "valid" }} priorEmpty />);
+    expect(previous).toContain("此前的结构校验结果不适用于本次");
+    expect(previous).not.toContain("完整决策已通过");
+    const inferred = renderToStaticMarkup(<PaperBotOutputEvidence value={{
+      parse_status: "truncated", truncation_source: "token_limit_inferred",
+    }} />);
+    expect(inferred).toContain("推测输出被截断");
+    expect(inferred).not.toContain("供应商确认");
+    const partial = renderToStaticMarkup(<PaperBotOutputEvidence value={{
+      parse_status: "empty", completion_tokens: null, recorded_completion_tokens: 450,
+    }} />);
+    expect(partial).toContain("已记录小计");
+    expect(partial).toContain("— / 450");
+    const zero = { parse_status: "empty", completion_tokens: 0, token_limit: 8192 };
+    expect(renderToStaticMarkup(<PaperBotOutputEvidence value={zero} />)).toContain("— / 8192");
+    expect(renderToStaticMarkup(<PaperBotOutputEvidence value={{
+      ...zero, recorded_completion_tokens: 0,
+    }} />)).toContain("0 / 8192");
+  });
+
+  it("explains a legacy blank reply without inventing truncation, a trade or a hold", () => {
+    const failed: PaperBotRun = {
+      ...run, status: "failed", stage: "failed", error: "LLMEmptyResponseError",
+      summary: "本轮未继续提交新动作；已成交账本保留。",
+      result: { failed_stage: "deciding", outcome_reason: "stage_failed" },
+      order_summary: { ...run.order_summary!, filled: 0, total: 0, filled_notional: 0, paid_fees: 0 },
+    };
+    expect(botRunSummary(failed, "zh")).toContain("未返回");
+    expect(botRunSummary(failed, "en")).toContain("decision");
+    const html = renderToStaticMarkup(<PaperBotDecisionSummary run={failed} compact />);
+    expect(html).not.toContain(botRunSummary(failed, "zh"));
+    expect(html).toContain("不代表主动持有");
+    expect(html).toContain("不会自动补跑");
+    expect(html).not.toContain("详见诊断");
+    expect(html).not.toContain("截断");
+    expect(botRunSummary(run, "zh")).toContain("保留现有持仓");
+  });
+
+  it("only claims a confirmed output limit on a matching receipt and preserves order evidence", () => {
+    const failed: PaperBotRun = { ...run, status: "failed", error: "output_truncated", stage: "failed",
+      summary: "original", order_summary: undefined,
+      result: { outcome_reason: "output_truncated", diagnostics: { model_output: { parse_status: "truncated",
+        truncation_source: "provider", finish_reason: "max_tokens" } } } };
+    expect(botRunSummary(failed, "zh")).toContain("模型达到输出上限");
+    const drawer = renderToStaticMarkup(<PaperBotDecisionSummary run={failed} />);
+    expect(drawer).toContain("模型达到输出上限");
+    expect(drawer).not.toContain("可能达到");
+    expect(drawer).not.toContain("未附证据引用");
+    expect(renderToStaticMarkup(<PaperBotOutcome run={failed} />)).toContain("模型达到输出上限");
+    expect(botRunSummary({ ...failed, result: { outcome_reason: "output_truncated" } }, "zh")).toContain("可能");
+    expect(botRunSummary({ ...failed, order_summary: run.order_summary }, "zh")).toBe("original");
+    const unknown = { ...failed, error: "ValueError", result: { outcome_reason: "stage_failed", failed_stage: "gathering" } };
+    expect(botRunSummary(unknown, "zh")).toContain("读取账户与研究");
+    expect(botRunSummary(unknown, "zh")).not.toContain("模型");
   });
 
   it("shows the unavailable no-model control in the summary without estimates", () => {
