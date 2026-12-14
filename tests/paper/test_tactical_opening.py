@@ -21,6 +21,7 @@ def test_detail_distinguishes_truncation_from_no_selection():
            'recommendations': [{'ticker': t, 'tier': 'OW', 'usable_for_new_buy': True} for t in 'AB'],
            'quotes': {'A': {'quality': 'fresh'}}}
     assert {r['reason'] for r in ticker_reviews(ctx, {'outcome_reason': 'output_truncated'})} == {'output_truncated'}
+    assert {r['reason'] for r in ticker_reviews(ctx, {'outcome_reason': 'model_empty_response'})} == {'model_empty_response'}
     rows = ticker_reviews(ctx, {'decision': {'decision': 'no_trade', 'candidate_reasons': {'A': '证据不足'}}})
     assert rows[0]['model_reason'] == '证据不足' and rows[0]['reason'] == 'not_selected'
     assert rows[1]['reason'] == 'quote_unavailable' and 'model_reason' not in rows[1]

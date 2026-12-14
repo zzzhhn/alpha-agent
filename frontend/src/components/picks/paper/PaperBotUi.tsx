@@ -106,7 +106,7 @@ const reasonKeys: Record<string, TranslationKey> = {
   config_changed:"sim.bot.reason.config_changed", execution_window_expired:"sim.bot.reason.execution_window_expired",
   decision_budget_exhausted:"sim.bot.reason.decision_budget_exhausted", model_timeout:"sim.bot.reason.model_timeout",
   invalid_output:"sim.bot.reason.invalid_output", research_budget_exhausted:"sim.bot.reason.research_budget_exhausted",
-  output_truncated:"sim.bot.reason.output_truncated",
+  output_truncated:"sim.bot.reason.output_truncated", model_empty_response:"sim.bot.reason.model_empty_response",
   execution_blocked:"sim.bot.reason.execution_blocked", targets_unchanged:"sim.bot.reason.targets_unchanged",
   execution_partial:"sim.bot.reason.execution_partial", orders_settled:"sim.bot.reason.orders_settled",
   stage_failed:"sim.bot.reason.stage_failed", dispatch_failed:"sim.bot.reason.dispatch_failed",
@@ -165,12 +165,23 @@ export function PaperBotDecisionSummary({ run, timeZone: explicitZone, actionLim
   ])];
   const researchId = sources.map(source => source?.research_run_id).find(value => typeof value === "string" && !!value || typeof value === "number");
   const snapshot = sources.flatMap(source => [source?.snapshot_date, source?.research_as_of]).find((value): value is string => typeof value === "string" && !!value);
-  const reason = result?.outcome_reason ?? decision?.no_trade_reason;
+  const reason = runReason(run, result?.outcome_reason ?? decision?.no_trade_reason);
   const active = run.status === "queued" || run.status === "running";
   const hasReferences = evidenceIds.length > 0 || researchId != null || Boolean(snapshot);
   const headingClass = "text-xs font-medium leading-6 text-tm-muted";
+  if (modelDecisionFailed(run) && !hasReferences) {
+    // The compact parent already shows the cause. A failed generation
+    // isn't a decision with an empty action and a missing citation.
+    return <div className="space-y-2 text-xs leading-6 text-tm-muted">
+      {!compact && <p className="text-tm-fg">{botRunSummary(run, locale)}</p>}
+      <p>{t(locale, "sim.bot.output.not_decided")}</p>
+      {run.summary && <details><summary className="cursor-pointer">{t(locale, "sim.bot.summary.original")}</summary>
+        <p className="mt-2 whitespace-pre-wrap break-words">{run.summary}</p>
+      </details>}
+    </div>;
+  }
   return <div className="paper-decision-notes grid min-w-0 gap-2 text-sm leading-6 text-tm-fg">
-    {(!compact || (typeof reason === "string" && reason)) && <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.conclusion")}</h3><div>{!compact && <p>{botOutcomeLabel(locale, run)}</p>}<p className="text-xs leading-6 text-tm-fg-2">{botReason(locale, typeof reason === "string" ? reason : null)}</p></div></section>}
+    {(!compact || (typeof reason === "string" && reason)) && <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.conclusion")}</h3><div>{!compact && <p>{botOutcomeLabel(locale, run)}</p>}<p className="text-xs leading-6 text-tm-fg-2">{modelDecisionFailed(run) ? botRunSummary(run, locale) : botReason(locale, typeof reason === "string" ? reason : null)}</p></div></section>}
     <section><h3 className={headingClass}>{t(locale, "sim.bot.summary.actions")}</h3><div className="min-w-0">{recordedBotActions(run).length ? <PaperBotActions run={run} limit={actionLimit} showHeading={false} timeZone={timeZone} /> : <p className="text-xs text-tm-muted">{active ? "—" : t(locale, "sim.bot.no_order_evidence")}</p>}</div></section>
     {(!compact || !run.summary) && <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.reason")}</h3><p className="whitespace-pre-wrap break-words">{run.summary ? humanizeBotText(run.summary, locale) : t(locale, active ? "sim.bot.running_hint" : "sim.bot.no_result")}</p></section>}
     <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.evidence")}</h3>{compact && !hasReferences ? (
@@ -187,21 +198,87 @@ export function PaperBotDecisionSummary({ run, timeZone: explicitZone, actionLim
 export function PaperBotOutcome({ run }: { readonly run: PaperBotRun }) {
   const { locale }=useLocale();
   const decision=botRecord(run.result?.decision);
-  const reason=decision?.no_trade_reason ?? run.result?.outcome_reason;
+  const reason = runReason(run, decision?.no_trade_reason ?? run.result?.outcome_reason);
   const active=run.status === "queued" || run.status === "running";
   const noActions=!recordedBotActions(run).length;
   return <div className="space-y-1 text-xs leading-5 text-tm-muted">
-    {typeof reason === "string" && reason ? <p>{t(locale,"sim.bot.outcome_reason")} · {botReason(locale,reason)}</p> : null}
+    {typeof reason === "string" && reason ? <p>{t(locale,"sim.bot.outcome_reason")} · {modelDecisionFailed(run) ? botRunSummary(run, locale) : botReason(locale, reason)}</p> : null}
     {noActions && !active ? <p>{t(locale,"sim.bot.no_order_evidence")}</p> : null}
   </div>;
 }
 
-export function PaperBotOutputEvidence({ value }: { readonly value: unknown }) {
+function runReason(run: PaperBotRun, fallback: unknown) {
+  // Old rows may describe an earlier successful research pass in diagnostics.
+  return run.status === "failed" && run.error === "LLMEmptyResponseError" ? "model_empty_response" : fallback;
+}
+
+function modelDecisionFailed(run: PaperBotRun) {
+  if (run.status !== "failed" || run.order_summary?.total || recordedBotActions(run).length) return false;
+  const reason = runReason(run, run.result?.outcome_reason);
+  return reason === "model_empty_response" || reason === "model_timeout" ||
+    reason === "output_truncated" || reason === "invalid_output";
+}
+
+/** Localize the failure at read time. The original summary remains in the disclosure. */
+export function botRunSummary(run: PaperBotRun, locale: Locale) {
+  const fallback = run.summary ? humanizeBotText(run.summary, locale) : "—";
+  if (run.status !== "failed" || run.order_summary?.total || recordedBotActions(run).length) return fallback;
+  const reason = runReason(run, run.result?.outcome_reason);
+  const output = botRecord(botRecord(run.result?.diagnostics)?.model_output);
+  if (reason === "output_truncated" && output?.parse_status === "truncated" && output.truncation_source === "provider") {
+    return t(locale, "sim.bot.output.confirmed_limit");
+  }
+  if (modelDecisionFailed(run) && typeof reason === "string") return botReason(locale, reason);
+  const stage = run.result?.failed_stage;
+  if (reason === "stage_failed" && typeof stage === "string") {
+    const label = botStageLabel(locale, { ...run, stage });
+    if (label !== botRunLabel(locale, run.status)) {
+      return t(locale, "sim.bot.output.failed_at").replace("{stage}", label);
+    }
+  }
+  return fallback;
+}
+
+export function botRecordedUsage(run: PaperBotRun, locale: Locale) {
+  // The run counters default to zero. A reported zero for the final attempt
+  // says nothing about earlier attempts, so show it only on the receipt.
+  const input = run.prompt_tokens || null;
+  const output = run.completion_tokens || null;
+  return input == null && output == null ? t(locale, "sim.bot.tokens_unknown")
+    : `${input ?? "—"} / ${output ?? "—"}`;
+}
+
+export function PaperBotOutputEvidence({ value, priorEmpty = false }: {
+  readonly value: unknown; readonly priorEmpty?: boolean;
+}) {
   const {locale}=useLocale();
   const output=botRecord(value);
+  if (priorEmpty) return <p className="text-xs text-tm-warn">
+    {t(locale, output?.parse_status === "valid" ? "sim.bot.output.prior" : "sim.bot.output.empty")}
+  </p>;
   if(!output) return null;
-  const statuses:Record<string,TranslationKey>={valid:"sim.bot.output.valid",truncated:"sim.bot.output.truncated",invalid_json:"sim.bot.output.invalid_json",schema_mismatch:"sim.bot.output.schema_mismatch",context_mismatch:"sim.bot.output.context_mismatch",output_size_exceeded:"sim.bot.output.too_large"};
-  return <section className="space-y-2 text-xs text-tm-muted"><h3 className="font-semibold text-tm-fg">{t(locale,"sim.bot.output.title")}</h3><p>{t(locale,statuses[String(output.parse_status)] ?? "sim.bot.output.unknown")}</p><p>{t(locale,"sim.bot.output.stop")} · {String(output.finish_reason ?? "unknown")} · {String(output.completion_tokens ?? "—")} / {String(output.token_limit ?? "—")} tokens</p>{Array.isArray(output.fields) && output.fields.length ? <p className="break-words font-tm-mono">{output.fields.map(String).join(", ")}</p> : null}</section>;
+  const statuses:Record<string,TranslationKey> = {
+    valid:"sim.bot.output.valid", empty:"sim.bot.output.empty",
+    provider_output_incomplete:"sim.bot.output.incomplete",
+    truncated:output.truncation_source === "token_limit_inferred" ? "sim.bot.output.inferred" : "sim.bot.output.truncated",
+    invalid_json:"sim.bot.output.invalid_json", schema_mismatch:"sim.bot.output.schema_mismatch",
+    context_mismatch:"sim.bot.output.context_mismatch", output_size_exceeded:"sim.bot.output.too_large",
+  };
+  const stop = output.finish_reason && output.finish_reason !== "unknown"
+    ? String(output.finish_reason) : t(locale, "sim.bot.output.unspecified");
+  const hasSubtotal = output.recorded_prompt_tokens != null || output.recorded_completion_tokens != null;
+  // Legacy adapters use zero when the provider omitted usage. Only a typed
+  // receipt with a known subtotal can certify zero for the final attempt.
+  const lastOutput = output.completion_tokens === 0 && output.recorded_completion_tokens == null
+    ? null : output.completion_tokens;
+  return <section className="space-y-2 text-xs text-tm-muted">
+    <h3 className="font-semibold text-tm-fg">{t(locale,"sim.bot.output.title")}</h3>
+    <p>{t(locale,statuses[String(output.parse_status)] ?? "sim.bot.output.unknown")}</p>
+    <p>{t(locale,"sim.bot.output.stop")} · {stop} · {String(lastOutput ?? "—")} / {String(output.token_limit ?? "—")} tokens</p>
+    {hasSubtotal && <p>{t(locale,"sim.bot.output.subtotal")} · {String(output.recorded_prompt_tokens ?? "—")} / {String(output.recorded_completion_tokens ?? "—")}</p>}
+    {Array.isArray(output.fields) && output.fields.length
+      ? <p className="break-words font-tm-mono">{output.fields.map(String).join(", ")}</p> : null}
+  </section>;
 }
 
 export function PaperBotExecutionSummary({ run }: { readonly run: PaperBotRun }) {
@@ -248,7 +325,7 @@ export function PaperBotActions({ run, limit, page, showHeading = true, timeZone
 const tickerReasons = [
   "reviewed_hold", "insufficient", "not_confirmed", "target_proposed", "quote_unavailable",
   "research_unavailable", "not_positive", "not_selected", "keep_cash", "keep_positions",
-  "evidence_insufficient", "output_truncated", "decision_unavailable", "review_deferred",
+  "evidence_insufficient", "output_truncated", "model_empty_response", "decision_unavailable", "review_deferred",
   "renewed", "exit_proposed",
 ] as const;
 const tickerReasonSet: ReadonlySet<string> = new Set(tickerReasons);
@@ -349,13 +426,13 @@ export function PaperBotRunDrawer({ userId, run, open, onClose, loading, error, 
       <PaperBotExecutionSummary run={run} />
       <PaperBotDecisionSummary run={run} timeZone={timeZone} />
       {decision?.target_semantics === "patch_targets" ? <p className="text-xs text-tm-muted">{t(locale,"sim.bot.patch_targets")}</p> : null}
-      <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 font-tm-mono text-xs"><dt>{t(locale,"sim.bot.started")}</dt><dd>{run.started_at ? `${botZonedTime(run.started_at,locale,timeZone)}` : "—"}</dd><dt>{t(locale,"sim.bot.finished")}</dt><dd>{run.finished_at ? `${botZonedTime(run.finished_at,locale,timeZone)}` : "—"}</dd><dt>{t(locale,"sim.bot.tokens")}</dt><dd>{run.prompt_tokens == null && run.completion_tokens == null ? t(locale,"sim.bot.tokens_unknown") : `${run.prompt_tokens ?? "—"} / ${run.completion_tokens ?? "—"} tokens`}</dd></dl>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 font-tm-mono text-xs"><dt>{t(locale,"sim.bot.started")}</dt><dd>{run.started_at ? `${botZonedTime(run.started_at,locale,timeZone)}` : "—"}</dd><dt>{t(locale,"sim.bot.finished")}</dt><dd>{run.finished_at ? `${botZonedTime(run.finished_at,locale,timeZone)}` : "—"}</dd><dt>{t(locale,"sim.bot.tokens")}</dt><dd>{botRecordedUsage(run, locale)}</dd></dl>
       </> : null}
       {tab === "actions" ? <><PaperBotActions run={run} page={actionPage} />{recordedBotActions(run).length ? <PaperBotPagination page={actionPage} total={recordedBotActions(run).length} loading={false} onChange={setActionPage} /> : <PaperBotOutcome run={run} />}</> : null}
       {tab === "reviews" ? <PaperBotRunReviews rows={reviews} locale={locale} page={reviewPage} onChange={setReviewPage} /> : null}
       {tab === "evidence" ? <>
       <RunEventEvidence userId={userId} accountId={run.account_id} runId={run.id}/>
-      <PaperBotOutputEvidence value={diagnostics?.model_output} />
+      <PaperBotOutputEvidence value={diagnostics?.model_output} priorEmpty={run.error === "LLMEmptyResponseError"} />
       {run.error ? <details><summary className="cursor-pointer text-tm-neg">{t(locale,"sim.bot.diagnostics")}</summary><p className="mt-2 whitespace-pre-wrap break-words text-xs text-tm-muted">{run.error}</p></details> : null}
       {timings ? <details><summary className="cursor-pointer text-xs">{t(locale,"sim.bot.stage_timings")}</summary><dl className="mt-2 grid grid-cols-[1fr_auto] gap-2 font-tm-mono text-xs text-tm-muted">{Object.entries(timings).map(([stage,value])=><div key={stage} className="contents"><dt>{botStageLabel(locale,{...run,stage})}</dt><dd>{typeof value === "number" ? `${value.toLocaleString()} ms` : "—"}</dd></div>)}</dl></details> : null}
       {stages.length ? <details><summary className="cursor-pointer text-xs">{t(locale,"sim.bot.stage_timings")}</summary><dl className="mt-2 grid grid-cols-[1fr_auto] gap-2 font-tm-mono text-xs text-tm-muted">{stages.map((stage,index)=><div key={index} className="contents"><dt>{typeof stage.stage === "string" ? botStageLabel(locale,{...run,stage:stage.stage}) : "—"}</dt><dd>{typeof stage.duration_ms === "number" ? `${stage.duration_ms.toLocaleString()} ms` : "—"}</dd></div>)}</dl></details> : null}

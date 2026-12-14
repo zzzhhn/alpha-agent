@@ -60,8 +60,8 @@ def ticker_reviews(context, result):
     for ticker in dict.fromkeys([*held, *candidates]):
         receipt = (result.get('holding_reviews') or {}).get(ticker, {})
         rec = recs.get(ticker, {})
-        if result.get('outcome_reason') == 'output_truncated':
-            reason = 'output_truncated'
+        if result.get('outcome_reason') in ('output_truncated', 'model_empty_response'):
+            reason = result['outcome_reason']
         elif not decision or decision.get('decision') == 'research':
             reason = 'decision_unavailable'
         elif receipt.get('cycle_status') in ('deferred', 'renewed', 'exit_proposed'):

@@ -157,22 +157,34 @@ _TRUNCATED_FINISH_REASONS = ('length', 'max_tokens')
 _INCOMPLETE_FINISH_REASONS = ('tool_calls', 'tool_use', 'function_call', 'content_filter', 'refusal', 'pause_turn')
 
 
-def model_output_metadata(response: LLMResponse, *, token_limit: int) -> dict:
+def truncation_source(finish_reason: str | None, completion_tokens: int | None, *, token_limit: int,
+                      tactical: bool = False) -> Literal['provider', 'token_limit_inferred'] | None:
+    if finish_reason in _TRUNCATED_FINISH_REASONS:
+        return 'provider'
+    if (tactical and completion_tokens is not None and completion_tokens >= token_limit
+            and finish_reason not in _COMPLETE_FINISH_REASONS):
+        return 'token_limit_inferred'
+    return None
+
+
+def model_output_metadata(response: LLMResponse, *, token_limit: int, tactical: bool = False) -> dict:
     reason = getattr(response, 'finish_reason', None)
     return {'finish_reason': reason if reason in (_COMPLETE_FINISH_REASONS + _TRUNCATED_FINISH_REASONS
                                                    + _INCOMPLETE_FINISH_REASONS) else 'unknown',
             'completion_tokens': response.completion_tokens,
             'reasoning_tokens': getattr(response, 'reasoning_tokens', None),
-            'token_limit': token_limit, 'at_token_limit': response.completion_tokens >= token_limit}
+            'token_limit': token_limit, 'at_token_limit': response.completion_tokens >= token_limit,
+            'truncation_source': truncation_source(reason, response.completion_tokens,
+                                                  token_limit=token_limit, tactical=tactical)}
 
 
 def parse_model_decision(response: LLMResponse, context_id: str, *, token_limit: int,
                          tactical: bool = False) -> BotDecision:
     """Validate exactly one response, without repairing, retrying or using partial JSON."""
     reason = getattr(response, 'finish_reason', None)
-    if (reason in _TRUNCATED_FINISH_REASONS
-            or (tactical and response.completion_tokens >= token_limit and reason not in _COMPLETE_FINISH_REASONS)):
+    if truncation_source(reason, response.completion_tokens, token_limit=token_limit, tactical=tactical):
         raise DecisionParseError('truncated')
-    if tactical and reason in _INCOMPLETE_FINISH_REASONS:
+    # A parseable text block before a tool call or refusal isn't a final decision.
+    if reason in _INCOMPLETE_FINISH_REASONS:
         raise DecisionParseError('provider_output_incomplete')
     return parse_decision(response.content, context_id, tactical=tactical)

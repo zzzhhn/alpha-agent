@@ -18,7 +18,7 @@ import {
   isActivePaperRun, canWakePaperBot, type PaperAccountSummary, type PaperBotConfig, type PaperBotRun, type PaperBotRunList, type PaperBotPerformance,
 } from "@/lib/api/paper-bot";
 import PaperBotConfigDrawer from "./PaperBotConfigDrawer";
-import { PaperBotState, PaperBotPagination, PaperBotRunDrawer, PaperBotOrderDrawer, PaperBotExecutionSummary, PaperBotDecisionSummary, botZonedTime, botZoneLabel, botOutcomeLabel, botStageLabel, botTriggerLabel, botModelLabel, botReason, humanizeBotText } from "./PaperBotUi";
+import { PaperBotState, PaperBotPagination, PaperBotRunDrawer, PaperBotOrderDrawer, PaperBotExecutionSummary, PaperBotDecisionSummary, botZonedTime, botZoneLabel, botOutcomeLabel, botStageLabel, botTriggerLabel, botModelLabel, botReason, botRunSummary } from "./PaperBotUi";
 import { PaperBotReadiness, PaperBotPerformanceSummary, PaperBotPerformanceDrawer, PaperBotScheduleDrawer, PaperBotScheduleNotice } from "./PaperBotEvidence";
 import PaperPositionsWithSource from "./PaperPositionsWithSource";
 import PaperCurvePane from "./PaperCurvePane";
@@ -233,7 +233,7 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
             <PaperBotState loading={latest.loading} error={latest.error} onRetry={refresh} />
           ) : current ? <div className="space-y-2.5 px-5 py-3">
             <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 font-tm-mono text-xs"><span className="font-tm-serif text-2xl font-semibold leading-tight text-tm-fg">{botOutcomeLabel(locale,current)}{active ? ` · ${botStageLabel(locale,current)}` : ""}</span><span className="text-tm-muted">{botTriggerLabel(locale,current.trigger)}</span></div>
-            {current.summary && <p className="max-w-[74ch] whitespace-pre-wrap break-words text-base leading-7 text-tm-fg-2 [text-wrap:pretty]">{humanizeBotText(current.summary, locale)}</p>}
+            {(current.summary || current.status === "failed") && <p className="max-w-[74ch] whitespace-pre-wrap break-words text-base leading-7 text-tm-fg-2 [text-wrap:pretty]">{botRunSummary(current, locale)}</p>}
             <div className="border-t border-tm-rule pt-3"><PaperBotExecutionSummary run={current} /></div>
             <PaperBotDecisionSummary run={current} timeZone={timeZone} compact />
             {active && current.summary ? <p className="text-xs leading-5 text-tm-muted">{t(locale,"sim.bot.running_hint")}</p> : null}
@@ -285,7 +285,7 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
               <TmTableCell className="whitespace-nowrap">{botZonedTime(run.created_at,locale,timeZone)}</TmTableCell>
               <TmTableCell className="whitespace-nowrap">{botOutcomeLabel(locale,run)}</TmTableCell>
               <TmTableCell>{botTriggerLabel(locale,run.trigger)}</TmTableCell>
-              <TmTableCell className="max-w-sm truncate">{run.summary ? humanizeBotText(run.summary,locale) : "—"}</TmTableCell>
+              <TmTableCell className="max-w-sm truncate">{botRunSummary(run, locale)}</TmTableCell>
               <TmTableCell><TmButton variant="ghost" size="xs" aria-label={`${t(locale,"sim.bot.details")} ${botZonedTime(run.created_at,locale,timeZone)}`} onClick={()=>void inspectRun(run)}>{t(locale,"sim.bot.details")}</TmButton></TmTableCell>
             </TmTableRow>)}</TmTableBody>
           </TmTable></TmTableFrame>

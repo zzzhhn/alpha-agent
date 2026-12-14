@@ -3,7 +3,7 @@ import base64
 import json
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
@@ -60,9 +60,13 @@ async def test_sql_owner_api_byok_worker_and_scheduler(monkeypatch):
     monkeypatch.setattr(bot_valuation, 'refresh_marks', AsyncMock(return_value={'valuation_quality': 'cash_only', 'portfolio_value': 10000}))
     # This adapter test is independent of the wall clock. Live market behaviour
     # is covered separately; the provider below never leaves the local process.
-    open_market = market_session(datetime(2026, 11, 6, 15, tzinfo=UTC))
-    monkeypatch.setattr(bot_runner, 'market_session', lambda: open_market)
-    monkeypatch.setattr(bot_policy, 'market_session', lambda _now=None: open_market)
+    def open_market(now=None):
+        instant = now or datetime.now(UTC)
+        return {**market_session(instant), 'is_open': True,
+                'close_at': (instant + timedelta(hours=1)).isoformat()}
+
+    for module in (bot_runner, bot_policy, bot_store):
+        monkeypatch.setattr(module, 'market_session', open_market)
     app = FastAPI()
     app.include_router(paper.router)
     app.include_router(paper_bot.router)

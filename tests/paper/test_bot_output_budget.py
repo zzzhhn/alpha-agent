@@ -1,12 +1,18 @@
+import base64
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
+import asyncpg
+import httpx
 import pytest
 
+from alpha_agent.auth.crypto_box import encrypt
 from alpha_agent.llm.base import LLMResponse, llm_retries_disabled
-from alpha_agent.paper import bot_runner, bot_store
+from alpha_agent.paper import bot_runner, bot_store, bot_valuation
 from alpha_agent.paper.bot_models import BotConfig, DecisionParseError, parse_model_decision
 from alpha_agent.paper.bot_prompt import build_decision_messages, decision_output_token_limit
 
@@ -14,6 +20,117 @@ from alpha_agent.paper.bot_prompt import build_decision_messages, decision_outpu
 TACTICAL = {'tactical': {'strategy': 'tactical5'}}
 PACKET = {'context_id': 'frozen-run', 'decision': 'no_trade', 'summary': '候选证据不足，保持现金。',
           'no_trade_reason': 'keep_cash'}
+
+
+@pytest.mark.parametrize(('provider', 'model', 'base', 'tactical', 'direct'), [
+    ('kimi', '', None, False, True),
+    ('kimi', 'kimi-for-coding', 'https://api.kimi.com/coding/v1/', True, True),
+    ('openai', 'kimi-for-coding', 'https://api.kimi.com/coding/v1', True, True),
+    ('kimi', 'kimi-for-coding', 'https://api.kimi.ai/coding/v1', False, True),
+    ('kimi', 'k3.1-pro', None, True, False),
+    ('kimi', 'kimi-for-coding', 'https://api.kimi.com.example/coding/v1', True, False),
+    ('kimi', 'kimi-for-coding', 'https://proxy.example/v1', True, False),
+])
+async def test_kimi_paper_decision_reserves_output_only_for_supported_routes(
+        monkeypatch, provider, model, base, tactical, direct):
+    sent = []
+
+    async def post(client, request, **kwargs):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, request=request, json={
+            'model': sent[-1]['model'], 'stop_reason': 'end_turn',
+            'content': [{'type': 'text', 'text': json.dumps(PACKET)}],
+            'usage': {'input_tokens': 100, 'output_tokens': 53},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', post)
+    config = BotConfig(provider=provider, model=model)
+    client = bot_runner._build_byok_client(provider, 'not-a-real-key', base, model)
+    try:
+        answer = await bot_runner.request_model_decision(client, config, TACTICAL if tactical else {}, llm_calls=0)
+        decision = parse_model_decision(answer, 'frozen-run', token_limit=8192 if tactical else 4096, tactical=tactical)
+        assert decision.no_trade_reason == 'keep_cash' and not decision.actions
+        assert len(sent) == 1
+        assert sent[0]['model'] == (model or 'kimi-for-coding')
+        assert sent[0]['max_tokens'] == (8192 if tactical else 4096)
+        assert sent[0].get('thinking') == ({'type': 'disabled'} if direct else None)
+        await client.chat([], max_tokens=4096)
+        assert 'thinking' not in sent[1]  # The shared BYOK path must not inherit bot policy.
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize(('strategy', 'source', 'limit'), [
+    ('standard', 'user', 4096), ('tactical5', 'account', 8192),
+])
+async def test_kimi_worker_blank_then_next_slot_recovers(applied_db, monkeypatch, strategy, source, limit):
+    """Real worker, encrypted test BYOK and Postgres. Only the external calls are stubbed."""
+    master = base64.b64encode(os.urandom(32))
+    monkeypatch.setenv('BYOK_MASTER_KEY', master.decode())
+    ciphertext, nonce = encrypt('test-only', master)
+    monkeypatch.setattr(bot_runner, 'market_session', lambda: {'is_open': True})
+    monkeypatch.setattr(bot_valuation, 'refresh_marks', AsyncMock(return_value={'valuation_quality': 'cash_only'}))
+    calls = []
+
+    async def send(_client, request, **kwargs):
+        payload = json.loads(request.content)
+        assert payload['thinking'] == {'type': 'disabled'}
+        assert request.headers['x-api-key'] == 'test-only'
+        calls.append(payload['max_tokens'])
+        content = ([{'type': 'thinking', 'thinking': 'never-persist'}] if blank else
+                   [{'type': 'text', 'text': json.dumps(PACKET | {'context_id': str(run_id)})}])
+        return httpx.Response(200, request=request, json={
+            'content': content, 'stop_reason': 'max_tokens' if blank else 'end_turn',
+            'usage': {'input_tokens': 100, 'output_tokens': limit if blank else 64},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', send)
+    async with asyncpg.create_pool(applied_db, min_size=1, max_size=1) as db:
+        user = await db.fetchval("INSERT INTO users(email) VALUES ('paper@local.invalid') RETURNING id")
+        account = await db.fetchval("INSERT INTO sim_account(user_id,kind,strategy) VALUES($1,'bot',$2) RETURNING id",
+                                    user, strategy)
+        await db.execute("INSERT INTO sim_bot_config(account_id) VALUES ($1)", account)
+        if source == 'account':
+            await db.execute("INSERT INTO sim_bot_credential(account_id,provider,ciphertext,nonce,last4) "
+                             "VALUES($1,'kimi',$2,$3,'only')", account, ciphertext, nonce)
+        else:
+            await db.execute("INSERT INTO user_byok(user_id,provider,ciphertext,nonce,last4,model) "
+                             "VALUES($1,'kimi',$2,$3,'only','kimi-for-coding')", user, ciphertext, nonce)
+        config = BotConfig(model='kimi-for-coding', credential_source=source).model_dump_json()
+        for trigger, blank in [('open_after', True), ('close_before', False)]:
+            run_id = uuid4()
+            context = {'context_id': str(run_id), 'created_at': datetime.now(UTC).isoformat(),
+                       'market': {'session_date': '2026-12-14'}, 'account': {'reset_count': 0},
+                       'holding_research': {}, 'instruments': []}
+            if strategy == 'tactical5':
+                context['tactical'] = {
+                    'strategy': strategy, 'cycle_length': 5, 'screen_count': 0, 'top50_complete': False,
+                    'detailed_alternatives': [], 'configured_round_trip_fee_bps': 20,
+                    'configured_round_trip_slippage_bps': 10, 'historical_net_5_session_edge': {},
+                    'historical_edge_status': 'insufficient',
+                }
+            await db.execute("""
+                INSERT INTO sim_bot_run(id,account_id,trigger,trading_session,stage,expires_at,
+                                        config_version,config_snapshot,context)
+                VALUES($1,$2,$3,'2026-12-14','deciding',now()+interval '12 min',1,$4::jsonb,$5::jsonb)
+                """, run_id, account, trigger, config, json.dumps(context))
+            step = await bot_runner.step(db, run_id)
+            if not blank:
+                assert step['stage'] == 'valuing'
+                step = await bot_runner.step(db, run_id)
+            assert step['status'] == ('failed' if blank else 'no_trade')
+            row = await db.fetchrow('SELECT * FROM sim_bot_run WHERE id=$1', run_id)
+            run = bot_store.public_run(row)
+            assert run['error'] == ('output_truncated' if blank else None)
+            assert run['llm_calls'] == 1 and run['completion_tokens'] == (limit if blank else 64)
+            output = run['result']['diagnostics']['model_output']
+            assert output['parse_status'] == ('truncated' if blank else 'valid')
+            assert output['finish_reason'] == ('max_tokens' if blank else 'end_turn')
+            assert 'never-persist' not in str(row)
+            assert not (await bot_runner.step(db, run_id))['processed']
+            assert not llm_retries_disabled.get()
+        assert calls == [limit, limit]
+        assert await db.fetchval('SELECT count(*) FROM sim_order WHERE account_id=$1', account) == 0
 
 
 @pytest.mark.parametrize(('tactical', 'provider', 'model', 'base', 'expected_effort'), [
@@ -78,6 +195,13 @@ def test_tactical_explanations_have_small_schema_bounds(patch, kind):
     with pytest.raises(DecisionParseError) as error:
         parse_model_decision(response, 'frozen-run', token_limit=8192, tactical=True)
     assert error.value.kind == kind
+
+
+@pytest.mark.parametrize('reason', ['tool_use', 'pause_turn', 'content_filter', 'refusal'])
+def test_standard_bot_rejects_a_parseable_but_unfinished_response(reason):
+    response = LLMResponse(json.dumps(PACKET), 'm', 100, 100, reason)
+    with pytest.raises(DecisionParseError, match='provider_output_incomplete'):
+        parse_model_decision(response, 'frozen-run', token_limit=4096)
 
 
 def test_complete_tactical_json_after_old_limit_accepts_short_explanations():
