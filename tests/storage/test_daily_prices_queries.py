@@ -1,8 +1,10 @@
 # tests/storage/test_daily_prices_queries.py
+from datetime import UTC, date, datetime
+
 import pytest
 
 from alpha_agent.storage.postgres import close_pool, get_pool
-from alpha_agent.storage.queries import upsert_daily_close
+from alpha_agent.storage.queries import record_observed_moves, upsert_daily_close
 
 
 @pytest.fixture
@@ -10,6 +12,22 @@ async def pool(applied_db):
     p = await get_pool(applied_db)
     yield p
     await close_pool()
+
+
+@pytest.mark.asyncio
+async def test_revisions_cannot_rewrite_a_frozen_move_or_create_a_signal(pool):
+    from alpha_agent.paper.bot_edge import historical_edges
+
+    session = date(2026, 11, 27)
+    await upsert_daily_close(pool, "ABC", str(session), 106)
+    assert await record_observed_moves(pool, session, {"ABC": 1.06, "NONE": 1.03}) == 1
+    observed = await pool.fetchval("SELECT first_yf_observed_at FROM daily_prices WHERE ticker='ABC'")
+    await upsert_daily_close(pool, "ABC", str(session), 52)
+    assert await record_observed_moves(pool, session, {"ABC": 0.52}) == 0
+    row = await pool.fetchrow("SELECT * FROM daily_prices WHERE ticker='ABC'")
+    assert row["close"] == 52 and row["first_yf_observed_at"] == observed and row["first_yf_factor"] == 1.06
+    result = await historical_edges(pool, ['ABC'], datetime(2026, 12, 10, 23, tzinfo=UTC), 30)
+    assert result['ABC']['n'] == 0
 
 
 @pytest.mark.asyncio

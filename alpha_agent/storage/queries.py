@@ -473,6 +473,21 @@ async def load_all_earnings_finnhub(pool: asyncpg.Pool) -> dict[str, dict]:
 # ── daily_prices (V011): one close per ticker per calendar day ───────────────
 
 
+async def record_observed_moves(pool: asyncpg.Pool, session: Date, factors: dict[str, float]) -> int:
+    """One bounded batch after the normal price upserts. First observation wins."""
+    if not factors:
+        return 0
+    return await pool.fetchval(
+        """WITH captured AS (
+            UPDATE daily_prices p SET first_yf_factor=m.factor, first_yf_observed_at=statement_timestamp()
+            FROM unnest($2::text[], $3::float8[]) m(ticker, factor)
+            WHERE p.ticker=m.ticker AND p.date=$1 AND p.first_yf_observed_at IS NULL
+              AND p.first_yf_factor IS NULL AND m.factor>0 AND m.factor<'Infinity'::float8
+            RETURNING p.ticker
+        ) SELECT count(*)::int FROM captured""", session, list(factors), list(factors.values()),
+    )
+
+
 async def upsert_daily_close(
     pool: asyncpg.Pool, ticker: str, date: str, close: float | None
 ) -> None:

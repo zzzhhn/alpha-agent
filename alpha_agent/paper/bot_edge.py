@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from math import isfinite, sqrt
+from math import isfinite, prod, sqrt
 from statistics import fmean, stdev
+
+from asyncpg import UndefinedColumnError
 
 from alpha_agent.data.security_identity import valid_research_symbol
 from alpha_agent.market_session import (
@@ -23,8 +25,8 @@ POSITIVE_TIERS = {'BUY', 'OW'}
 
 # Select the signal's canonical run before looking at ratings or the ticker.
 # The first publication freezes the price; later corrections cannot rewrite it.
-# `daily_prices` is deliberately not used: it has no availability timestamp and
-# old adjusted rows can be overwritten. Exact-date immutable payloads can be sparse.
+# Never use the mutable daily_prices.close. Only a complete path of timestamped,
+# same-vintage one-session factors may substitute for a missing endpoint.
 _HISTORY_SQL = '''
     WITH sessions AS (
         SELECT * FROM unnest($2::date[], $3::timestamptz[], $4::timestamptz[])
@@ -61,6 +63,26 @@ _HISTORY_SQL = '''
         AND s.user_visible_payload_json->>'price_date'=to_char(p.session, 'YYYY-MM-DD')
         AND jsonb_typeof(s.user_visible_payload_json->'latest_price')='number'
 '''
+
+
+_OBSERVED_MOVES_SQL = '''
+    UNION ALL
+    SELECT d.session, p.ticker, NULL::text, 'yf_observed_move', NULL::text,
+        NULL::float8, p.first_yf_factor
+    FROM daily_prices p JOIN sessions d ON d.session=p.date
+    WHERE p.ticker=ANY($1::text[]) AND p.first_yf_observed_at >= d.closed_at + interval '1 hour'
+        AND p.first_yf_observed_at<d.next_close AND p.first_yf_observed_at<=$5
+        AND p.first_yf_factor>0 AND p.first_yf_factor<'Infinity'::float8
+'''
+
+
+def _observed_return(moves, window):
+    # The entry close itself is not an earned return.
+    path = [moves.get(day) for day in window[1:]]
+    if any(x is None or x <= 0 or not isfinite(x) for x in path):
+        return None
+    bps = (prod(path) - 1) * 10_000
+    return bps if isfinite(bps) else None
 
 
 def _usable_return(panel, sessions):
@@ -123,15 +145,19 @@ async def historical_edges(pool, tickers, as_of: datetime, round_trip_bps: float
     sessions = xnys_sessions(last_closed - timedelta(days=LOOKBACK_DAYS), last_closed)
     query_symbols = list(dict.fromkeys([*symbols, BENCHMARK]))
     closes = [xnys_close(day) for day in sessions]
-    rows = await pool.fetch(
-        _HISTORY_SQL, query_symbols, sessions, closes,
-        [*closes[1:], xnys_close(next_xnys_session(last_closed))], as_of, timeout=5,
-    )
-    ratings, prices = defaultdict(dict), defaultdict(dict)
+    args = (query_symbols, sessions, closes, [*closes[1:], xnys_close(next_xnys_session(last_closed))], as_of)
+    try:
+        rows = await pool.fetch(_HISTORY_SQL + _OBSERVED_MOVES_SQL, *args, timeout=5)
+    except UndefinedColumnError:  # Mixed-version rollout before V073.
+        rows = await pool.fetch(_HISTORY_SQL, *args, timeout=5)
+    ratings, prices, moves = defaultdict(dict), defaultdict(dict), defaultdict(dict)
     for row in rows:
         ticker, session = row['ticker'], row['session']
         if row['tier'] in POSITIVE_TIERS:
             ratings[ticker][session] = row['tier']
+        if row.get('price_source') == 'yf_observed_move':
+            moves[ticker][session] = row['daily_change_pct']
+            continue
         close = row['close']
         if close is not None and isfinite(close) and close > 0:
             change = row['daily_change_pct']
@@ -140,8 +166,16 @@ async def historical_edges(pool, tickers, as_of: datetime, round_trip_bps: float
                 change if change is not None and isfinite(change) else None,
             )
 
+    def window_return(ticker, window):
+        panel = prices[ticker]
+        if window[0] in panel and window[-1] in panel:
+            # Do not override a present but inconsistent pair with a nicer path.
+            return _usable_return(panel, window), 'incompatible'
+        return _observed_return(moves[ticker], window), 'missing'
+
     def estimate(ticker):
         net, excess = [], []
+        gaps = defaultdict(int)
         last_exit = -1
         for index, signal in enumerate(sessions[:-(HOLD_SESSIONS + 1)]):
             entry_index, exit_index = index + 1, index + 1 + HOLD_SESSIONS
@@ -152,14 +186,17 @@ async def historical_edges(pool, tickers, as_of: datetime, round_trip_bps: float
             # overlapping signal available for the historical sample.
             last_exit = exit_index
             window = sessions[entry_index:exit_index + 1]
-            gross = _usable_return(prices[ticker], window)
+            gross, basis = window_return(ticker, window)
             if gross is None:
+                gaps[basis] += 1
                 continue
+            if basis == 'missing':
+                gaps['observed_paths'] += 1
             realized_net = gross - round_trip_bps
-            benchmark = _usable_return(prices[BENCHMARK], window)
+            benchmark, _ = window_return(BENCHMARK, window)
             net.append(realized_net)
             if benchmark is not None:
                 excess.append(realized_net - benchmark)
-        return _summarize(net, excess)
+        return _summarize(net, excess) | dict(gaps)
 
     return {ticker: estimate(ticker) for ticker in symbols}

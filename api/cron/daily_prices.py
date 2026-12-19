@@ -16,14 +16,15 @@ from __future__ import annotations
 import json
 import math
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from alpha_agent.signals.yf_helpers import get_ticker
 from alpha_agent.storage.postgres import get_pool
-from alpha_agent.storage.queries import upsert_daily_close
+from alpha_agent.storage.queries import record_observed_moves, upsert_daily_close
 from alpha_agent.data.research_refresh import price_universe
-from alpha_agent.market_session import latest_completed_xnys_session
+from alpha_agent.market_session import latest_completed_xnys_session, xnys_close
+from alpha_agent.scheduling.ticks import PRICE_SETTLE_MINUTES
 
 
 async def handler(
@@ -35,6 +36,11 @@ async def handler(
     pool = await get_pool(os.environ["DATABASE_URL"])
     tickers = await price_universe(pool)
     expected_date = latest_completed_xnys_session(started_at)
+    close_at = xnys_close(expected_date)
+    capture = (period == "5d" and expected_date == started_at.date()
+               and started_at >= close_at + timedelta(minutes=PRICE_SETTLE_MINUTES))
+    prior = latest_completed_xnys_session(close_at - timedelta(seconds=1)) if capture else None
+    factors: dict[str, float] = {}
     start = offset if offset is not None else 0
     end = (start + limit) if limit else len(tickers)
     n = 0
@@ -50,13 +56,14 @@ async def handler(
     skipped: list[str] = []
     for tk in tickers[start:end]:
         try:
-            df = get_ticker(tk).history(period=period)
+            df = get_ticker(tk).history(period=period, auto_adjust=True)
             if df is None or df.empty:
                 skipped.append(tk)
                 continue
             # Upsert every row in the window: for "5d" this idempotently
             # refreshes recent closes; for a backfill period it loads history.
             wrote = 0
+            pair = {}
             for ts, row in df.iterrows():
                 close = row.get("Close")
                 if close is None or not math.isfinite(float(close)) or float(close) <= 0:
@@ -66,8 +73,13 @@ async def handler(
                 if ts.date() > expected_date:
                     continue
                 await upsert_daily_close(pool, tk, ts.date().isoformat(), float(close))
+                if capture and ts.date() in (expected_date, prior):
+                    pair[ts.date()] = float(close)
                 n += 1
                 wrote += 1
+            if prior in pair and expected_date in pair:
+                # Both legs of this move are from the SAME adjusted-price vintage.
+                factors[tk] = pair[expected_date] / pair[prior]
             if wrote == 0:
                 skipped.append(tk)  # non-empty frame but every Close was null
         except Exception as exc:  # noqa: BLE001
@@ -77,6 +89,13 @@ async def handler(
             error_count += 1
             if len(errors) < 10:
                 errors.append(f"{tk}: {type(exc).__name__}: {exc}")
+    observed_moves = 0
+    observation_error = None
+    if factors:
+        try:
+            observed_moves = await record_observed_moves(pool, expected_date, factors)
+        except Exception as exc:  # Optional research evidence must not stop publication.
+            observation_error = type(exc).__name__
     # Materialize consistency outcomes now that today's closes (and thus
     # yesterday's realized next-day returns) are in — keeps the durable
     # consistency_outcomes history current so daily_signals_slow/fast can be
@@ -96,6 +115,8 @@ async def handler(
     )
     fresh_tickers = {r["ticker"] for r in fresh_rows}
     freshness = {
+        "observed_moves": observed_moves,
+        "move_observation_error": observation_error,
         "expected_market_date": expected_date.isoformat(),
         "requested_count": len(tickers[start:end]),
         "fresh_count": len(fresh_tickers),
