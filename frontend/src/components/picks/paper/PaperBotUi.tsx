@@ -24,7 +24,21 @@ export function botRunLabel(locale: Locale, status: PaperBotRunStatus) {
 }
 
 export function botOutcomeLabel(locale: Locale, run: PaperBotRun) {
-  if (run.status === "partial") return t(locale, "sim.bot.outcome.partial");
+  const outcome = run.outcome;
+  if (outcome && outcome !== "unclassified" && outcome !== "queued" && outcome !== "running" &&
+      outcome !== "skipped" && outcome !== "stopped") {
+    const key = `sim.bot.disposition.${outcome}` as const;
+    return t(locale, key) ?? botRunLabel(locale, run.status);
+  }
+  if (run.status === "partial" || (run.status === "completed" &&
+      ["orders_settled", "execution_partial"].includes(String(run.result?.outcome_reason)))) {
+    const orders = run.order_summary;
+    if (!orders) return botRunLabel(locale, run.status);
+    if (!orders.filled && orders.pending) return t(locale, "sim.bot.disposition.pending");
+    if (!orders.filled && orders.total) return t(locale, "sim.bot.disposition.unfilled");
+    if (!orders.filled) return botRunLabel(locale, run.status);
+    if (run.status === "partial" || orders.filled < orders.total) return t(locale, "sim.bot.outcome.partial");
+  }
   if (run.status === "completed") {
     switch (run.result?.outcome_reason) {
       case "orders_settled": return t(locale, "sim.bot.outcome.orders_settled");
@@ -94,6 +108,7 @@ export function botZonedTime(value: string | null | undefined, locale: Locale, z
 }
 
 const reasonKeys: Record<string, TranslationKey> = {
+  review_incomplete:"sim.bot.reason.review_incomplete",
   market_closed:"sim.bot.reason.market_closed", near_close:"sim.bot.reason.near_close",
   credential_missing:"sim.bot.reason.credential_missing", storage_headroom_low:"sim.bot.reason.storage_headroom_low",
   account_inactive:"sim.bot.reason.account_inactive", daily_limit:"sim.bot.reason.daily_limit",
@@ -157,6 +172,7 @@ export function PaperBotDecisionSummary({ run, timeZone: explicitZone, actionLim
   const timeZone = explicitZone ?? preferredZone;
   const result = run.result;
   const decision = botRecord(result?.decision);
+  const cash = result?.cash_review;
   const context = botRecord(result?.context) ?? botRecord(botRecord(run)?.context);
   const sources = [result, decision, context];
   const evidenceIds = [...new Set([
@@ -184,6 +200,14 @@ export function PaperBotDecisionSummary({ run, timeZone: explicitZone, actionLim
     {(!compact || (typeof reason === "string" && reason)) && <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.conclusion")}</h3><div>{!compact && <p>{botOutcomeLabel(locale, run)}</p>}<p className="text-xs leading-6 text-tm-fg-2">{modelDecisionFailed(run) ? botRunSummary(run, locale) : botReason(locale, typeof reason === "string" ? reason : null)}</p></div></section>}
     <section><h3 className={headingClass}>{t(locale, "sim.bot.summary.actions")}</h3><div className="min-w-0">{recordedBotActions(run).length ? <PaperBotActions run={run} limit={actionLimit} showHeading={false} timeZone={timeZone} /> : <p className="text-xs text-tm-muted">{active ? "—" : t(locale, "sim.bot.no_order_evidence")}</p>}</div></section>
     {(!compact || !run.summary) && <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.reason")}</h3><p className="whitespace-pre-wrap break-words">{run.summary ? humanizeBotText(run.summary, locale) : t(locale, active ? "sim.bot.running_hint" : "sim.bot.no_result")}</p></section>}
+    {cash && <section>
+      <h3 className={headingClass}>{locale === "zh" ? "现金取舍" : "Cash trade-off"}</h3>
+      <div className="flex flex-wrap items-baseline gap-x-3 text-xs leading-6 text-tm-fg-2">
+        <span>{locale === "zh" ? "当时可用" : "Available then"} <b className="font-tm-mono">${cash.available_usd.toLocaleString("en-US")}{cash.available_pct == null ? "" : ` (${cash.available_pct.toFixed(1)}%)`}</b></span>
+        <span>{locale === "zh" ? `空位 ${cash.free_slots} · 往返成本 ${cash.round_trip_bps} bps` : `${cash.free_slots} free slots · ${cash.round_trip_bps} bps round trip`}</span>
+        <span>{locale === "zh" ? "相对 SPY，若涨 / 跌 1%，现金约" : "Cash vs SPY if +1% / −1%:"} <span className="font-tm-mono">−${Math.abs(cash.cash_vs_spy_up_1pct_usd).toFixed(2)} / +${cash.cash_vs_spy_down_1pct_usd.toFixed(2)}</span></span>
+      </div>
+    </section>}
     <section className="space-y-1"><h3 className={headingClass}>{t(locale, "sim.bot.summary.evidence")}</h3>{compact && !hasReferences ? (
       <p className="text-xs text-tm-muted">{active ? "—" : t(locale, "sim.bot.summary.no_references")}</p>
     ) : <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs text-tm-muted">
@@ -208,6 +232,7 @@ export function PaperBotOutcome({ run }: { readonly run: PaperBotRun }) {
 }
 
 function runReason(run: PaperBotRun, fallback: unknown) {
+  if (run.outcome === "review_incomplete") return "review_incomplete";
   // Old rows may describe an earlier successful research pass in diagnostics.
   return run.status === "failed" && run.error === "LLMEmptyResponseError" ? "model_empty_response" : fallback;
 }
@@ -221,6 +246,7 @@ function modelDecisionFailed(run: PaperBotRun) {
 
 /** Localize the failure at read time. The original summary remains in the disclosure. */
 export function botRunSummary(run: PaperBotRun, locale: Locale) {
+  if (run.outcome === "review_incomplete") return t(locale,"sim.bot.reason.review_incomplete");
   const fallback = run.summary ? humanizeBotText(run.summary, locale) : "—";
   if (run.status !== "failed" || run.order_summary?.total || recordedBotActions(run).length) return fallback;
   const reason = runReason(run, run.result?.outcome_reason);
@@ -375,6 +401,10 @@ function TickerReviewResult({ review, locale }: { readonly review: PaperBotTicke
       <span>{edge.status === "insufficient" ? t(locale, "sim.bot.ticker_review.edge_insufficient") : <>{t(locale, "sim.bot.ticker_review.edge")} <span className="font-tm-mono">{net ?? "—"}</span></>}</span>
       {low !== null && high !== null ? <span>{t(locale, "sim.bot.ticker_review.range")} <span className="font-tm-mono">[{low}, {high}]</span></span> : null}
       <span>{t(locale, "sim.bot.ticker_review.samples").replace("{n}", String(edge.n))}</span>
+      {edge.status === "insufficient" && <span>{locale === "zh" ? "至少需要 10 个不重叠窗口" : "Need 10 non-overlapping windows"}</span>}
+      {!!edge.missing && <span>{locale === "zh" ? `缺价 ${edge.missing} 期` : `${edge.missing} missing prices`}</span>}
+      {!!edge.incompatible && <span>{locale === "zh" ? `口径不一致 ${edge.incompatible} 期` : `${edge.incompatible} incompatible windows`}</span>}
+      {!!edge.observed_paths && <span>{locale === "zh" ? `含逐日留存 ${edge.observed_paths} 期` : `${edge.observed_paths} observed paths`}</span>}
     </p> : null}
     {comparison ? <p className="[overflow-wrap:anywhere] text-xs text-tm-muted">
       {t(locale, comparison.status === "insufficient" ? "sim.bot.ticker_review.comparison_insufficient" : "sim.bot.ticker_review.comparison").replace("{ticker}", comparison.candidate)}
