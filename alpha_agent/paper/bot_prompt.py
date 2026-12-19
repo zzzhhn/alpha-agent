@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from math import isfinite
 
 from alpha_agent.llm.base import Message
 from alpha_agent.llm.model_profiles import model_profile
@@ -9,8 +10,8 @@ from alpha_agent.paper.bot_models import BotConfig, BotDecision, TacticalBotDeci
 
 # Bump on every SYSTEM change; each run records it in diagnostics so prompt
 # versions are never mixed when bot outcomes are evaluated.
-PROMPT_VERSION = 'bot-system-v3-20261203-holding-review'
-TACTICAL_PROMPT_VERSION = 'bot-system-v5-tactical5-evidence-review'
+PROMPT_VERSION = 'bot-system-v4-20261219-cash-review'
+TACTICAL_PROMPT_VERSION = 'bot-system-v6-tactical5-cash-review'
 STANDARD_OUTPUT_TOKENS = 4096
 TACTICAL_OUTPUT_TOKENS = 8192
 
@@ -54,6 +55,11 @@ NAV for the trades you propose. If the net benefit cannot be estimated from the
 supplied data, write 未知 rather than implying it covers costs. Quote weights and
 cash only from this context's quotes; if any quote is not fresh, say the
 portfolio value is approximate and do not give precise percentages.
+CASH: compare unreserved cash with the best eligible, quoted alternative, even
+when already invested. Briefly state the blocker or what would change your view.
+cash_review is a sensitivity, NOT a forecast: cash misses a rise and cushions
+a fall. SPY is a price-only yardstick, not permission to buy. No deployment target.
+If evidence, room or quotes are missing, say so. Never force a trade for coverage.
 Market closed means no_trade. If created_at precedes market.open_at, say 尚未开盘,
 not 已收盘. Distinguish premarket, postmarket and holiday using the supplied times.
 Give a short Chinese summary of evidence, uncertainty,
@@ -61,8 +67,8 @@ and intended change, not hidden chain-of-thought. No claims of guaranteed profit
 '''
 
 SYSTEM = _SYSTEM_POLICY + '''\
-OUTPUT DISCIPLINE: the entire response has a fixed 4096-token budget. Aim for at
-most 1800 Chinese characters total; finish the JSON object within that budget.
+OUTPUT DISCIPLINE: finish a single compact JSON object first. Do not narrate
+reasoning. Aim for at most 1200 Chinese characters of visible output.
 Keep summary within 220 Chinese characters and each action reason within 60.
 Do not repeat the input portfolio, timestamps, policy or every unchanged holding.
 For no_trade use actions=[] and a concise comparison of the strongest alternative.
@@ -108,6 +114,8 @@ entry with ticker, decision, evidence_ids and a short Chinese reason. Omit
 hold_evidence_ids. Use hold for an unchanged reviewed position, exit for an
 intended exit, or defer if unreliable or inadequate; use renew only at review_due. Use
 the ticker's own frozen holding_research IDs, never ones from another ticker.
+Do not put position: or order: references in holding_decisions; these are
+action context only and never constitute research.
 For review_due, renew unchanged only if current positive BUY/OW evidence or a
 positive supplemental factor with independent bullish corroboration applies AND
 genuinely new after-entry/after-last-review evidence supports the thesis. Cite a
@@ -131,8 +139,8 @@ portfolio, timestamps or policy. Never omit required action evidence to save spa
 '''
 
 
-def decision_output_token_limit(*, tactical: bool) -> int:
-    return TACTICAL_OUTPUT_TOKENS if tactical else STANDARD_OUTPUT_TOKENS
+def decision_output_token_limit(*, tactical: bool, kimi_reasoning: bool = False) -> int:
+    return TACTICAL_OUTPUT_TOKENS if tactical or kimi_reasoning else STANDARD_OUTPUT_TOKENS
 
 
 def decision_reasoning_effort(config: BotConfig, api_base: str | None, *, tactical: bool) -> str | None:
@@ -145,10 +153,39 @@ def decision_reasoning_effort(config: BotConfig, api_base: str | None, *, tactic
     return 'low' if profile and config.model == profile.model and 'low' in profile.reasoning_efforts else None
 
 
+def cash_review(config: BotConfig, context: dict) -> dict | None:
+    """Use only the worker's frozen spendable balance, not a display valuation."""
+    book = context.get('account') or {}
+    available, cash = book.get('available_cash'), book.get('cash')
+    if not all(isinstance(x, (float, int)) and isfinite(x) for x in (available, cash)) or not 0 <= available <= cash:
+        return None
+    positions = book.get('positions') or []
+    occupied = {p['ticker'] for p in positions}
+    occupied.update(o['ticker'] for o in context.get('open_orders', []) if o['side'] == 'buy')
+    quotes = context.get('quotes') or {}
+    nav = cash
+    for p in positions:
+        quote = quotes.get(p['ticker']) or {}
+        price = quote.get('price')
+        if (quote.get('quality') != 'fresh' or not isinstance(price, (int, float))
+                or not isfinite(price) or price <= 0):
+            nav = None
+            break
+        nav += price * p['qty']
+    return {
+        'available_usd': round(available, 2),
+        'available_pct': round(available / nav * 100, 2) if nav and nav > 0 else None,
+        'free_slots': max(0, config.max_positions - len(occupied)),
+        'round_trip_bps': 2 * (config.fee_bps + config.slippage_bps),
+        'cash_vs_spy_up_1pct_usd': -round(available * 0.01, 2),
+        'cash_vs_spy_down_1pct_usd': round(available * 0.01, 2),
+    }
+
+
 def build_decision_messages(config: BotConfig, context: dict, *, llm_calls: int) -> list[Message]:
     """Render the existing decision contract without DB, credentials or execution."""
     def dump(value):
-        return json.dumps(value, ensure_ascii=False, default=str, allow_nan=False)
+        return json.dumps(value, ensure_ascii=False, default=str, allow_nan=False, separators=(',', ':'))
 
     tactical = bool(context.get('tactical'))
     schema = TacticalBotDecision if tactical else BotDecision
@@ -156,8 +193,18 @@ def build_decision_messages(config: BotConfig, context: dict, *, llm_calls: int)
     if tactical:
         strategy['horizon_sessions'] = 5
     system = _SYSTEM_POLICY + TACTICAL_SYSTEM if tactical else SYSTEM
+    # Do not alter the frozen packet consumed by the execution and audit paths.
+    packet = dict(context)
+    if (review := cash_review(config, context)) is not None:
+        packet['cash_review'] = review
+    if 'evidence_map' in packet:
+        packet.pop('evidence_ids', None)
+    if 'account' in packet:
+        # Historical display snapshots are not a source of executable prices.
+        packet['account'] = {k: v for k, v in context['account'].items()
+                             if k not in ('last_valid_valuation', 'reference_valuation', 'account_id')}
     return [
         Message('system', system.format(schema=dump(schema.model_json_schema()))),
-        Message('user', dump({'strategy': strategy, 'context': context,
+        Message('user', dump({'strategy': strategy, 'context': packet,
                               'remaining_research_rounds': max(0, 2-llm_calls)})),
     ]

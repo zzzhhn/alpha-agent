@@ -97,6 +97,22 @@ def test_day_four_no_turnover_and_day_five_valid_review_without_new_evidence_pro
     assert reviews['AAPL']['exit_action_id'] == exit_action.action_id
 
 
+def test_hold_may_also_cite_its_own_position_but_needs_real_research_and_cannot_renew():
+    for citations, confirmed in [
+        (['position:AAPL', 'rating:1'], True), (['position:AAPL'], False),
+        (['position:MSFT', 'rating:1'], False), (['position:AAPL', 'foreign:5'], False),
+    ]:
+        packet = context([rated()], session=27)
+        decision, reviews, renewals = review_tactical(packet, response('hold', citations))
+        assert (reviews['AAPL']['status'] == 'reviewed_hold') == confirmed
+        assert not renewals and not decision.actions
+    packet['evidence_map']['position:AAPL']['ticker'] = 'MSFT'
+    response_with_position = response('hold', ['position:AAPL', 'rating:1'])
+    assert review_tactical(packet, response_with_position)[1]['AAPL']['status'] != 'reviewed_hold'
+    decision, reviews, renewals = review_tactical(context([rated()]), response_with_position)
+    assert not decision.actions and not renewals and reviews['AAPL']['cycle_status'] == 'deferred'
+
+
 def test_renewal_requires_explicit_confirmation_new_evidence_and_same_symbol():
     stale = news(published=22)
     decision, reviews, renewal = review_tactical(context([rated(), stale]), response('renew', ['rating:1', stale['id']]))

@@ -46,7 +46,7 @@ class KimiClient(LLMClient):
         # Other models may reject the request or silently change model families.
         official = base_url.rstrip('/') in _KIMI_CODE_BASES
         self.supports_direct_answer = official and model == 'kimi-for-coding'
-        self._supports_low_effort = official and model == 'k3.1-pro'
+        self.supports_low_effort = official and model == 'k3.1-pro'
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers={
@@ -98,7 +98,7 @@ class KimiClient(LLMClient):
             if direct_answer and self.supports_direct_answer:
                 # Keep the fixed output allowance available for the response body.
                 payload["thinking"] = {"type": "disabled"}
-            elif low_effort and self._supports_low_effort:
+            elif low_effort and self.supports_low_effort:
                 # K3.1 Pro requires thinking. Messages effort is a hint, not a token cap.
                 payload["output_config"] = {"effort": "low"}
 
@@ -124,6 +124,7 @@ class KimiClient(LLMClient):
                     prompt_tokens=usage.get("input_tokens") or 0,
                     completion_tokens=usage.get("output_tokens") or 0,
                     finish_reason=stop_reason,
+                    output_token_limit=budget,
                 )
             receipt = LLMEmptyAttempt(finish_reason=stop_reason, prompt_tokens=usage.get("input_tokens"),
                                       completion_tokens=usage.get("output_tokens"), token_limit=budget)

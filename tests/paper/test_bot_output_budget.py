@@ -53,11 +53,12 @@ async def test_kimi_paper_decision_reserves_output_only_for_supported_routes(
     client = bot_runner._build_byok_client(provider, 'not-a-real-key', base, model)
     try:
         answer = await bot_runner.request_model_decision(client, config, TACTICAL if tactical else {}, llm_calls=0)
-        decision = parse_model_decision(answer, 'frozen-run', token_limit=8192 if tactical else 4096, tactical=tactical)
+        limit = 8192 if tactical or policy == 'low' else 4096
+        decision = parse_model_decision(answer, 'frozen-run', token_limit=limit, tactical=tactical)
         assert decision.no_trade_reason == 'keep_cash' and not decision.actions
         assert len(sent) == 1
         assert sent[0]['model'] == (model or 'kimi-for-coding')
-        assert sent[0]['max_tokens'] == (8192 if tactical else 4096)
+        assert sent[0]['max_tokens'] == answer.output_token_limit == limit
         assert sent[0].get('thinking') == ({'type': 'disabled'} if policy == 'direct' else None)
         assert sent[0].get('output_config') == ({'effort': 'low'} if policy == 'low' else None)
         assert 'reasoning_effort' not in sent[0]
@@ -70,7 +71,7 @@ async def test_kimi_paper_decision_reserves_output_only_for_supported_routes(
 @pytest.mark.parametrize(('strategy', 'source', 'limit', 'provider', 'model'), [
     ('standard', 'user', 4096, 'kimi', 'kimi-for-coding'),
     ('tactical5', 'account', 8192, 'kimi', 'kimi-for-coding'),
-    ('standard', 'user', 4096, 'openai', 'k3.1-pro'),
+    ('standard', 'user', 8192, 'openai', 'k3.1-pro'),
 ])
 async def test_kimi_worker_blank_then_next_slot_recovers(
         applied_db, monkeypatch, strategy, source, limit, provider, model):
@@ -197,7 +198,8 @@ def test_tactical_opening_and_review_prompt_distinguishes_cash_and_historical_ed
                         'candidate_reasons', 'positive value never compels a trade'):
         assert instruction in tactical[0].content
         assert instruction not in standard[0].content
-    assert '4096-token budget' in standard[0].content and '4096-token budget' not in tactical[0].content
+    assert 'single compact JSON' in standard[0].content
+    assert '4096-token budget' not in standard[0].content
 
 
 @pytest.mark.parametrize(('patch', 'kind'), [
@@ -218,6 +220,12 @@ def test_standard_bot_rejects_a_parseable_but_unfinished_response(reason):
     response = LLMResponse(json.dumps(PACKET), 'm', 100, 100, reason)
     with pytest.raises(DecisionParseError, match='provider_output_incomplete'):
         parse_model_decision(response, 'frozen-run', token_limit=4096)
+
+
+def test_standard_bot_rejects_inferred_truncation_even_when_json_parses():
+    response = LLMResponse(json.dumps(PACKET), 'k3.1-pro', 100, 8192, None)
+    with pytest.raises(DecisionParseError, match='truncated'):
+        parse_model_decision(response, 'frozen-run', token_limit=8192)
 
 
 def test_complete_tactical_json_after_old_limit_accepts_short_explanations():

@@ -20,7 +20,7 @@ from alpha_agent.paper.bot_models import (
 from alpha_agent.paper.bot_policy import MODEL_TIMEOUT_SECONDS, model_budget
 from alpha_agent.paper.bot_prompt import (
     PROMPT_VERSION, SYSTEM as SYSTEM, TACTICAL_PROMPT_VERSION, build_decision_messages,
-    decision_output_token_limit, decision_reasoning_effort,
+    cash_review, decision_output_token_limit, decision_reasoning_effort,
 )
 from alpha_agent.paper.bot_tactical import fault_reviews, persist_tactical_result, review_tactical
 from alpha_agent.paper.market_clock import market_session
@@ -37,13 +37,14 @@ async def request_model_decision(client, config, context, *, llm_calls):
     options = {}
     if kimi and client.supports_direct_answer:
         options['direct_answer'] = True
-    elif kimi and not tactical:
-        # Leave room for the decision JSON in the smaller standard budget.
+    elif kimi and client.supports_low_effort and not tactical:
+        # K3.1 shares one allowance between thinking and the visible decision.
         options['low_effort'] = True
+    limit = decision_output_token_limit(tactical=tactical, kimi_reasoning=bool(options.get('low_effort')))
     try:
         return await asyncio.wait_for(client.chat(
             build_decision_messages(config, context, llm_calls=llm_calls),
-            temperature=0.3, max_tokens=decision_output_token_limit(tactical=tactical), **options),
+            temperature=0.3, max_tokens=limit, **options),
             timeout=MODEL_TIMEOUT_SECONDS)
     finally:
         if retry_flag is not None:
@@ -145,7 +146,22 @@ async def step(pool, run_id=None):
             context = await build_context(pool, run)
             if len(store.dump(context).encode()) > 64000:
                 raise ValueError('研究上下文超过大小预算')
-            await pool.execute("UPDATE sim_bot_run SET context=$3::jsonb WHERE id=$1 AND lease_token=$2 AND status='running'", run['id'], run['lease_token'], store.dump(context))
+            # A later correction to the benchmark must not become an input to
+            # yesterday's fixed shadow size. Freeze with the first context only,
+            # outside the model packet and without a second database round trip.
+            await pool.execute(
+                """UPDATE sim_bot_run SET context=$3::jsonb,
+                   diagnostics=diagnostics || jsonb_build_object('shadow_start', (
+                       SELECT jsonb_build_object('day',e.as_of_date,'spy',e.benchmark_close,
+                           'bt',e.benchmark_close_at,'nav',e.portfolio_value,'cash',e.cash,
+                           'seen',statement_timestamp())
+                       FROM sim_equity_daily e
+                       WHERE e.account_id=sim_bot_run.account_id
+                         AND e.cohort_id=($3::jsonb#>>'{account,reset_count}')::integer
+                         AND e.as_of_date<sim_bot_run.trading_session
+                       ORDER BY e.as_of_date DESC LIMIT 1))
+                   WHERE id=$1 AND lease_token=$2 AND status='running'""",
+                run['id'], run['lease_token'], store.dump(context))
             await store.diagnose(pool, run, {'prompt_version': TACTICAL_PROMPT_VERSION if context.get('tactical') else PROMPT_VERSION,
                                            'context_bytes': len(store.dump(context).encode()),
                                            'quote_coverage': context['quote_coverage'],
@@ -187,6 +203,7 @@ async def step(pool, run_id=None):
                     await store.finish(pool, run, 'failed', summary='模型未在本轮预算内完成；没有因超时而自动下单。', error='model_timeout',
                                        result=with_fault_reviews(context, 'model_timeout'))
                     return await current_state(pool, run)
+                token_limit = getattr(response, 'output_token_limit', None) or token_limit
                 if response.content is None or not response.content.strip():
                     # Generic adapters coerce unreported totals to zero. The
                     # typed provider receipt above distinguishes explicit zero.
@@ -250,6 +267,8 @@ async def step(pool, run_id=None):
                     result = {'decision': decision.model_dump(), 'actions': [], 'holding_reviews': reviews,
                               'outcome_reason': 'targets_proposed' if decision.decision == 'rebalance' else
                               decision.no_trade_reason or ('evidence_insufficient' if decision.decision == 'research' else 'strategy_no_op')}
+                    if (review := cash_review(config, context)) is not None:
+                        result['cash_review'] = review
                     if tactical:
                         result['tactical'] = {key: context['tactical'][key] for key in (
                             'strategy', 'cycle_length', 'screen_count', 'top50_complete', 'detailed_alternatives',
