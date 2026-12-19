@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -57,7 +58,11 @@ async def config_with_readiness(pool, user_id, account_id):
         'SELECT session_date,slot,planned_at,observed_at,status,reason,run_id '
         'FROM sim_bot_schedule_slot WHERE account_id=$1 ORDER BY session_date DESC,planned_at DESC LIMIT 10', account_id)
     scheduled_runs = await pool.fetch(
-        'SELECT id,trigger,trading_session,created_at,status,finished_at FROM sim_bot_run '
+        "SELECT id,trigger,trading_session,created_at,status,finished_at, "
+        "CASE WHEN status='failed' AND result->>'outcome_reason' IN "
+        "('model_empty_response','model_timeout','output_truncated','invalid_output') THEN result->>'outcome_reason' "
+        "WHEN status='failed' AND error='LLMEmptyResponseError' THEN 'model_empty_response' END AS failure "
+        "FROM sim_bot_run "
         "WHERE account_id=$1 AND slot_key IS NOT NULL AND trigger IN ('open_after','close_before') "
         'ORDER BY created_at DESC LIMIT 10', account_id)
     config['schedule_observations'] = schedule_observations(config, slots, now, scheduled_runs=scheduled_runs)
@@ -108,6 +113,15 @@ async def wake(account_id: int, user_id: int = Depends(require_user)):
 async def run_detail(account_id: int, run_id: uuid.UUID, user_id: int = Depends(require_user)):
     pool = await get_db_pool()
     return (await store.enrich_runs(pool, [await store.get_run(pool, user_id, account_id, run_id)]))[0]
+
+
+@router.get(BASE + '/bot/shadow')
+async def shadow(account_id: int, response: Response, window: Literal['recent', 'previous', 'forward'] = 'recent',
+                 user_id: int = Depends(require_user)):
+    from alpha_agent.paper.bot_shadow_store import read_shadow
+
+    response.headers['Cache-Control'] = 'private, no-store'
+    return await read_shadow(await get_db_pool(), user_id, account_id, window)
 
 
 @router.get(BASE + '/bot/performance')

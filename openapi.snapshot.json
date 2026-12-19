@@ -15055,6 +15055,77 @@
         ]
       }
     },
+    "/api/paper/accounts/{account_id}/bot/shadow": {
+      "get": {
+        "operationId": "shadow_api_paper_accounts__account_id__bot_shadow_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "recent",
+              "enum": [
+                "recent",
+                "previous",
+                "forward"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shadow",
+        "tags": [
+          "paper-bot"
+        ]
+      }
+    },
     "/api/paper/accounts/{account_id}/bot/turnover-attribution": {
       "get": {
         "operationId": "turnover_attribution_api_paper_accounts__account_id__bot_turnover_attribution_get",
