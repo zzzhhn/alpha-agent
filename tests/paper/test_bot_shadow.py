@@ -1,11 +1,13 @@
 """Accounting examples, never a claim about returns."""
 from datetime import UTC, date, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import asyncpg
 import pytest
 from fastapi import HTTPException
 
 from alpha_agent.market_session import xnys_close, xnys_sessions
+from alpha_agent.paper import bot_runner, bot_store
 from alpha_agent.paper.bot_shadow import compare_shadow
 from alpha_agent.paper.bot_shadow_store import read_shadow, shadow_days
 from alpha_agent.paper.intraday import SOURCE
@@ -124,3 +126,29 @@ async def test_shadow_reader_checks_owner_and_returns_empty_period_without_write
         out = await read_shadow(pool, owner, account, 'recent')
         assert out['reason'] == 'missing_close' and out['decisions'] == []
         assert not await pool.fetchval('SELECT EXISTS(SELECT 1 FROM sim_order WHERE account_id=$1)', account)
+
+
+async def test_queue_captures_only_prior_close_outside_model_context(applied_db, monkeypatch):
+    async with asyncpg.create_pool(applied_db, min_size=1, max_size=2) as pool:
+        owner = await pool.fetchval("INSERT INTO users(email) VALUES('freeze@example.test') RETURNING id")
+        account = await pool.fetchval("INSERT INTO sim_account(user_id,kind) VALUES($1,'bot') RETURNING id", owner)
+        await pool.execute("INSERT INTO sim_bot_config(account_id) VALUES($1)", account)
+        await pool.executemany(
+            """INSERT INTO sim_equity_daily(account_id,as_of_date,portfolio_value,cash,realized_pnl,
+                   unrealized_pnl,benchmark_close,benchmark_close_at)
+               VALUES ($1,$2,10000,10000,0,0,$3,$4)""",
+            [(account, day, 100+i, xnys_close(day)) for i, day in enumerate(DAYS[:2])],
+        )
+        key = await pool.fetchval(
+            """INSERT INTO sim_bot_run(id,account_id,trigger,trading_session,expires_at,config_version,config_snapshot)
+               VALUES(gen_random_uuid(),$1,'open_after',$2,now()+interval '10 minutes',1,'{}') RETURNING id""",
+            account, DAYS[1])
+        packet = {'account': {'reset_count': 0}, 'quote_coverage': {}, 'research_age_sessions': 0}
+        monkeypatch.setattr(bot_runner, 'market_session', lambda: {'is_open': True})
+        monkeypatch.setattr(bot_runner, 'build_context', AsyncMock(return_value=packet))
+        assert (await bot_runner.step(pool, key))['stage'] == 'deciding'
+        await pool.execute("UPDATE sim_equity_daily SET benchmark_close=123 WHERE account_id=$1", account)
+        row = await pool.fetchrow("SELECT context,diagnostics,llm_calls FROM sim_bot_run WHERE id=$1", key)
+        anchor = bot_store.unpack(row['diagnostics'])['shadow_start']
+        assert anchor['day'] == str(DAYS[0]) and anchor['spy'] == 100 and anchor['seen']
+        assert bot_store.unpack(row['context']) == packet and row['llm_calls'] == 0
