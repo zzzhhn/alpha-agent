@@ -161,7 +161,7 @@ def truncation_source(finish_reason: str | None, completion_tokens: int | None, 
                       tactical: bool = False) -> Literal['provider', 'token_limit_inferred'] | None:
     if finish_reason in _TRUNCATED_FINISH_REASONS:
         return 'provider'
-    if (tactical and completion_tokens is not None and completion_tokens >= token_limit
+    if (completion_tokens is not None and completion_tokens >= token_limit
             and finish_reason not in _COMPLETE_FINISH_REASONS):
         return 'token_limit_inferred'
     return None

@@ -29,7 +29,7 @@ _UA = "claude-cli/1.0.0 (external, cli)"
 _ANTHROPIC_VERSION = "2023-06-01"
 _MIN_OUTPUT_BUDGET = 4096
 _RETRY_OUTPUT_BUDGET = 8192
-_DIRECT_ANSWER_BASES = {'https://api.kimi.com/coding/v1', 'https://api.kimi.ai/coding/v1'}
+_KIMI_CODE_BASES = {'https://api.kimi.com/coding/v1', 'https://api.kimi.ai/coding/v1'}
 
 
 class KimiClient(LLMClient):
@@ -44,9 +44,9 @@ class KimiClient(LLMClient):
         self._model = model
         # Only this alias supports non-thinking on the same underlying model.
         # Other models may reject the request or silently change model families.
-        self.supports_direct_answer = (
-            model == 'kimi-for-coding' and base_url.rstrip('/') in _DIRECT_ANSWER_BASES
-        )
+        official = base_url.rstrip('/') in _KIMI_CODE_BASES
+        self.supports_direct_answer = official and model == 'kimi-for-coding'
+        self.supports_low_effort = official and model == 'k3.1-pro'
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers={
@@ -72,6 +72,7 @@ class KimiClient(LLMClient):
         max_tokens: int = 4096,
         *,
         direct_answer: bool = False,
+        low_effort: bool = False,
     ) -> LLMResponse:
         system_prompts = [m.content for m in messages if m.role == "system"]
         convo = [
@@ -97,6 +98,9 @@ class KimiClient(LLMClient):
             if direct_answer and self.supports_direct_answer:
                 # Keep the fixed output allowance available for the response body.
                 payload["thinking"] = {"type": "disabled"}
+            elif low_effort and self.supports_low_effort:
+                # K3.1 Pro requires thinking. Messages effort is a hint, not a token cap.
+                payload["output_config"] = {"effort": "low"}
 
             response = await self._client.post("/messages", json=payload)
             response.raise_for_status()
@@ -120,6 +124,7 @@ class KimiClient(LLMClient):
                     prompt_tokens=usage.get("input_tokens") or 0,
                     completion_tokens=usage.get("output_tokens") or 0,
                     finish_reason=stop_reason,
+                    output_token_limit=budget,
                 )
             receipt = LLMEmptyAttempt(finish_reason=stop_reason, prompt_tokens=usage.get("input_tokens"),
                                       completion_tokens=usage.get("output_tokens"), token_limit=budget)

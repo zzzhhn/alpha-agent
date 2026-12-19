@@ -14,13 +14,18 @@ from alpha_agent.api.byok import fetch_user_llm_credential, _PROVIDER_DEFAULTS
 from alpha_agent.auth.crypto_box import CryptoError, encrypt
 from alpha_agent.paper.accounts import resolve_account
 from alpha_agent.paper.bot_models import BotConfig
+from alpha_agent.paper.bot_outcomes import run_outcome
 from alpha_agent.paper.market_clock import market_session, target_slot_times
 
 ACTIVE = ('queued', 'running')
 PUBLIC_RUN_COLUMNS = 'id,account_id,trigger,trading_session,status,stage,created_at,started_at,finished_at,expires_at,config_version,result,summary,error,provider,model,prompt_tokens,completion_tokens,llm_calls,diagnostics'
 # Old no-trade runs had no explicit per-symbol receipts. Project only the ticker
 # sets from their frozen input, never the account, strategy, quotes or full prompt.
-PUBLIC_RUN_COLUMNS += """,CASE WHEN result->'decision'->>'decision'='no_trade'
+PUBLIC_RUN_COLUMNS += """,CASE WHEN jsonb_typeof(context#>'{account,positions}')='array'
+    THEN jsonb_array_length(context#>'{account,positions}') END AS occupied,
+    CASE WHEN jsonb_typeof(context->'open_orders')='array'
+    THEN jsonb_array_length(context->'open_orders') END AS pending,
+    CASE WHEN result->'decision'->>'decision'='no_trade'
     AND NOT (result ? 'holding_reviews') AND NOT (context ? 'holding_research')
     THEN jsonb_build_object('held',jsonb_path_query_array(context,'$.account.positions[*].ticker'),
         'ranked',jsonb_path_query_array(context,'$.recommendations[*].ticker'),
@@ -79,6 +84,9 @@ async def enrich_runs(pool, rows):
             'paid_fees': (sum(o['transaction_cost'] for o in filled)
                           if all(o['transaction_cost'] is not None for o in filled) else None),
         }
+        row['outcome'] = run_outcome(row)
+        row.pop('occupied', None)
+        row.pop('pending', None)
         result = row.get('result')
         if not result:
             continue

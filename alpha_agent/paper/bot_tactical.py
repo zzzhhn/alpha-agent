@@ -190,6 +190,14 @@ def review_tactical(context, decision):
         choice = choices.get(ticker)
         offered = {e['id'] for e in item['evidence']}
         cited = set(choice.evidence_ids) if choice else set()
+        # A secondary position reference is harmless for a routine hold, but
+        # is never research. Do not turn a previously deferred expiry into a
+        # sale/renewal by relaxing its stricter evidence contract.
+        position_ref = f'position:{ticker}'
+        position = context.get('evidence_map', {}).get(position_ref) or {}
+        if (choice and choice.decision == 'hold' and item['cycle_status'] not in ('review_due', 'deferred')
+                and position.get('kind') == 'position' and position.get('ticker') == ticker):
+            cited.discard(position_ref)
         confirmed = bool(cited and cited <= offered)
         current_evidence = [e['id'] for e in item['evidence'] if e['id'] in cited]
         base_evidence = any(e['id'] in cited and e['source'] in {'snapshot', 'holding_factor'}

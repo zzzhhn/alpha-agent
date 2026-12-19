@@ -94,10 +94,22 @@ export function PaperBotPerformanceDrawer({ data, open, onClose }: { readonly da
 
 export function PaperBotScheduleNotice({ config }: { readonly config: PaperBotConfig }) {
   const {locale}=useLocale();
-  const issues=(config.schedule_observations ?? []).filter(row=>["missed","failed","blocked","partial"].includes(row.status));
+  const settled = (config.schedule_observations ?? []).filter(row =>
+    ["completed","no_trade","failed","skipped","stopped","partial","blocked","missed"].includes(row.status));
+  const issues=settled.filter(row=>["missed","failed","blocked","partial"].includes(row.status));
+  const failures = settled.filter(row=>row.status === "failed");
+  const truncated = failures.filter(row=>row.reason === "output_truncated").length;
+  const streak = settled.findIndex(row=>row.status !== "failed");
+  const consecutive = streak === -1 ? failures.length : streak;
   const today=issues.filter(row=>row.session_date === config.market.session_date);
   const previous=issues.filter(row=>row.session_date < config.market.session_date).sort((a,b)=>b.session_date.localeCompare(a.session_date))[0];
   return <div className="space-y-1" role="status">
+    {failures.length > 0 && <p className={consecutive >= 2 ? "text-tm-neg" : "text-tm-warn"}>
+      {locale === "zh" ? `最近 ${settled.length} 个已结束时段 · 运行失败 ${failures.length} 次` :
+        `Last ${settled.length} closed slots · ${failures.length} failed runs`}
+      {truncated > 0 && (locale === "zh" ? `，其中输出截断 ${truncated} 次` : `, ${truncated} truncated`)}
+      {consecutive >= 2 && (locale === "zh" ? ` · 已连续失败 ${consecutive} 次` : ` · ${consecutive} consecutive failures`)}
+    </p>}
     {today.map(row=><p key={row.slot} className="text-tm-warn">{row.session_date} · {botTriggerLabel(locale,row.slot)} · {t(locale,row.status === "missed" ? "sim.bot.schedule.missed" : row.status === "blocked" ? "sim.bot.schedule.blocked" : row.status === "partial" ? "sim.bot.status.partial" : "sim.bot.status.failed")}</p>)}
     {previous ? <p className="text-tm-muted">{t(locale,"sim.bot.schedule.historical_issue")} · {previous.session_date} · {botTriggerLabel(locale,previous.slot)} · {t(locale,previous.status === "missed" ? "sim.bot.schedule.missed" : previous.status === "blocked" ? "sim.bot.schedule.blocked" : previous.status === "partial" ? "sim.bot.status.partial" : "sim.bot.status.failed")}</p> : null}
   </div>;

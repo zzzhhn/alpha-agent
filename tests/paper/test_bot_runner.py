@@ -1,11 +1,10 @@
-"""Small pure checks plus one opt-in local SQL/API/LLM-adapter flow."""
+"""Small pure checks plus a disposable SQL/API/LLM-adapter flow."""
 import base64
 import json
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
-from urllib.parse import urlsplit
 
 import pytest
 from fastapi import FastAPI
@@ -31,8 +30,7 @@ def test_next_wake_obeys_dst_half_days_and_disabled():
     assert bot_store.next_wake(config, datetime(2026, 11, 27, 16, tzinfo=UTC)) == '2026-11-27T17:30:00+00:00'
 
 
-@pytest.mark.skipif(not os.environ.get('ALPHA_PAPER_BOT_TEST_DSN'), reason='explicit local test DB only')
-async def test_sql_owner_api_byok_worker_and_scheduler(monkeypatch):
+async def test_sql_owner_api_byok_worker_and_scheduler(monkeypatch, applied_db):
     import asyncpg
     from alpha_agent.api.routes import paper, paper_bot
     from alpha_agent.auth.crypto_box import encrypt
@@ -41,11 +39,7 @@ async def test_sql_owner_api_byok_worker_and_scheduler(monkeypatch):
     from alpha_agent.paper import bot_policy, bot_valuation
     from alpha_agent.paper.market_clock import market_session
 
-    dsn = os.environ['ALPHA_PAPER_BOT_TEST_DSN']
-    assert urlsplit(dsn).hostname in ('localhost', '127.0.0.1')
-    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=2)
-    # Idempotent additive nullable correction to this disposable test schema.
-    await pool.execute('ALTER TABLE sim_equity_daily ALTER COLUMN portfolio_value DROP NOT NULL; ALTER TABLE sim_equity_daily ALTER COLUMN unrealized_pnl DROP NOT NULL')
+    pool = await asyncpg.create_pool(applied_db, min_size=1, max_size=2)
     user = await pool.fetchval('INSERT INTO users(email) VALUES($1) RETURNING id', f'runner-{uuid.uuid4()}@example.test')
     other = await pool.fetchval('INSERT INTO users(email) VALUES($1) RETURNING id', f'other-{uuid.uuid4()}@example.test')
     master = base64.b64encode(os.urandom(32))
@@ -97,7 +91,9 @@ async def test_sql_owner_api_byok_worker_and_scheduler(monkeypatch):
             assert (await api.post(root + '/runs', json={})).json()['id'] == run_id
             async def chat(messages, **kwargs):
                 packet = json.loads(messages[1].content)
-                assert packet['context']['account']['account_id'] == bot_id
+                assert packet['context']['context_id'] == run_id
+                assert 'account_id' not in packet['context']['account']
+                assert packet['context']['cash_review']['available_usd'] == 10000
                 return LLMResponse(json.dumps({'context_id': run_id, 'decision': 'no_trade', 'no_trade_reason': 'evidence_insufficient', 'summary': '证据不足，保留现金。'}), 'selected-model', 100, 30)
             fake = type('Client', (), {})()
             fake.chat, fake.close = chat, AsyncMock()
@@ -106,6 +102,9 @@ async def test_sql_owner_api_byok_worker_and_scheduler(monkeypatch):
                 return fake
             monkeypatch.setattr(bot_runner, '_build_byok_client', client)
             assert (await bot_runner.step(pool, run_id))['stage'] == 'deciding'
+            assert await pool.fetchval(
+                "SELECT account_id=$2 AND (context#>>'{account,account_id}')::bigint=$2 "
+                "FROM sim_bot_run WHERE id=$1", uuid.UUID(run_id), bot_id)
             assert (await bot_runner.step(pool, run_id))['stage'] == 'valuing'
             assert (await bot_runner.step(pool, run_id))['status'] == 'no_trade'
             detail = (await api.get(root + '/runs/' + run_id)).json()

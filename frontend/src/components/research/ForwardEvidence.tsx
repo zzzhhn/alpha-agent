@@ -5,6 +5,7 @@ import { useLocale } from "@/components/layout/LocaleProvider";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
 import { type Attribution, TurnoverReview } from "./TurnoverReview";
+import { BotShadow, type Shadow } from "./BotShadow";
 import { TmInput, TmSelect } from "@/components/tm/TmField";
 import { TmTable, TmTableHead, TmTableBody, TmTableRow, TmTableHeaderCell, TmTableRowHeader, TmTableCell } from "@/components/tm/TmTable";
 import { TmButton, TmDisclosureButton } from "@/components/tm/TmButton";
@@ -71,10 +72,19 @@ export function BotResearch({id,userId}:{id:number;userId:string}){
   const {locale}=useLocale(),zh=locale==="zh",admin=useAdminAccess();
   const [symbol,setSymbol]=useState("NVDA");
   const [period, setPeriod] = useState<"5" | "10" | "recent" | "archive">("5");
+  const [window, setWindow] = useState<"recent" | "previous" | "forward">("recent");
   const historic = period === "archive";
   const query = historic ? "?start_date=2026-11-10&end_date=2026-11-23" :
     period === "recent" ? "" : "?sessions=" + period;
   return <>
+    <Fold paginated title={zh?"机器人影子组合 · 原仓、现金规则与 SPY":"Bot shadow portfolio · hold, cash rule & SPY"}>
+      <TmToggleGroup ariaLabel={zh?"影子对照区间":"Shadow window"} value={window} onChange={setWindow}
+        options={[{value:"recent",label:zh?"近 5 日":"Last 5 sessions"},{value:"previous",label:zh?"此前 5 日":"Prior 5 sessions"},
+          {value:"forward",label:zh?"首期前向 · 10 日":"First 10 forward sessions"}]} />
+      <Read<Shadow> userId={userId} path={`/api/paper/accounts/${id}/bot/shadow?window=${window}`}>
+        {data=><BotShadow key={window} data={data} zh={zh} />}
+      </Read>
+    </Fold>
     <Fold paginated title={zh?"换手归因：换股比原仓不动好吗？":"Turnover attribution: trade or hold?"}>
       <TmToggleGroup ariaLabel={zh ? "换手对照区间" : "Turnover window"} value={period} onChange={setPeriod}
         options={[

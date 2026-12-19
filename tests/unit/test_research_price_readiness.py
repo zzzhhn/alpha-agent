@@ -96,3 +96,33 @@ async def test_daily_prices_filters_nonfinite_and_unfinished_candles(monkeypatch
     assert result["rows_processed"] == 1
     assert result["fresh_count"] == 1
     upsert.assert_awaited_once_with(pool, "A", "2026-11-05", 100.0)
+
+
+@pytest.mark.parametrize("hour,period,expected", [(18, "5d", 0), (19, "5d", 1), (20, "3y", 0)])
+async def test_observe_only_settled_current_pair_after_half_day(monkeypatch, hour, period, expected):
+    import pandas as pd
+    from api.cron import daily_prices
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 27, hour, 1, tzinfo=tz)
+
+    pool = AsyncMock()
+    pool.fetch.return_value = []
+    capture = AsyncMock(return_value=1)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(daily_prices, "datetime", Frozen)
+    monkeypatch.setattr(daily_prices, "get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(daily_prices, "price_universe", AsyncMock(return_value=["A"]))
+    monkeypatch.setattr(daily_prices, "record_observed_moves", capture)
+    ticker = Mock()
+    ticker.history.return_value = pd.DataFrame({"Close": [100, 108, 210]},
+                                             index=pd.to_datetime(["2026-11-25", "2026-11-27", "2026-11-30"]))
+    monkeypatch.setattr(daily_prices, "get_ticker", lambda _: ticker)
+    monkeypatch.setattr("alpha_agent.backtest.consistency.materialize_outcomes", AsyncMock(return_value=0))
+    result = await daily_prices.handler(period=period)
+    assert result["observed_moves"] == capture.await_count == expected
+    ticker.history.assert_called_once_with(period=period, auto_adjust=True)
+    if expected:
+        assert capture.await_args.args[2] == {"A": 1.08}

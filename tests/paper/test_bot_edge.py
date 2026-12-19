@@ -59,7 +59,8 @@ async def test_open_session_never_contributes_an_exit_and_query_uses_publication
     assert closes[-1] == datetime(2026, 11, 25, 21, tzinfo=UTC)
     assert next_closes[-1] == datetime(2026, 11, 27, 18, tzinfo=UTC)
     assert query_as_of == as_of
-    assert 'daily_prices' not in sql
+    assert 'p.first_yf_observed_at<=$5' in sql and 'p.first_yf_factor' in sql
+    assert 'p.close' not in sql
     assert "r.run_type='daily_close' AND r.status='complete'" in sql
     assert 'r.created_at, r.finished_at, r.data_asof, r.input_data_cutoff' in sql
     assert '<d.next_close' in sql and '<=$5' in sql
@@ -75,6 +76,24 @@ async def test_missing_exact_mark_does_not_slide_window_or_select_overlapping_si
                   _mark('AAA', days[7], 112)])
     result = await historical_edges(pool, ['AAA'], datetime(2026, 12, 9, 22, tzinfo=UTC), 0)
     assert result['AAA']['n'] == 0
+    assert result['AAA']['missing'] == 1
+
+
+async def test_complete_observed_path_only_no_splice_or_replacement_of_bad_pairs():
+    days = xnys_sessions(date(2026, 11, 23), date(2026, 12, 3))
+    rows = [_signal(t, days[0]) for t in ['A', 'B', 'C']]
+    for ticker in ['A', 'B', 'C', 'SPY']:
+        for i in range(1, 7):
+            if ticker == 'B' and i == 3:
+                continue
+            rows.append(_mark(ticker, days[i], None, source='yf_observed_move',
+                              move=2 if i == 1 else (1.01 if ticker != 'SPY' else 1)))
+    rows += [_mark('C', days[1], 50), _mark('C', days[6], 100, mode='raw')]
+    result = await historical_edges(_pool(rows), ['A', 'B', 'C'], datetime(2026, 12, 3, 22, tzinfo=UTC), 30)
+    assert result['A']['n'] == result['A']['observed_paths'] == result['A']['benchmark_n'] == 1
+    assert result['A']['net_bps'] == round((1.01 ** 5 - 1) * 10_000 - 30, 2)
+    assert result['B']['n'] == 0 and result['B']['missing'] == 1
+    assert result['C']['n'] == 0 and result['C']['incompatible'] == 1
 
 
 async def test_inconsistent_price_vintage_and_non_long_tiers_do_not_produce_sample():

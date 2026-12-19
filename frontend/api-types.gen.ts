@@ -2441,6 +2441,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/paper/accounts/{account_id}/bot/shadow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shadow */
+        get: operations["shadow_api_paper_accounts__account_id__bot_shadow_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/paper/accounts/{account_id}/bot/turnover-attribution": {
         parameters: {
             query?: never;
@@ -11248,6 +11265,41 @@ export interface operations {
     position_notes_api_paper_accounts__account_id__bot_position_notes_get: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shadow_api_paper_accounts__account_id__bot_shadow_get: {
+        parameters: {
+            query?: {
+                window?: "recent" | "previous" | "forward";
+            };
             header?: {
                 authorization?: string | null;
             };

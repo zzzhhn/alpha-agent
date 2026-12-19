@@ -76,6 +76,14 @@ describe("paper bot clarity", () => {
     expect(botOutcomeLabel("zh", { ...run, result: null })).toBe("本轮结束");
   });
 
+  it("never infers a fill from a partial worker or proposal", () => {
+    expect(botOutcomeLabel("zh", { ...run, status: "partial", order_summary: undefined })).toBe("部分完成");
+    expect(botOutcomeLabel("zh", { ...run, status: "partial", outcome: "blocked" })).toBe("执行受限，未下单");
+    expect(botOutcomeLabel("zh", { ...run, status: "no_trade", outcome: "review_incomplete" })).toBe("持仓复核不全");
+    expect(botOutcomeLabel("en", { ...run, status: "failed", outcome: "model_failure" })).toBe("No complete model decision");
+    expect(botOutcomeLabel("zh", { ...run, order_summary: { ...run.order_summary!, filled: 0, failed: 1 } })).toBe("已下单，未成交");
+  });
+
   it.each([
     ["Asia/Shanghai", "北京时间", "Beijing", "23:05"],
     ["America/New_York", "纽约", "New York", "10:05"],
@@ -214,7 +222,7 @@ describe("paper bot clarity", () => {
 
   it("shows the unavailable no-model control in the summary without estimates", () => {
     const html = renderToStaticMarkup(<PaperBotPerformanceSummary data={performance} />);
-    expect(html).toContain(">无模型对照：暂无同条件账本</p>");
+    expect(html).toContain("同起点的原仓和现金规则对照");
     expect(html).not.toContain("NaN");
   });
 });

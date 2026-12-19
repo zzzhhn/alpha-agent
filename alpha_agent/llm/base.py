@@ -36,6 +36,8 @@ class LLMResponse:
     # None means the upstream did not report the breakdown, not zero usage.
     cached_prompt_tokens: int | None = None
     reasoning_tokens: int | None = None
+    # Actual ceiling sent on this request, not a provider usage counter.
+    output_token_limit: int | None = None
 
 
 class LLMClient(ABC):

@@ -101,6 +101,9 @@ export interface PaperBotTickerReview {
   readonly model_reason?: string | null;
   readonly edge?: {
     readonly n: number;
+    readonly missing?: number;
+    readonly incompatible?: number;
+    readonly observed_paths?: number;
     readonly net_bps: number | null;
     readonly low_bps: number | null;
     readonly high_bps: number | null;
@@ -115,6 +118,9 @@ export interface PaperBotTickerReview {
 
 export interface PaperBotRun {
   readonly id: string;
+  readonly outcome?: "model_failure" | "stage_failure" | "failed_after_fill" | "filled" | "partial_fill" |
+    "pending" | "blocked" | "unfilled" | "insufficient" | "review_incomplete" | "hold" | "cash" |
+    "unchanged" | "unclassified" | "queued" | "running" | "stopped" | "skipped";
   readonly account_id: number;
   readonly status: PaperBotRunStatus;
   readonly stage: string | null;
@@ -125,6 +131,10 @@ export interface PaperBotRun {
   readonly summary: string | null;
   readonly error: string | null;
   readonly result: (Readonly<Record<string, unknown>> & {
+    readonly cash_review?: {
+      readonly available_usd: number; readonly available_pct: number | null; readonly free_slots: number;
+      readonly round_trip_bps: number; readonly cash_vs_spy_up_1pct_usd: number; readonly cash_vs_spy_down_1pct_usd: number;
+    };
     readonly holding_reviews?: Readonly<Record<string, HoldingReview>>;
     readonly ticker_reviews?: readonly PaperBotTickerReview[];
   }) | null;
