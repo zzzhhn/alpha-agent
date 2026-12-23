@@ -2458,6 +2458,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/paper/accounts/{account_id}/bot/shadow/allocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Allocation
+         * @description Post-decision research only. Never wakes a bot or places an order.
+         */
+        get: operations["allocation_api_paper_accounts__account_id__bot_shadow_allocation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/paper/accounts/{account_id}/bot/turnover-attribution": {
         parameters: {
             query?: never;
@@ -2908,6 +2928,26 @@ export interface paths {
          *     the legacy two-tail comparison, including null on short reconstruction.
          */
         get: operations["picks_scoreboard_api_picks_scoreboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/picks/top50-study": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Top50 Study
+         * @description Public historical ranking contrasts, isolated from the live recommendations.
+         */
+        get: operations["top50_study_api_picks_top50_study_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5011,6 +5051,27 @@ export interface components {
             /** Unknown Count */
             unknown_count: number;
         };
+        /** ExpiryCheck */
+        ExpiryCheck: {
+            /** Exit Vs Keep Usd */
+            exit_vs_keep_usd: {
+                [key: string]: number | null;
+            };
+            /** Inherited */
+            inherited: boolean;
+            /**
+             * Resolution
+             * @enum {string}
+             */
+            resolution: "no_support" | "no_update" | "model_exit" | "unconfirmed" | "renewed" | "deferred" | "unfilled" | "awaiting_close";
+            /**
+             * Rule
+             * @enum {string}
+             */
+            rule: "exit" | "renew" | "defer";
+            /** Ticker */
+            ticker: string;
+        };
         /** ExplainAstRequest */
         ExplainAstRequest: {
             /** Expression */
@@ -6277,6 +6338,73 @@ export interface components {
             /** Source Account Id */
             source_account_id?: number | null;
         };
+        /** RankMetric */
+        RankMetric: {
+            /** Beat Cash */
+            beat_cash: number;
+            /** Beat Spy */
+            beat_spy: number;
+            /** Mean Loss Pp */
+            mean_loss_pp: number | null;
+            /** Mean Pct */
+            mean_pct: number | null;
+            /** Mean Win Pp */
+            mean_win_pp: number | null;
+            /** Median Pct */
+            median_pct: number | null;
+            /** Median Vs Spy Pp */
+            median_vs_spy_pp: number | null;
+            /** N */
+            n: number;
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "top50" | "next50" | "first" | "eight" | "ten" | "rest" | "spy" | "cash";
+            /** Vs Spy Pp */
+            vs_spy_pp: number | null;
+            /** Worst Pct */
+            worst_pct: number | null;
+        };
+        /** RankPeriod */
+        RankPeriod: {
+            /** Delay Gain Bps */
+            delay_gain_bps: number | null;
+            /** Delay Pairs */
+            delay_pairs: number;
+            /** Delay Wins */
+            delay_wins: number;
+            /** Forward */
+            forward: boolean;
+            /** Frequency */
+            frequency: number;
+            /** Leader Count */
+            leader_count: number;
+            /** Most Frequent */
+            most_frequent: string | null;
+            /** Scenarios */
+            scenarios: components["schemas"]["RankScenario"][];
+            /** Windows */
+            windows: components["schemas"]["RankWindow"][];
+        };
+        /** RankScenario */
+        RankScenario: {
+            /** Metrics */
+            metrics: components["schemas"]["RankMetric"][];
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "base" | "disjoint" | "delay" | "double_cost" | "omit_leader";
+            /** Ranked N */
+            ranked_n: number;
+            /** Ten Vs Rest Pp */
+            ten_vs_rest_pp: number | null;
+            /** Top Beat Next */
+            top_beat_next: number;
+            /** Top Vs Next Pp */
+            top_vs_next_pp: number | null;
+        };
         /** RankScoreMethod */
         RankScoreMethod: {
             /**
@@ -6304,6 +6432,49 @@ export interface components {
              * @default xs_pct_avg_rank_v1
              */
             version: string;
+        };
+        /** RankWindow */
+        RankWindow: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Disjoint */
+            disjoint: boolean;
+            /** Eight */
+            eight: number | null;
+            /**
+             * Entry
+             * Format: date
+             */
+            entry: string;
+            /**
+             * Exit
+             * Format: date
+             */
+            exit: string;
+            /** First */
+            first: number | null;
+            /** Leader */
+            leader: string | null;
+            /** Next50 */
+            next50: number | null;
+            /** Rest */
+            rest: number | null;
+            /** Spy */
+            spy: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scored" | "pending" | "no_price";
+            /** Ten */
+            ten: number | null;
+            /** Tied */
+            tied: boolean;
+            /** Top50 */
+            top50: number | null;
         };
         /** Recommendation */
         Recommendation: {
@@ -6612,6 +6783,192 @@ export interface components {
             /** Recommendations */
             recommendations: components["schemas"]["Recommendation"][];
         };
+        /** SeatComparison */
+        SeatComparison: {
+            /** Better */
+            better: number;
+            /** Cancelled */
+            cancelled: number;
+            /** Cash */
+            cash: components["schemas"]["SeatMetric"][];
+            /** Cash N */
+            cash_n: number;
+            /** Disagreements */
+            disagreements: number;
+            /** Disjoint Cash N */
+            disjoint_cash_n: number;
+            /** Disjoint Paired N */
+            disjoint_paired_n: number;
+            /** Opportunities */
+            opportunities: number;
+            /** Paired */
+            paired: components["schemas"]["SeatMetric"][];
+            /** Paired N */
+            paired_n: number;
+            /** Pending */
+            pending: number;
+            /** Worse */
+            worse: number;
+        };
+        /** SeatGroup */
+        SeatGroup: {
+            /** Horizons */
+            horizons: {
+                [key: string]: components["schemas"]["SeatComparison"];
+            };
+            /** Indices */
+            indices: number[];
+        };
+        /** SeatMetric */
+        SeatMetric: {
+            /**
+             * Arm
+             * @enum {string}
+             */
+            arm: "cash" | "first" | "spy" | "supported" | "empty_only" | "timing" | "model";
+            /** Mean Cost Usd */
+            mean_cost_usd: number | null;
+            /** Mean Turnover Pct */
+            mean_turnover_pct: number | null;
+            /** N */
+            n: number;
+            /** Net Pct */
+            net_pct: number | null;
+            /** Vs First Pp */
+            vs_first_pp: number | null;
+            /** Worst Drawdown Pct */
+            worst_drawdown_pct: number | null;
+        };
+        /** SeatObservation */
+        SeatObservation: {
+            /** Available Usd */
+            available_usd: number | null;
+            /** Budget Usd */
+            budget_usd: number | null;
+            /** Candidates */
+            candidates: number;
+            /** Chosen */
+            chosen: string | null;
+            /** Config Version */
+            config_version: number;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "opened" | "cash" | "hold" | "unchanged" | "sell_only" | "other" | "failed" | "incomplete" | "insufficient" | "unfilled" | "outside_menu" | "unavailable" | "running" | "awaiting_close";
+            /** Due */
+            due: {
+                [key: string]: string;
+            };
+            /** Empty */
+            empty: boolean;
+            /** Expiries */
+            expiries: components["schemas"]["ExpiryCheck"][];
+            /** First */
+            first: string | null;
+            /** Forward */
+            forward: boolean;
+            /** Free Slots */
+            free_slots: number | null;
+            /** Model */
+            model: string | null;
+            /** Prompt */
+            prompt: string | null;
+            /**
+             * Spy Source
+             * @enum {string}
+             */
+            spy_source: "unavailable" | "frozen" | "reconstructed";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "missing_input" | "outside_session" | "open_orders" | "full" | "missing_mark" | "no_budget" | "no_research" | "no_candidate" | "ready";
+            /** Supported */
+            supported: string | null;
+            /** Tickets */
+            tickets: components["schemas"]["SeatTicket"][];
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "open_after" | "close_before";
+        };
+        /** SeatResult */
+        SeatResult: {
+            /** Costs Usd */
+            costs_usd?: number | null;
+            /** Drawdown Pct */
+            drawdown_pct?: number | null;
+            /** Net Pct */
+            net_pct?: number | null;
+            /** Pnl Usd */
+            pnl_usd?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scored" | "pending" | "no_price" | "incompatible" | "cancelled";
+            /** Turnover Pct */
+            turnover_pct?: number | null;
+        };
+        /** SeatStudy */
+        SeatStudy: {
+            /**
+             * First Forward Session
+             * Format: date
+             * @default 2026-12-23
+             */
+            first_forward_session: string;
+            /** Groups */
+            groups: components["schemas"]["SeatGroup"][];
+            /**
+             * Last Close
+             * Format: date
+             */
+            last_close: string;
+            /** Observations */
+            observations: components["schemas"]["SeatObservation"][];
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * Through
+             * Format: date
+             */
+            through: string;
+            /**
+             * Version
+             * @default shadow_seat_v1
+             */
+            version: string;
+        };
+        /** SeatTicket */
+        SeatTicket: {
+            /** Lower Bps */
+            lower_bps: number | null;
+            /** Rank */
+            rank: number | null;
+            /** Reference */
+            reference: number;
+            /** Results */
+            results: {
+                [key: string]: components["schemas"]["SeatResult"];
+            };
+            /** Samples */
+            samples: number | null;
+            /** Shares */
+            shares: number;
+            /** Ticker */
+            ticker: string;
+        };
         /** SectorExposure */
         SectorExposure: {
             /** Long Pct */
@@ -6900,6 +7257,42 @@ export interface components {
             top: components["schemas"]["TickerRow"][];
             /** Universe Size */
             universe_size: number;
+        };
+        /** Top50Study */
+        Top50Study: {
+            /** Cuts */
+            cuts: number;
+            /** Fee Bps */
+            fee_bps: number;
+            /**
+             * Forward From
+             * Format: date
+             */
+            forward_from: string;
+            /** Incomplete */
+            incomplete: number;
+            /**
+             * Last Close
+             * Format: date
+             */
+            last_close: string;
+            /** No Publication */
+            no_publication: number;
+            /** Other Policy */
+            other_policy: number;
+            /** Periods */
+            periods: components["schemas"]["RankPeriod"][];
+            /** Policy */
+            policy: string;
+            /** Slippage Bps */
+            slippage_bps: number;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Version */
+            version: string;
         };
         /** UniverseFilter */
         UniverseFilter: {
@@ -11330,6 +11723,39 @@ export interface operations {
             };
         };
     };
+    allocation_api_paper_accounts__account_id__bot_shadow_allocation_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeatStudy"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     turnover_attribution_api_paper_accounts__account_id__bot_turnover_attribution_get: {
         parameters: {
             query?: {
@@ -12276,6 +12702,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    top50_study_api_picks_top50_study_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Top50Study"];
                 };
             };
         };

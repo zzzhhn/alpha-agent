@@ -16,6 +16,8 @@ import {
 import PicksTable from "./PicksTable";
 import { RECOMMENDATION_BOARD_SIZE } from "./paper-order-source";
 import PremarketReview from "./PremarketReview";
+import { Fold, Read } from "@/components/research/ForwardEvidence";
+import type { RankStudy } from "@/components/research/Top50Study";
 import { fetchPaperAccount } from "@/lib/api/paper";
 import RefreshButton from "./RefreshButton";
 import InvestmentEvidence from "./InvestmentEvidence";
@@ -62,6 +64,7 @@ import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader";
 import { picksEntryHref, picksStockHref } from "@/components/stock/stock-navigation";
 
 const BasketEdgeStrip = lazy(() => import("./BasketEdgeStrip").catch(reviewUnavailable));
+const Top50Study = lazy(() => import("@/components/research/Top50Study").catch(reviewUnavailable));
 
 type PicksData = PicksResponse;
 type PicksQuery = { search: string; mode: FactorMode; side: PicksSide };
@@ -566,6 +569,16 @@ function PicksBrowserView({
             strategic={resultQuery.mode === "long"} zh={locale === "zh"} />
         ) : null}
 
+        {factorMode === "short" && side === "long" && (
+          <Fold paginated title={locale === "zh" ? "Top 50 排名检验 · 5 日" : "Top 50 · 5-session test"}
+            meta={<span className="hidden sm:inline">{locale === "zh" ? "战术做多 · 对照 SPY 和第 51 至 100 名" : "Tactical long · SPY and ranks 51–100"}</span>}>
+            <Read<RankStudy> path="/api/picks/top50-study">{study =>
+              <Suspense fallback={<p role="status">{locale === "zh" ? "正在打开排名检验…" : "Opening ranking study…"}</p>}>
+                <Top50Study data={study} zh={locale === "zh"} />
+              </Suspense>}
+            </Read>
+          </Fold>
+        )}
           <TmDisclosureButton expanded={showResearch} aria-controls="picks-research" onClick={() => setShowResearch(v => !v)} label={locale === "zh" ? "日终推荐扣费后跑赢 SPY 了吗？" : "Did the daily list beat SPY after costs?"} meta={locale === "zh" ? "战术做多 · 假设模拟，非账户收益" : "Tactical long · hypothetical, not account P&L"} />
           {showResearch ? <div id="picks-research">
             <Suspense fallback={<p role="status" className="px-4 py-2 text-xs text-tm-muted">

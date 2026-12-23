@@ -2372,6 +2372,64 @@
         "title": "ExecutableScoreboardResponse",
         "type": "object"
       },
+      "ExpiryCheck": {
+        "properties": {
+          "exit_vs_keep_usd": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Exit Vs Keep Usd",
+            "type": "object"
+          },
+          "inherited": {
+            "title": "Inherited",
+            "type": "boolean"
+          },
+          "resolution": {
+            "enum": [
+              "no_support",
+              "no_update",
+              "model_exit",
+              "unconfirmed",
+              "renewed",
+              "deferred",
+              "unfilled",
+              "awaiting_close"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          },
+          "rule": {
+            "enum": [
+              "exit",
+              "renew",
+              "defer"
+            ],
+            "title": "Rule",
+            "type": "string"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker",
+          "inherited",
+          "rule",
+          "resolution",
+          "exit_vs_keep_usd"
+        ],
+        "title": "ExpiryCheck",
+        "type": "object"
+      },
       "ExplainAstRequest": {
         "properties": {
           "expression": {
@@ -5600,6 +5658,263 @@
         "title": "Preview",
         "type": "object"
       },
+      "RankMetric": {
+        "properties": {
+          "beat_cash": {
+            "title": "Beat Cash",
+            "type": "integer"
+          },
+          "beat_spy": {
+            "title": "Beat Spy",
+            "type": "integer"
+          },
+          "mean_loss_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Loss Pp"
+          },
+          "mean_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Pct"
+          },
+          "mean_win_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Win Pp"
+          },
+          "median_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Pct"
+          },
+          "median_vs_spy_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Vs Spy Pp"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "name": {
+            "enum": [
+              "top50",
+              "next50",
+              "first",
+              "eight",
+              "ten",
+              "rest",
+              "spy",
+              "cash"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "vs_spy_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs Spy Pp"
+          },
+          "worst_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Pct"
+          }
+        },
+        "required": [
+          "name",
+          "n",
+          "mean_pct",
+          "median_pct",
+          "worst_pct",
+          "vs_spy_pp",
+          "median_vs_spy_pp",
+          "mean_win_pp",
+          "mean_loss_pp",
+          "beat_spy",
+          "beat_cash"
+        ],
+        "title": "RankMetric",
+        "type": "object"
+      },
+      "RankPeriod": {
+        "properties": {
+          "delay_gain_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Gain Bps"
+          },
+          "delay_pairs": {
+            "title": "Delay Pairs",
+            "type": "integer"
+          },
+          "delay_wins": {
+            "title": "Delay Wins",
+            "type": "integer"
+          },
+          "forward": {
+            "title": "Forward",
+            "type": "boolean"
+          },
+          "frequency": {
+            "title": "Frequency",
+            "type": "integer"
+          },
+          "leader_count": {
+            "title": "Leader Count",
+            "type": "integer"
+          },
+          "most_frequent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Most Frequent"
+          },
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/RankScenario"
+            },
+            "title": "Scenarios",
+            "type": "array"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/RankWindow"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "forward",
+          "windows",
+          "leader_count",
+          "most_frequent",
+          "frequency",
+          "delay_pairs",
+          "delay_gain_bps",
+          "delay_wins",
+          "scenarios"
+        ],
+        "title": "RankPeriod",
+        "type": "object"
+      },
+      "RankScenario": {
+        "properties": {
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/RankMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "name": {
+            "enum": [
+              "base",
+              "disjoint",
+              "delay",
+              "double_cost",
+              "omit_leader"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "ranked_n": {
+            "title": "Ranked N",
+            "type": "integer"
+          },
+          "ten_vs_rest_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ten Vs Rest Pp"
+          },
+          "top_beat_next": {
+            "title": "Top Beat Next",
+            "type": "integer"
+          },
+          "top_vs_next_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Vs Next Pp"
+          }
+        },
+        "required": [
+          "name",
+          "metrics",
+          "ranked_n",
+          "top_vs_next_pp",
+          "top_beat_next",
+          "ten_vs_rest_pp"
+        ],
+        "title": "RankScenario",
+        "type": "object"
+      },
       "RankScoreMethod": {
         "properties": {
           "definition": {
@@ -5651,6 +5966,148 @@
           }
         },
         "title": "RankScoreMethod",
+        "type": "object"
+      },
+      "RankWindow": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "disjoint": {
+            "title": "Disjoint",
+            "type": "boolean"
+          },
+          "eight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eight"
+          },
+          "entry": {
+            "format": "date",
+            "title": "Entry",
+            "type": "string"
+          },
+          "exit": {
+            "format": "date",
+            "title": "Exit",
+            "type": "string"
+          },
+          "first": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First"
+          },
+          "leader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader"
+          },
+          "next50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next50"
+          },
+          "rest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rest"
+          },
+          "spy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy"
+          },
+          "status": {
+            "enum": [
+              "scored",
+              "pending",
+              "no_price"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "ten": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ten"
+          },
+          "tied": {
+            "title": "Tied",
+            "type": "boolean"
+          },
+          "top50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top50"
+          }
+        },
+        "required": [
+          "day",
+          "entry",
+          "exit",
+          "leader",
+          "disjoint",
+          "tied",
+          "status",
+          "top50",
+          "next50",
+          "first",
+          "eight",
+          "ten",
+          "rest",
+          "spy"
+        ],
+        "title": "RankWindow",
         "type": "object"
       },
       "Recommendation": {
@@ -6493,6 +6950,597 @@
         "title": "ScreenerResponse",
         "type": "object"
       },
+      "SeatComparison": {
+        "properties": {
+          "better": {
+            "title": "Better",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "cash": {
+            "items": {
+              "$ref": "#/components/schemas/SeatMetric"
+            },
+            "title": "Cash",
+            "type": "array"
+          },
+          "cash_n": {
+            "title": "Cash N",
+            "type": "integer"
+          },
+          "disagreements": {
+            "title": "Disagreements",
+            "type": "integer"
+          },
+          "disjoint_cash_n": {
+            "title": "Disjoint Cash N",
+            "type": "integer"
+          },
+          "disjoint_paired_n": {
+            "title": "Disjoint Paired N",
+            "type": "integer"
+          },
+          "opportunities": {
+            "title": "Opportunities",
+            "type": "integer"
+          },
+          "paired": {
+            "items": {
+              "$ref": "#/components/schemas/SeatMetric"
+            },
+            "title": "Paired",
+            "type": "array"
+          },
+          "paired_n": {
+            "title": "Paired N",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "worse": {
+            "title": "Worse",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opportunities",
+          "pending",
+          "cancelled",
+          "cash_n",
+          "paired_n",
+          "disjoint_cash_n",
+          "disjoint_paired_n",
+          "disagreements",
+          "better",
+          "worse",
+          "cash",
+          "paired"
+        ],
+        "title": "SeatComparison",
+        "type": "object"
+      },
+      "SeatGroup": {
+        "properties": {
+          "horizons": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeatComparison"
+            },
+            "title": "Horizons",
+            "type": "object"
+          },
+          "indices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Indices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "indices",
+          "horizons"
+        ],
+        "title": "SeatGroup",
+        "type": "object"
+      },
+      "SeatMetric": {
+        "properties": {
+          "arm": {
+            "enum": [
+              "cash",
+              "first",
+              "spy",
+              "supported",
+              "empty_only",
+              "timing",
+              "model"
+            ],
+            "title": "Arm",
+            "type": "string"
+          },
+          "mean_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Cost Usd"
+          },
+          "mean_turnover_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Turnover Pct"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "net_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pct"
+          },
+          "vs_first_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs First Pp"
+          },
+          "worst_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Drawdown Pct"
+          }
+        },
+        "required": [
+          "arm",
+          "n",
+          "net_pct",
+          "vs_first_pp",
+          "worst_drawdown_pct",
+          "mean_turnover_pct",
+          "mean_cost_usd"
+        ],
+        "title": "SeatMetric",
+        "type": "object"
+      },
+      "SeatObservation": {
+        "properties": {
+          "available_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Usd"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Usd"
+          },
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "chosen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen"
+          },
+          "config_version": {
+            "title": "Config Version",
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "opened",
+              "cash",
+              "hold",
+              "unchanged",
+              "sell_only",
+              "other",
+              "failed",
+              "incomplete",
+              "insufficient",
+              "unfilled",
+              "outside_menu",
+              "unavailable",
+              "running",
+              "awaiting_close"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "due": {
+            "additionalProperties": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Due",
+            "type": "object"
+          },
+          "empty": {
+            "title": "Empty",
+            "type": "boolean"
+          },
+          "expiries": {
+            "items": {
+              "$ref": "#/components/schemas/ExpiryCheck"
+            },
+            "title": "Expiries",
+            "type": "array"
+          },
+          "first": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First"
+          },
+          "forward": {
+            "title": "Forward",
+            "type": "boolean"
+          },
+          "free_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Slots"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          },
+          "spy_source": {
+            "enum": [
+              "unavailable",
+              "frozen",
+              "reconstructed"
+            ],
+            "title": "Spy Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "missing_input",
+              "outside_session",
+              "open_orders",
+              "full",
+              "missing_mark",
+              "no_budget",
+              "no_research",
+              "no_candidate",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "supported": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supported"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/SeatTicket"
+            },
+            "title": "Tickets",
+            "type": "array"
+          },
+          "trigger": {
+            "enum": [
+              "open_after",
+              "close_before"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "trigger",
+          "model",
+          "prompt",
+          "config_version",
+          "forward",
+          "available_usd",
+          "budget_usd",
+          "free_slots",
+          "empty",
+          "candidates",
+          "status",
+          "first",
+          "supported",
+          "spy_source",
+          "decision",
+          "chosen",
+          "tickets",
+          "due",
+          "expiries"
+        ],
+        "title": "SeatObservation",
+        "type": "object"
+      },
+      "SeatResult": {
+        "properties": {
+          "costs_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costs Usd"
+          },
+          "drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown Pct"
+          },
+          "net_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pct"
+          },
+          "pnl_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Usd"
+          },
+          "status": {
+            "enum": [
+              "scored",
+              "pending",
+              "no_price",
+              "incompatible",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "turnover_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Pct"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SeatResult",
+        "type": "object"
+      },
+      "SeatStudy": {
+        "properties": {
+          "first_forward_session": {
+            "default": "2026-12-23",
+            "format": "date",
+            "title": "First Forward Session",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SeatGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "last_close": {
+            "format": "date",
+            "title": "Last Close",
+            "type": "string"
+          },
+          "observations": {
+            "items": {
+              "$ref": "#/components/schemas/SeatObservation"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "through": {
+            "format": "date",
+            "title": "Through",
+            "type": "string"
+          },
+          "version": {
+            "default": "shadow_seat_v1",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "through",
+          "last_close",
+          "observations",
+          "groups"
+        ],
+        "title": "SeatStudy",
+        "type": "object"
+      },
+      "SeatTicket": {
+        "properties": {
+          "lower_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lower Bps"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "number"
+          },
+          "results": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeatResult"
+            },
+            "title": "Results",
+            "type": "object"
+          },
+          "samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Samples"
+          },
+          "shares": {
+            "title": "Shares",
+            "type": "integer"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker",
+          "reference",
+          "shares",
+          "rank",
+          "samples",
+          "lower_bps",
+          "results"
+        ],
+        "title": "SeatTicket",
+        "type": "object"
+      },
       "SectorExposure": {
         "properties": {
           "long_pct": {
@@ -7236,6 +8284,80 @@
           "bottom"
         ],
         "title": "TodayResponse",
+        "type": "object"
+      },
+      "Top50Study": {
+        "properties": {
+          "cuts": {
+            "title": "Cuts",
+            "type": "integer"
+          },
+          "fee_bps": {
+            "title": "Fee Bps",
+            "type": "integer"
+          },
+          "forward_from": {
+            "format": "date",
+            "title": "Forward From",
+            "type": "string"
+          },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "integer"
+          },
+          "last_close": {
+            "format": "date",
+            "title": "Last Close",
+            "type": "string"
+          },
+          "no_publication": {
+            "title": "No Publication",
+            "type": "integer"
+          },
+          "other_policy": {
+            "title": "Other Policy",
+            "type": "integer"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/RankPeriod"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "policy": {
+            "title": "Policy",
+            "type": "string"
+          },
+          "slippage_bps": {
+            "title": "Slippage Bps",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "policy",
+          "start",
+          "last_close",
+          "forward_from",
+          "fee_bps",
+          "slippage_bps",
+          "cuts",
+          "no_publication",
+          "other_policy",
+          "incomplete",
+          "periods"
+        ],
+        "title": "Top50Study",
         "type": "object"
       },
       "UniverseFilter": {
@@ -15126,6 +16248,65 @@
         ]
       }
     },
+    "/api/paper/accounts/{account_id}/bot/shadow/allocation": {
+      "get": {
+        "description": "Post-decision research only. Never wakes a bot or places an order.",
+        "operationId": "allocation_api_paper_accounts__account_id__bot_shadow_allocation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeatStudy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Allocation",
+        "tags": [
+          "paper-bot"
+        ]
+      }
+    },
     "/api/paper/accounts/{account_id}/bot/turnover-attribution": {
       "get": {
         "operationId": "turnover_attribution_api_paper_accounts__account_id__bot_turnover_attribution_get",
@@ -16999,6 +18180,28 @@
           }
         },
         "summary": "Picks Scoreboard",
+        "tags": [
+          "picks"
+        ]
+      }
+    },
+    "/api/picks/top50-study": {
+      "get": {
+        "description": "Public historical ranking contrasts, isolated from the live recommendations.",
+        "operationId": "top50_study_api_picks_top50_study_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Top50Study"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Top50 Study",
         "tags": [
           "picks"
         ]

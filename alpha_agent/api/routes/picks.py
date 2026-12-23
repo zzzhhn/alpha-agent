@@ -27,6 +27,7 @@ from alpha_agent.api.cache_headers import set_public_cache
 from alpha_agent.api.dependencies import get_db_pool
 from alpha_agent.backtest.basket_execution import MatchedExecution
 from alpha_agent.backtest.scoreboard import ExecutableDayCoverage, RetrospectiveCoverage
+from alpha_agent.backtest.top50_study import Top50Study, read_top50
 from alpha_agent.fusion.attribution import top_drivers, top_drags
 from alpha_agent.fusion.grades import (
     grade_dimensions, score_dimensions, grade_method_metadata, dimension_missing_reasons,
@@ -1092,6 +1093,14 @@ async def picks_lean(
                 "retryable": True,
             },
         ) from e
+
+
+@router.get("/top50-study", response_model=Top50Study)
+async def top50_study(response: Response):
+    """Public historical ranking contrasts, isolated from the live recommendations."""
+    study = await read_top50(await get_db_pool())
+    set_public_cache(response, s_maxage=600, swr=1800)
+    return study
 
 
 @router.get("/scoreboard", response_model=ScoreboardResponse | StandaloneExecutable | None)

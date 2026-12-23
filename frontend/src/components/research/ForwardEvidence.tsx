@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 import { TmToggleGroup } from "@/components/tm/TmToggleGroup";
@@ -12,10 +12,14 @@ import { TmButton, TmDisclosureButton } from "@/components/tm/TmButton";
 import { apiGet, ApiException } from "@/lib/api/client";
 import { expectedUserHeaders } from "@/lib/api/expected-user";
 import { useTimezonePreference } from "@/hooks/useTimezonePreference";
+import { reviewUnavailable } from "@/components/picks/ResearchRecords";
+import type { SeatStudy } from "./CashStudy";
 
-export function Fold({title,children,paginated=false}:{title:string;children:ReactNode;paginated?:boolean}) {
+const CashStudy = lazy(() => import("./CashStudy").catch(reviewUnavailable));
+
+export function Fold({title,meta,children,paginated=false}:{title:string;meta?:ReactNode;children:ReactNode;paginated?:boolean}) {
   const [open,setOpen]=useState(false), id=useId();
-  return <section><TmDisclosureButton label={title} expanded={open} aria-controls={id} onClick={()=>setOpen(!open)}/>
+  return <section className="min-w-0"><TmDisclosureButton label={title} meta={meta} expanded={open} aria-controls={id} onClick={()=>setOpen(!open)}/>
     <div id={id} hidden={!open} className={`min-w-0 space-y-3 px-4 py-3 text-sm ${paginated ? "" : "max-h-[42vh] overflow-y-auto overscroll-contain"}`}>{open&&children}</div></section>;
 }
 
@@ -77,6 +81,14 @@ export function BotResearch({id,userId}:{id:number;userId:string}){
   const query = historic ? "?start_date=2026-11-10&end_date=2026-11-23" :
     period === "recent" ? "" : "?sessions=" + period;
   return <>
+    <Fold paginated title={zh ? "影子实验 · 现金与模型" : "Shadow study · cash & model"}
+      meta={<span className="hidden sm:inline">{zh ? "简单规则对照 · 近 20 个交易日" : "Rule comparison · last 20 sessions"}</span>}>
+      <Read<SeatStudy> userId={userId} path={`/api/paper/accounts/${id}/bot/shadow/allocation`}>
+        {data => <Suspense fallback={<p role="status">{zh ? "正在打开影子实验…" : "Opening shadow study…"}</p>}>
+          <CashStudy data={data} zh={zh} />
+        </Suspense>}
+      </Read>
+    </Fold>
     <Fold paginated title={zh?"机器人影子组合 · 原仓、现金规则与 SPY":"Bot shadow portfolio · hold, cash rule & SPY"}>
       <TmToggleGroup ariaLabel={zh?"影子对照区间":"Shadow window"} value={window} onChange={setWindow}
         options={[{value:"recent",label:zh?"近 5 日":"Last 5 sessions"},{value:"previous",label:zh?"此前 5 日":"Prior 5 sessions"},
