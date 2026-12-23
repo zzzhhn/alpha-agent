@@ -18,6 +18,7 @@ from alpha_agent.paper.bot_runner import step
 from alpha_agent.paper.bot_schedule import enqueue_due, schedule_observations
 from alpha_agent.paper.bot_policy import readiness
 from alpha_agent.paper.market_clock import NEW_YORK
+from alpha_agent.paper.shadow_study import SeatStudy
 from alpha_agent.storage.product_ledger import get_latest_canonical_run
 
 router = APIRouter(tags=['paper-bot'])
@@ -122,6 +123,15 @@ async def shadow(account_id: int, response: Response, window: Literal['recent', 
 
     response.headers['Cache-Control'] = 'private, no-store'
     return await read_shadow(await get_db_pool(), user_id, account_id, window)
+
+
+@router.get(BASE + '/bot/shadow/allocation', response_model=SeatStudy)
+async def allocation(account_id: int, response: Response, user_id: int = Depends(require_user)):
+    """Post-decision research only. Never wakes a bot or places an order."""
+    from alpha_agent.paper.shadow_allocation_store import read_allocation
+
+    response.headers['Cache-Control'] = 'private, no-store'
+    return await read_allocation(await get_db_pool(), user_id, account_id)
 
 
 @router.get(BASE + '/bot/performance')
