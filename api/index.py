@@ -10,6 +10,7 @@ swallowed by per-block try/except and the deploy still goes READY with
 that route 404ing forever.
 """
 
+import asyncio
 import importlib
 import os
 import sys
@@ -17,7 +18,7 @@ import traceback
 
 os.environ.setdefault("SERVERLESS", "true")
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from alpha_agent.core.types import RouterHealth
 from alpha_agent.api.cors import install_cors
@@ -75,6 +76,36 @@ except Exception as e:
     app.state.llm_init_error = f"settings_init_failed: {type(e).__name__}: {e}"
 
 
+# Never wake Postgres merely by importing the Vercel entry point. Factor
+# consumers still see the same union before their first validation. Failed
+# refreshes retain the built-ins and diagnostic, like the former cold start.
+_ops_lock = asyncio.Lock()
+app.state.ops_loaded = False
+
+
+async def _ensure_allowed_ops():
+    if app.state.ops_loaded:
+        return
+    async with _ops_lock:
+        if app.state.ops_loaded:
+            return
+        try:
+            from alpha_agent.core.factor_ast import refresh_allowed_ops
+            dsn = os.environ.get("DATABASE_URL")
+            if dsn:
+                await refresh_allowed_ops(dsn)
+                app.state.allowed_ops_refresh_error = None
+            else:
+                app.state.allowed_ops_refresh_error = "no DATABASE_URL: whitelist is builtin-only"
+        except Exception as exc:
+            app.state.allowed_ops_refresh_error = record_failure("ast_refresh_failed", exc)
+        app.state.ops_loaded = True
+
+
+# Cron factor jobs call this after authentication and schedule admission.
+app.state.ensure_allowed_ops = _ensure_allowed_ops
+
+
 # ── Router registration via uniform _load helper ────────────────────────
 # Every router that the lambda should serve is enumerated below. _load
 # tracks every attempt in app.state.router_health (loaded=True/False
@@ -86,7 +117,8 @@ except Exception as e:
 def _load(name: str, modpath: str) -> None:
     try:
         router = importlib.import_module(modpath).router
-        app.include_router(router)
+        factor_routes = {"interactive", "signal", "screener", "zoo", "factor_lab", "evolution", "brain"}
+        app.include_router(router, dependencies=[Depends(_ensure_allowed_ops)] if name in factor_routes else [])
         app.state.router_health.append(RouterHealth(name=name, loaded=True))
         print(f"✓ {name} routes loaded", file=sys.stderr, flush=True)
     except Exception as exc:
@@ -137,33 +169,14 @@ except Exception as e:
 
 app.state.m2_load_errors = _m2_load_errors
 
-# Phase 3a: load the AST whitelist union (built-ins + extended_operators) at
-# cold start so newly approved operators are accepted by the validator from
-# request 0. Surface any failure via app.state.allowed_ops_refresh_error so
-# /api/healthz/ast can report it (silent-exception anti-pattern: a missed
-# refresh would silently reject any non-builtin operator with no signal).
-try:
-    import asyncio
-    _db_url = os.environ.get("DATABASE_URL")
-    if _db_url:
-        from alpha_agent.core.factor_ast import refresh_allowed_ops
-        asyncio.run(refresh_allowed_ops(_db_url))
-        app.state.allowed_ops_refresh_error = None
-        print("✓ AST whitelist union loaded", file=sys.stderr, flush=True)
-    else:
-        app.state.allowed_ops_refresh_error = "no DATABASE_URL: whitelist is builtin-only"
-except Exception as e:
-    app.state.allowed_ops_refresh_error = record_failure("ast_refresh_failed", e)
-
-
 @app.get("/api/health")
 async def health() -> dict:
     return {"status": "ok", "service": "alphacore", "mode": "serverless"}
 
 
-@app.get("/api/healthz/ast")
+@app.get("/api/healthz/ast", dependencies=[Depends(_ensure_allowed_ops)])
 async def healthz_ast() -> dict:
-    """Phase 3a: surface the AST whitelist size + any startup-refresh error.
+    """Phase 3a: surface the AST whitelist size + any refresh error.
     Duplicated here because api/index.py bypasses create_app() (dual-entry rule)."""
     try:
         from alpha_agent.core.factor_ast import BUILTIN_OPS, get_allowed_ops

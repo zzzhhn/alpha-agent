@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 
 from alpha_agent.api.dependencies import get_db_pool
@@ -19,6 +19,7 @@ from alpha_agent.paper.bot_schedule import enqueue_due, schedule_observations
 from alpha_agent.paper.bot_policy import readiness
 from alpha_agent.paper.market_clock import NEW_YORK
 from alpha_agent.paper.shadow_study import SeatStudy
+from alpha_agent.scheduling.compute_budget import admission
 from alpha_agent.storage.product_ledger import get_latest_canonical_run
 
 router = APIRouter(tags=['paper-bot'])
@@ -242,20 +243,22 @@ async def context(account_id: int, user_id: int = Depends(require_user)):
 
 
 @router.get('/api/cron/paper_bot/wake', dependencies=[Depends(require_cron)])
-async def scheduled_wake():
+async def scheduled_wake(request: Request):
     """Independent Vercel clock; drive cron carries the durable queue.
 
     Keep this request short. A successful dispatch is not a completed decision.
     Duplicate clocks share slot keys, and dispatch failures leave queued work
     available for the next carrier rather than erasing the obligation.
     """
+    if skipped := admission(request, 'paper_bot/wake'):
+        return skipped
     pool = await get_db_pool()
     scheduled = await enqueue_due(pool)
-    active = await pool.fetchval(
+    active = os.environ.get('PAPER_BOT_GH_FALLBACK') == '1' and await pool.fetchval(
         "SELECT EXISTS(SELECT 1 FROM sim_bot_run WHERE status IN ('queued','running')) "
         "OR EXISTS(SELECT 1 FROM sim_order WHERE execution_model='intraday_next_bar_v1' AND status='pending') "
         "OR EXISTS(SELECT 1 FROM sim_copy_event WHERE status='pending' AND accepted_at<=now())")
-    if not active or os.environ.get('PAPER_BOT_GH_FALLBACK') != '1':
+    if not active:
         log_clock('vercel_cron', scheduled, dispatched=False)
         return {'ok': True, 'scheduled': scheduled, 'dispatched': False}
     attempted = datetime.now(UTC).isoformat()
@@ -276,8 +279,10 @@ async def scheduled_wake():
 
 
 @router.get('/api/cron/paper_bot/drive', dependencies=[Depends(require_cron)])
-async def scheduled_drive():
+async def scheduled_drive(request: Request):
     """One leased worker step, including due-slot enqueue; never a worker loop."""
+    if skipped := admission(request, 'paper_bot/drive'):
+        return skipped
     return await worker(schedule=True)
 
 
@@ -294,11 +299,13 @@ async def worker(schedule: bool = False):
     result = await step(pool)
     settlement = await settle_orders(pool) if not result['processed'] else {}
     copy_settlement = await settle_copy_events(pool)
-    pending = await pool.fetchval("SELECT count(*) FROM sim_order WHERE execution_model='intraday_next_bar_v1' AND status='pending'")
-    copy_pending = await pool.fetchval("SELECT count(*) FROM sim_copy_event WHERE status='pending' AND accepted_at<=now()")
-    active = await pool.fetchval("SELECT count(*) FROM sim_bot_run WHERE status IN ('queued','running')")
-    return {'ok': True, **result, 'active': bool(active or pending or copy_pending),
-            'bot_active': bool(active or pending), 'copy_pending': copy_pending,
+    queues = await pool.fetchrow(
+        "SELECT EXISTS(SELECT 1 FROM sim_bot_run WHERE status IN ('queued','running')) "
+        "OR EXISTS(SELECT 1 FROM sim_order WHERE execution_model='intraday_next_bar_v1' "
+        "AND status='pending') AS bot_active, "
+        "(SELECT count(*) FROM sim_copy_event WHERE status='pending' AND accepted_at<=now()) AS copy_pending")
+    return {'ok': True, **result, 'active': bool(queues['bot_active'] or queues['copy_pending']),
+            'bot_active': queues['bot_active'], 'copy_pending': queues['copy_pending'],
             'scheduled': scheduled, 'settlement': {k: v for k, v in settlement.items() if k != 'errors'},
             'copy_settlement': {k: v for k, v in copy_settlement.items() if k != 'errors'},
             'copy_error_count': len(copy_settlement['errors'])}
@@ -314,11 +321,13 @@ def log_clock(source, scheduled, **outcome):
 
 @router.get('/api/cron/paper_bot/valuation', dependencies=[Depends(require_cron)])
 @router.post('/api/cron/paper_bot/valuation', dependencies=[Depends(require_cron)])
-async def refresh_valuation():
+async def refresh_valuation(request: Request):
     from alpha_agent.paper.bot_quote_refresh import refresh_intraday_valuations
     from alpha_agent.paper.copy_execution import settle_copy_events
     from alpha_agent.paper.copy_valuation import refresh_copy_marks
 
+    if skipped := admission(request, 'paper_bot/valuation'):
+        return skipped
     pool = await get_db_pool()
     # This existing half-hour clock also carries copy work without requiring
     # a bot run/wake or dispatching the model.
