@@ -21,9 +21,10 @@ from bisect import bisect_right
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from alpha_agent.auth.dependencies import require_cron
+from alpha_agent.scheduling.compute_budget import admission, platform_clock, policy
 from alpha_agent.scheduling.ticks import Job
 from alpha_agent.storage.postgres import get_pool
 
@@ -34,17 +35,42 @@ router = APIRouter(
 )
 
 
+async def _factor_ops(request: Request | None):
+    # create_app already initializes its union during lifespan. The serverless
+    # entry point defers it until a factor consumer actually runs.
+    if request is not None and (load := getattr(request.app.state, "ensure_allowed_ops", None)):
+        await load()
+
+
 @router.get("/tick/{job}")
-async def cron_tick(job: Job) -> dict[str, Any]:
+async def cron_tick(job: Job, request: Request) -> dict[str, Any]:
     """Advance a bounded scheduled job from durable receipts; no in-tick retry."""
     from alpha_agent.api.dependencies import get_db_pool
     from alpha_agent.scheduling.runner import run_tick
 
-    return await run_tick(job, await get_db_pool())
+    instant = datetime.now(UTC)
+    if skipped := admission(request, f"tick/{job}", now=instant):
+        return skipped
+    # Only these two jobs have one immutable completion per UTC date.
+    # A cold instance, partial result, timeout or lease collision still goes
+    # through the durable receipt planner. Never cache order or hourly work.
+    remember = (job in ("slow_daily", "daily_close") and platform_clock(request)
+                and policy(instant) != "legacy")
+    if remember:
+        day = instant.date().isoformat()
+        key = f"completed_{job}"
+        if getattr(request.app.state, key, None) == day:
+            return {"ok": True, "skipped": "already_complete", "research_day": day,
+                    "database_requested": False}
+    result = await run_tick(job, await get_db_pool())
+    if (remember and result.get("ok") is True and result.get("reason") == "complete"
+            and result.get("research_day") == day):
+        setattr(request.app.state, key, day)
+    return result
 
 
 @router.get("/dispatch/{workflow}")
-async def cron_dispatch(workflow: str) -> dict[str, Any]:
+async def cron_dispatch(workflow: str, request: Request) -> dict[str, Any]:
     """Start a long GitHub job at the Vercel clock's time.
 
     Python-script ingests and BRAIN mining run for 30-150 minutes, longer than
@@ -55,23 +81,29 @@ async def cron_dispatch(workflow: str) -> dict[str, Any]:
     from alpha_agent.api.dependencies import get_db_pool
     from alpha_agent.scheduling.dispatch import dispatch_workflow
 
+    if skipped := admission(request, f"dispatch/{workflow}"):
+        return skipped
     return await dispatch_workflow(await get_db_pool(), workflow)
 
 
 @router.get("/auth_check")
-async def cron_auth_check() -> dict[str, bool]:
+async def cron_auth_check(response: Response) -> dict[str, bool]:
     """Cheap production smoke test for cron authentication; performs no I/O."""
+    response.headers["X-Alpha-Compute-Policy"] = policy(datetime.now(UTC))
+    response.headers["Cache-Control"] = "private, no-store"
     return {"ok": True}
 
 
 @router.get("/event-shadow")
-async def event_shadow_tick():
+async def event_shadow_tick(request: Request):
     """Research-only, always independent of the account runner and its BYOK budget."""
     from alpha_agent.api.dependencies import get_db_pool
     from alpha_agent.data.capacity import read_capacity
     from alpha_agent.paper.event_shadow import run_event_shadow_cycle
     if os.getenv("EVENT_SHADOW_ENABLED", "").lower() != "true":
         return {"status": "disabled"}
+    if skipped := admission(request, "event-shadow"):
+        return skipped
     pool = await get_db_pool()
     if not (await read_capacity(pool))["allow_writes"]:
         return {"status": "capacity_paused"}
@@ -84,13 +116,15 @@ async def event_shadow_tick():
 
 
 @router.get("/premarket-review")
-async def premarket_review_tick():
+async def premarket_review_tick(request: Request):
     from alpha_agent.api.dependencies import get_db_pool
     from alpha_agent.data.capacity import read_capacity
     from alpha_agent.paper.premarket_review import slot, tick
 
     if os.getenv("PREMARKET_REVIEW_ENABLED", "").lower() != "true":
         return {"status": "disabled"}
+    if skipped := admission(request, "premarket-review"):
+        return skipped
     if not slot(datetime.now(UTC)):
         return {"status": "outside_window"}
     owners = {s.strip() for s in os.getenv("ALPHACORE_ADMIN_USER_IDS", "").split(",") if s.strip()}
@@ -928,13 +962,14 @@ async def cron_daily_prices(
 
 @router.post("/methodology_proposer")
 @router.get("/methodology_proposer")
-async def cron_methodology_proposer() -> dict[str, Any]:
+async def cron_methodology_proposer(request: Request) -> dict[str, Any]:
     """Phase 2a: daily statistics-driven methodology proposer. Enumerates
     single-knob config candidates, validates each on purged walk-forward OOS
     folds with trial-count deflation, and queues survivors as pending
     config_change_log rows for human approval (Phase 2b). Stays dormant
     (proposes nothing) until enough daily_prices history accrues to validate.
     Nothing auto-applies."""
+    await _factor_ops(request)
     from alpha_agent.evolution.proposer import run_proposer
 
     pool = await get_pool(os.environ["DATABASE_URL"])
@@ -977,7 +1012,7 @@ _RUN_PROPOSE_BUDGET_S = 270.0
 
 @router.post("/run_propose_jobs")
 @router.get("/run_propose_jobs")
-async def cron_run_propose_jobs() -> dict[str, Any]:
+async def cron_run_propose_jobs(request: Request = None) -> dict[str, Any]:
     """Reliable execution path for the LLM factor proposer (the /evolution
     'propose factors' button).
 
@@ -993,6 +1028,9 @@ async def cron_run_propose_jobs() -> dict[str, Any]:
 
     Drains queued jobs oldest-first until the queue empties or the budget is
     hit. Each job's failure is persisted onto its row, never swallowed."""
+    if skipped := admission(request, "run_propose_jobs"):
+        return skipped
+    await _factor_ops(request)
     import asyncio
 
     from alpha_agent.api.routes.factor_lab import _run_propose_work
@@ -1093,7 +1131,7 @@ async def research_validation() -> dict[str, Any]:
 
 @router.post("/daily_factor_loop")
 @router.get("/daily_factor_loop")
-async def cron_daily_factor_loop() -> dict[str, Any]:
+async def cron_daily_factor_loop(request: Request) -> dict[str, Any]:
     """Phase D daily autonomous loop: read memory -> generate -> validate ->
     journal, all through the shared eval/gate/insert/journal core.
 
@@ -1102,6 +1140,7 @@ async def cron_daily_factor_loop() -> dict[str, Any]:
     only when SYSTEM_USER_ID is configured, since an unattended cron has no
     per-user BYOK key (see feedback_byok_cron_architectural_tension). Records a
     cron_runs audit row so a silent failure stays visible."""
+    await _factor_ops(request)
     from alpha_agent.api.routes.factor_lab import _run_ga_work, _run_propose_work
     from alpha_agent.config_store import refresh_config
     from alpha_agent.evolution.diagnostics import compute_diagnostic
