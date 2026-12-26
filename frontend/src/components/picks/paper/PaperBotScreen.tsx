@@ -10,6 +10,7 @@ import { TmStatePane } from "@/components/tm/TmStatePane";
 import { TmTable, TmTableBody, TmTableCell, TmTableFrame, TmTableHead, TmTableHeaderCell, TmTableRow } from "@/components/tm/TmTable";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { t } from "@/lib/i18n";
+import { useReadsPaused } from "@/lib/passive-reads";
 import { pollVisible } from "@/lib/paper-bot-polling";
 import type { AccountResponse, EquityCurveResponse, OrderListResponse, OrderOut } from "@/lib/api/paper";
 import {
@@ -113,8 +114,15 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
   const current = latest.data;
   const active = isActivePaperRun(current);
   const activeId = active ? current?.id : null;
+  const paused = useReadsPaused();
+  const wasPaused = useRef(false);
   useEffect(()=>{
-    if(activeId) return;
+    const resumed = wasPaused.current && !paused;
+    wasPaused.current = paused;
+    if(resumed && !activeId && !busyRef.current && !document.hidden) refresh();
+  },[paused,activeId,refresh]);
+  useEffect(()=>{
+    if(activeId || paused) return;
     let cancelled=false, inFlight=false, lastRead=Date.now();
     async function readValuation() {
       if(cancelled || document.hidden || inFlight || busyRef.current || Date.now()-lastRead<300000) return;
@@ -131,9 +139,9 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
     const visibility=()=>{if(!document.hidden)void readValuation();};
     document.addEventListener("visibilitychange",visibility);
     return ()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",visibility);};
-  },[userId,id,activeId,revision]);
+  },[userId,id,activeId,revision,paused]);
   useEffect(()=>{
-    if(activeId || !config.data?.schedule_enabled) return;
+    if(activeId || paused || !config.data?.schedule_enabled) return;
     let cancelled=false, inFlight=false;
     async function checkSchedule() {
       if(cancelled || document.hidden || inFlight || busyRef.current) return;
@@ -155,7 +163,7 @@ function BotWorkspace({ userId, summary }: { readonly userId: string; readonly s
     const visibility=()=>{if(!document.hidden)void checkSchedule();};
     document.addEventListener("visibilitychange",visibility);
     return ()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",visibility);};
-  },[userId,id,activeId,current?.id,config.data?.schedule_enabled,refresh]);
+  },[userId,id,activeId,current?.id,config.data?.schedule_enabled,refresh,paused]);
   useEffect(()=>{
     if(!activeId) return;
     setPollError(false);

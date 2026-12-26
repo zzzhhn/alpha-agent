@@ -12,6 +12,7 @@ import { triggerRefresh, fetchLastRefresh } from "@/lib/api/admin";
 import { t } from "@/lib/i18n";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { TmButton } from "@/components/tm/TmButton";
+import { useReadsPaused } from "@/lib/passive-reads";
 import { useAdminAccess } from "@/components/layout/SystemHealth";
 import {
   clearDispatch,
@@ -86,6 +87,7 @@ export function DispatchProgress({
 
 export default function RefreshButton() {
   const isAdmin = useAdminAccess();
+  const paused = useReadsPaused();
   const { locale } = useLocale();
   const [toast, setToast] = useState<ToastState>({ kind: "idle" });
   const [lastRun, setLastRun] = useState<string | null>(null);
@@ -115,6 +117,7 @@ export default function RefreshButton() {
   useEffect(() => {
     let cancelled = false;
     const fetchAge = async () => {
+      if (paused || document.hidden) return;
       try {
         const r = await fetchLastRefresh();
         if (!cancelled) {
@@ -124,17 +127,19 @@ export default function RefreshButton() {
         // Silent: the badge just won't update, not worth surfacing.
       }
     };
-    fetchAge();
+    void fetchAge();
+    document.addEventListener("visibilitychange", fetchAge);
     const fetchId = setInterval(fetchAge, 300_000); // re-fetch every 5 min
     const tickId = setInterval(() => {
       if (!cancelled) setNow(Date.now()); // local re-render → fmtAge recomputes
     }, 60_000);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", fetchAge);
       clearInterval(fetchId);
       clearInterval(tickId);
     };
-  }, []);
+  }, [paused]);
 
   // Tick through the bounded verification grace period. ETA completion is not
   // a success signal, so the button remains locked until publish settles.

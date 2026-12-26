@@ -4,6 +4,7 @@ import Link from "next/link";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useSession } from "next-auth/react";
 import { apiGet } from "@/lib/api/client";
+import { observePassiveReads, PassiveReadsPaused } from "@/lib/passive-reads";
 import { usePolling } from "@/hooks/usePolling";
 import { useLocale } from "./LocaleProvider";
 import { TmServiceStatus, type ServiceState } from "@/components/tm/TmServiceStatus";
@@ -35,7 +36,11 @@ const readAttention = () => apiGet<AlertAttention>("/api/alerts/attention", { ti
 
 /** One visible-tab poll shared by topbar and sidebar, not one poll per badge. */
 export function SystemHealthProvider({ children }: { children: ReactNode }) {
-  const { data, error, lastUpdated } = usePolling({ fetcher: readSystemHealth, intervalMs: 60_000 });
+  const [paused, setPaused] = useState(false);
+  useEffect(() => observePassiveReads(setPaused), []);
+  const { data, error, lastUpdated, isLoading } = usePolling({
+    fetcher: readSystemHealth, intervalMs: 60_000, enabled: !paused,
+  });
   const [cachedHealth, setCachedHealth] = useState<HealthState>("checking");
   useEffect(() => {
     // Read after hydration so SSR and the first client render agree. A fresh
@@ -52,10 +57,10 @@ export function SystemHealthProvider({ children }: { children: ReactNode }) {
     if (!cached) return;
     try { window.sessionStorage.setItem(SERVICE_HEALTH_CACHE_KEY, cached); } catch { /* optional cache */ }
   }, [data, lastUpdated]);
-  const nav = usePolling({ fetcher: readNavStatus, intervalMs: NAV_STATUS_INTERVAL_MS });
+  const nav = usePolling({ fetcher: readNavStatus, intervalMs: NAV_STATUS_INTERVAL_MS, enabled: !paused });
   const { status: session } = useSession();
   const signedIn = session === "authenticated";
-  const alerts = usePolling({ fetcher: readAttention, intervalMs: NAV_STATUS_INTERVAL_MS, enabled: signedIn });
+  const alerts = usePolling({ fetcher: readAttention, intervalMs: NAV_STATUS_INTERVAL_MS, enabled: signedIn && !paused });
   const [admin, setAdmin] = useState(false);
   useEffect(() => {
     setAdmin(false);
@@ -78,10 +83,15 @@ export function SystemHealthProvider({ children }: { children: ReactNode }) {
     attention: signedIn ? alerts.data : null,
     attentionState,
   };
+  const state = error ? "unknown" : data ?? cachedHealth;
+  const stale = isLoading && lastUpdated && Date.now() - Date.parse(lastUpdated) >= 120_000;
+  const shown = state !== "healthy" ? state : paused ? "idle" : stale ? "checking" : state;
   return (
-    <HealthContext.Provider value={error ? "unknown" : data ?? cachedHealth}>
+    <HealthContext.Provider value={shown}>
       <AdminContext.Provider value={signedIn && admin}>
-        <NavStatusContext.Provider value={navValue}>{children}</NavStatusContext.Provider>
+        <NavStatusContext.Provider value={navValue}>
+          <PassiveReadsPaused.Provider value={paused}>{children}</PassiveReadsPaused.Provider>
+        </NavStatusContext.Provider>
       </AdminContext.Provider>
     </HealthContext.Provider>
   );
